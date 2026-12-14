@@ -18,6 +18,7 @@ use App\Platform\Http\ProblemCodes;
 use App\Platform\Tenancy\Models\School;
 use Dedoc\Scramble\Attributes\Group;
 use Dedoc\Scramble\Attributes\QueryParameter;
+use Dedoc\Scramble\Attributes\Response;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -71,6 +72,8 @@ final class ChildLeaveController
      * @throws Problem 422 child_leave.no_school_day
      * @throws Problem 422 child_leave.note_required
      */
+    #[Response(201, 'The new request.', type: 'array{data: array{id: string, student_id: string, student_name: string|null, section_id: string, section_label: string|null, first_day: string, last_day: string, school_days: int, reason: string, note: string|null, status: string, asked_by: string|null, asked_at: string, answered_by: string|null, answered_at: string|null, answer_note: string|null}}')]
+    #[Response(200, 'A retry with an id already used for this child: that request, unchanged.', type: 'array{data: array{id: string, student_id: string, student_name: string|null, section_id: string, section_label: string|null, first_day: string, last_day: string, school_days: int, reason: string, note: string|null, status: string, asked_by: string|null, asked_at: string, answered_by: string|null, answered_at: string|null, answer_note: string|null}}')]
     public function store(School $school, Student $student, Request $request, AskChildLeave $ask): JsonResponse
     {
         $request->validate([

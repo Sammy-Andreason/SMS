@@ -2053,7 +2053,7 @@
         },
         "/v1/schools/{school}/attendance/leave-requests/{leaveRequest}/accept": {
             "post": {
-                "description": "Only the roll-call taker of the request's section on its first day, or someone who may take any section's roll\ncall; only while waiting. The family is told. A roll call already saved is not changed: a morning roll call made\nlater marks the child on leave. Optional `note` (at most 500 characters). Needs an `Idempotency-Key`.",
+                "description": "Only the roll-call taker of the request's section on its first day, or someone who may take any section's roll\ncall; only while waiting. The family is told. The child's `absent` morning marks on the leave's days up to today\nbecome `leave` (S240), except on a day past the review window or in a finalised month; a morning roll call made\nlater marks the child on leave. Optional `note` (at most 500 characters). Needs an `Idempotency-Key`.",
                 "operationId": "leaveQueue.accept",
                 "parameters": [
                     {
@@ -2073,8 +2073,37 @@
                         "schema": {
                             "type": "string"
                         }
+                    },
+                    {
+                        "description": "One key per attempt, 1 to 100 visible characters; a retry sends the same key and gets the first answer again.",
+                        "in": "header",
+                        "name": "Idempotency-Key",
+                        "required": true,
+                        "schema": {
+                            "maxLength": 100,
+                            "minLength": 1,
+                            "type": "string"
+                        }
                     }
                 ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "properties": {
+                                    "note": {
+                                        "maxLength": 500,
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ]
+                                    }
+                                },
+                                "type": "object"
+                            }
+                        }
+                    }
+                },
                 "responses": {
                     "200": {
                         "content": {
@@ -2093,6 +2122,52 @@
                             }
                         },
                         "description": "`ChildLeaveResource`"
+                    },
+                    "400": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "request.idempotency_key_missing"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                400
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
                     },
                     "401": {
                         "content": {
@@ -2241,7 +2316,8 @@
                                         "code": {
                                             "description": "The stable machine code the app branches on.",
                                             "enum": [
-                                                "child_leave.not_waiting"
+                                                "child_leave.not_waiting",
+                                                "request.idempotency_key_reused"
                                             ],
                                             "type": "string"
                                         },
@@ -2278,6 +2354,62 @@
                             }
                         },
                         "description": "Conflict"
+                    },
+                    "422": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "validation.failed"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "errors": {
+                                            "additionalProperties": {
+                                                "items": {
+                                                    "type": "string"
+                                                },
+                                                "type": "array"
+                                            },
+                                            "description": "Each field that failed, with its messages.",
+                                            "type": "object"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                422
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
                     }
                 },
                 "summary": "Accept a child's leave",
@@ -2308,8 +2440,37 @@
                         "schema": {
                             "type": "string"
                         }
+                    },
+                    {
+                        "description": "One key per attempt, 1 to 100 visible characters; a retry sends the same key and gets the first answer again.",
+                        "in": "header",
+                        "name": "Idempotency-Key",
+                        "required": true,
+                        "schema": {
+                            "maxLength": 100,
+                            "minLength": 1,
+                            "type": "string"
+                        }
                     }
                 ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "properties": {
+                                    "note": {
+                                        "maxLength": 500,
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ]
+                                    }
+                                },
+                                "type": "object"
+                            }
+                        }
+                    }
+                },
                 "responses": {
                     "200": {
                         "content": {
@@ -2328,6 +2489,52 @@
                             }
                         },
                         "description": "`ChildLeaveResource`"
+                    },
+                    "400": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "request.idempotency_key_missing"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                400
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
                     },
                     "401": {
                         "content": {
@@ -2476,7 +2683,8 @@
                                         "code": {
                                             "description": "The stable machine code the app branches on.",
                                             "enum": [
-                                                "child_leave.not_waiting"
+                                                "child_leave.not_waiting",
+                                                "request.idempotency_key_reused"
                                             ],
                                             "type": "string"
                                         },
@@ -2513,6 +2721,62 @@
                             }
                         },
                         "description": "Conflict"
+                    },
+                    "422": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "validation.failed"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "errors": {
+                                            "additionalProperties": {
+                                                "items": {
+                                                    "type": "string"
+                                                },
+                                                "type": "array"
+                                            },
+                                            "description": "Each field that failed, with its messages.",
+                                            "type": "object"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                422
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
                     }
                 },
                 "summary": "Decline a child's leave",
@@ -3425,7 +3689,7 @@
                 ]
             },
             "post": {
-                "description": "The sessions and mark events the phone recorded offline, in the order it recorded them. A session that exists\nalready for its section, date, kind and period answers the stored id: the phone rewrites its reference. Each\nevent answers `applied`, `superseded` (a later-recorded mark stands), `held_for_review` (too old, or in a\nfinalised month: the office decides) or `rejected` with a `code` (nothing stored; it may be sent again), with\nthe student's mark as this push left it. An event id already stored answers its stored outcome and changes\nnothing, so a push may be repeated safely; the phone deletes an outbox row only once it has an answer for it.\nSomeone with no role in the school gets 403 `school.forbidden` for the whole push: the app keeps those rows and\nshows them, sendable again if access returns. `cursor` is the school's attendance change number after this\npush. It is not a pull cursor: other phones' changes below it may not have been pulled yet, so the app resumes\npulling only from the last pull's `cursor`.",
+                "description": "The sessions and mark events the phone recorded offline, in the order it recorded them. A session that exists\nalready for its section, date, kind and period answers the stored id: the phone rewrites its reference. Each\nevent answers `applied`, `superseded` (a later-recorded mark stands), `held_for_review` (the office decides:\nthe session's date is in a finalised month, or more than the review window of school days back on a session\nthat existed before this push; a first roll call of a day, its session made in this push, is never held for\nits age) or `rejected` with a `code` (nothing stored; it may be sent again), with the student's mark as this\npush left it. A session whose section is not a current one, whose `subject_id` names no subject here, or whose\nid names another session, is not made, and its events answer `rejected` with `unknown_session`. An event id already stored answers its stored outcome and changes\nnothing, so a push may be repeated safely; the phone deletes an outbox row only once it has an answer for it.\nSomeone with no role in the school gets 403 `school.forbidden` for the whole push: the app keeps those rows and\nshows them, sendable again if access returns. `cursor` is the school's attendance change number after this\npush. It is not a pull cursor: other phones' changes below it may not have been pulled yet, so the app resumes\npulling only from the last pull's `cursor`.",
                 "operationId": "sync.push",
                 "parameters": [
                     {
@@ -4685,6 +4949,17 @@
                         "schema": {
                             "type": "string"
                         }
+                    },
+                    {
+                        "description": "One key per attempt, 1 to 100 visible characters; a retry sends the same key and gets the first answer again.",
+                        "in": "header",
+                        "name": "Idempotency-Key",
+                        "required": true,
+                        "schema": {
+                            "maxLength": 100,
+                            "minLength": 1,
+                            "type": "string"
+                        }
                     }
                 ],
                 "requestBody": {
@@ -4712,6 +4987,52 @@
                             }
                         },
                         "description": "`NoteResource`"
+                    },
+                    "400": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "request.idempotency_key_missing"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                400
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
                     },
                     "401": {
                         "content": {
@@ -4860,7 +5181,8 @@
                                             "description": "The stable machine code the app branches on.",
                                             "enum": [
                                                 "discipline.already_acknowledged",
-                                                "discipline.withdrawn"
+                                                "discipline.withdrawn",
+                                                "request.idempotency_key_reused"
                                             ],
                                             "type": "string"
                                         },
@@ -4897,6 +5219,62 @@
                             }
                         },
                         "description": "Conflict"
+                    },
+                    "422": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "validation.failed"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "errors": {
+                                            "additionalProperties": {
+                                                "items": {
+                                                    "type": "string"
+                                                },
+                                                "type": "array"
+                                            },
+                                            "description": "Each field that failed, with its messages.",
+                                            "type": "object"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                422
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
                     }
                 },
                 "summary": "I have read this note",
@@ -5348,11 +5726,215 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "string"
+                                    "properties": {
+                                        "data": {
+                                            "properties": {
+                                                "answer_note": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "answered_at": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "answered_by": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "asked_at": {
+                                                    "type": "string"
+                                                },
+                                                "asked_by": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "first_day": {
+                                                    "type": "string"
+                                                },
+                                                "id": {
+                                                    "type": "string"
+                                                },
+                                                "last_day": {
+                                                    "type": "string"
+                                                },
+                                                "note": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "reason": {
+                                                    "type": "string"
+                                                },
+                                                "school_days": {
+                                                    "type": "integer"
+                                                },
+                                                "section_id": {
+                                                    "type": "string"
+                                                },
+                                                "section_label": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "status": {
+                                                    "type": "string"
+                                                },
+                                                "student_id": {
+                                                    "type": "string"
+                                                },
+                                                "student_name": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "id",
+                                                "student_id",
+                                                "student_name",
+                                                "section_id",
+                                                "section_label",
+                                                "first_day",
+                                                "last_day",
+                                                "school_days",
+                                                "reason",
+                                                "note",
+                                                "status",
+                                                "asked_by",
+                                                "asked_at",
+                                                "answered_by",
+                                                "answered_at",
+                                                "answer_note"
+                                            ],
+                                            "type": "object"
+                                        }
+                                    },
+                                    "required": [
+                                        "data"
+                                    ],
+                                    "type": "object"
                                 }
                             }
                         },
-                        "description": ""
+                        "description": "A retry with an id already used for this child: that request, unchanged."
+                    },
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "properties": {
+                                                "answer_note": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "answered_at": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "answered_by": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "asked_at": {
+                                                    "type": "string"
+                                                },
+                                                "asked_by": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "first_day": {
+                                                    "type": "string"
+                                                },
+                                                "id": {
+                                                    "type": "string"
+                                                },
+                                                "last_day": {
+                                                    "type": "string"
+                                                },
+                                                "note": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "reason": {
+                                                    "type": "string"
+                                                },
+                                                "school_days": {
+                                                    "type": "integer"
+                                                },
+                                                "section_id": {
+                                                    "type": "string"
+                                                },
+                                                "section_label": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "status": {
+                                                    "type": "string"
+                                                },
+                                                "student_id": {
+                                                    "type": "string"
+                                                },
+                                                "student_name": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "id",
+                                                "student_id",
+                                                "student_name",
+                                                "section_id",
+                                                "section_label",
+                                                "first_day",
+                                                "last_day",
+                                                "school_days",
+                                                "reason",
+                                                "note",
+                                                "status",
+                                                "asked_by",
+                                                "asked_at",
+                                                "answered_by",
+                                                "answered_at",
+                                                "answer_note"
+                                            ],
+                                            "type": "object"
+                                        }
+                                    },
+                                    "required": [
+                                        "data"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "The new request."
                     },
                     "401": {
                         "content": {
@@ -5637,6 +6219,17 @@
                         "schema": {
                             "type": "string"
                         }
+                    },
+                    {
+                        "description": "One key per attempt, 1 to 100 visible characters; a retry sends the same key and gets the first answer again.",
+                        "in": "header",
+                        "name": "Idempotency-Key",
+                        "required": true,
+                        "schema": {
+                            "maxLength": 100,
+                            "minLength": 1,
+                            "type": "string"
+                        }
                     }
                 ],
                 "responses": {
@@ -5657,6 +6250,52 @@
                             }
                         },
                         "description": "`ChildLeaveResource`"
+                    },
+                    "400": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "request.idempotency_key_missing"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                400
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
                     },
                     "401": {
                         "content": {
@@ -5804,7 +6443,8 @@
                                         "code": {
                                             "description": "The stable machine code the app branches on.",
                                             "enum": [
-                                                "child_leave.not_waiting"
+                                                "child_leave.not_waiting",
+                                                "request.idempotency_key_reused"
                                             ],
                                             "type": "string"
                                         },
@@ -6586,6 +7226,7 @@
                                         "code": {
                                             "description": "The stable machine code the app branches on.",
                                             "enum": [
+                                                "validation.failed",
                                                 "discipline.day_not_allowed"
                                             ],
                                             "type": "string"
@@ -6593,6 +7234,16 @@
                                         "detail": {
                                             "description": "The code's message, in the user's language.",
                                             "type": "string"
+                                        },
+                                        "errors": {
+                                            "additionalProperties": {
+                                                "items": {
+                                                    "type": "string"
+                                                },
+                                                "type": "array"
+                                            },
+                                            "description": "Each field that failed, with its messages.",
+                                            "type": "object"
                                         },
                                         "status": {
                                             "enum": [
@@ -6653,6 +7304,17 @@
                         "schema": {
                             "type": "string"
                         }
+                    },
+                    {
+                        "description": "One key per attempt, 1 to 100 visible characters; a retry sends the same key and gets the first answer again.",
+                        "in": "header",
+                        "name": "Idempotency-Key",
+                        "required": true,
+                        "schema": {
+                            "maxLength": 100,
+                            "minLength": 1,
+                            "type": "string"
+                        }
                     }
                 ],
                 "requestBody": {
@@ -6684,6 +7346,52 @@
                             }
                         },
                         "description": "`NoteResource`"
+                    },
+                    "400": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "request.idempotency_key_missing"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                400
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
                     },
                     "401": {
                         "content": {
@@ -6832,7 +7540,8 @@
                                         "code": {
                                             "description": "The stable machine code the app branches on.",
                                             "enum": [
-                                                "discipline.withdrawn"
+                                                "discipline.withdrawn",
+                                                "request.idempotency_key_reused"
                                             ],
                                             "type": "string"
                                         },
@@ -6869,6 +7578,62 @@
                             }
                         },
                         "description": "Conflict"
+                    },
+                    "422": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "validation.failed"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "errors": {
+                                            "additionalProperties": {
+                                                "items": {
+                                                    "type": "string"
+                                                },
+                                                "type": "array"
+                                            },
+                                            "description": "Each field that failed, with its messages.",
+                                            "type": "object"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                422
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
                     }
                 },
                 "summary": "Withdraw a discipline note",

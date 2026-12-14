@@ -26,7 +26,9 @@ use Symfony\Component\HttpFoundation\Response as HttpResponse;
  * declared (or already documented, as validation.failed is) for it. A code not in ProblemCodes fails the export.
  * Scramble keeps only a @throws tag's type, so the codes are read here, from the action's own docblock. A list (an
  * action with a `cursor` query parameter: CursorPage) also gets the 422 validation.failed CursorPage answers for a
- * cursor that is not one of its own, which Scramble cannot see through the call.
+ * cursor that is not one of its own, which Scramble cannot see through the call. A route behind the `idempotent`
+ * middleware gets its required `Idempotency-Key` header and the 400 and 409 that middleware answers (S250), so no
+ * action has to repeat them.
  */
 final class ProblemResponses extends OperationExtension
 {
@@ -45,6 +47,12 @@ final class ProblemResponses extends OperationExtension
 
         if (self::isList($operation)) {
             $declared[422][] = ProblemCodes::VALIDATION_FAILED;
+        }
+
+        if (in_array('idempotent', $routeInfo->route->gatherMiddleware(), true)) {
+            $declared[400][] = ProblemCodes::REQUEST_IDEMPOTENCY_KEY_MISSING;
+            $declared[409][] = ProblemCodes::REQUEST_IDEMPOTENCY_KEY_REUSED;
+            self::addIdempotencyKey($operation);
         }
 
         foreach ($declared as $status => $codes) {
@@ -130,6 +138,28 @@ final class ProblemResponses extends OperationExtension
         return Response::make($status)
             ->setDescription(HttpResponse::$statusTexts[$status] ?? 'Error')
             ->setContent(self::CONTENT_TYPE, $schema);
+    }
+
+    /** The header the `idempotent` middleware requires, unless the action already declares it. */
+    private static function addIdempotencyKey(Operation $operation): void
+    {
+        foreach ($operation->parameters as $parameter) {
+            if ($parameter instanceof Parameter && $parameter->in === 'header' && $parameter->name === 'Idempotency-Key') {
+                return;
+            }
+        }
+
+        $type = new StringType;
+        $type->setMin(1);
+        $type->setMax(100);
+        $schema = new Schema;
+        $schema->type = $type;
+
+        $header = Parameter::make('Idempotency-Key', 'header');
+        $header->required(true);
+        $header->description('One key per attempt, 1 to 100 visible characters; a retry sends the same key and gets the first answer again.');
+        $header->setSchema($schema);
+        $operation->addParameters([$header]);
     }
 
     private static function isList(Operation $operation): bool

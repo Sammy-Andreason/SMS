@@ -52,7 +52,7 @@ return [
     'settings' => [
         // Whether facilitators take attendance each period as well as the roll call.
         S::PERIOD_ATTENDANCE => ['type' => 'bool', 'default' => true, 'permission' => P::SETTINGS_MANAGE],
-        // How many school days back a held event may still be decided.
+        // How many school days back a mark still changes without the office's review (ConflictRule::mustHold).
         S::REVIEW_WINDOW => ['type' => 'int', 'default' => 7, 'rules' => ['integer', 'between:1,60'], 'permission' => P::SETTINGS_MANAGE],
         // Within how many hours of roll call the family hears of an absence.
         S::ALERT_WITHIN_HOURS => ['type' => 'int', 'default' => 4, 'rules' => ['integer', 'between:1,12'], 'permission' => P::SETTINGS_MANAGE],

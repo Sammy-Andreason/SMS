@@ -58,6 +58,7 @@ final class ChildNotesController
      * @throws Problem 404 resource.not_found
      * @throws Problem 409 discipline.already_acknowledged
      * @throws Problem 409 discipline.withdrawn
+     * @throws Problem 422 validation.failed
      */
     #[BodyParameter('reply', 'An optional reply, up to 1,000 characters.', type: 'string')]
     public function acknowledge(Request $request, School $school, Student $student, DisciplineNote $note, AcknowledgeNote $acknowledge): NoteResource

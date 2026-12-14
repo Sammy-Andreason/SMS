@@ -45,6 +45,7 @@ final class NotesController
      * for a serious note the principals. With the phone's `id` (UUIDv7) the author's retry answers 200 with the same
      * note and tells nobody again; anyone else's create with that id is 409 `resource.id_conflict`.
      *
+     * @throws Problem 422 validation.failed
      * @throws Problem 422 discipline.day_not_allowed
      * @throws Problem 409 resource.id_conflict
      */
@@ -138,6 +139,7 @@ final class NotesController
      *
      * @throws Problem 403 discipline.not_yours
      * @throws Problem 409 discipline.withdrawn
+     * @throws Problem 422 validation.failed
      */
     #[BodyParameter('reason', 'Why it is withdrawn, up to 255 characters.', required: true, type: 'string')]
     public function withdraw(Request $request, School $school, DisciplineNote $note, WithdrawNote $withdraw): NoteResource

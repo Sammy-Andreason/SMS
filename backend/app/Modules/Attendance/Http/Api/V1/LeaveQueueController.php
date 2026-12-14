@@ -62,7 +62,8 @@ final class LeaveQueueController
      * Accept a child's leave.
      *
      * Only the roll-call taker of the request's section on its first day, or someone who may take any section's roll
-     * call; only while waiting. The family is told. A roll call already saved is not changed: a morning roll call made
+     * call; only while waiting. The family is told. The child's `absent` morning marks on the leave's days up to today
+     * become `leave` (S240), except on a day past the review window or in a finalised month; a morning roll call made
      * later marks the child on leave. Optional `note` (at most 500 characters). Needs an `Idempotency-Key`.
      *
      * @param  School  $school  bound by the route (the tenant middleware has already made it current)
@@ -72,6 +73,8 @@ final class LeaveQueueController
      */
     public function accept(School $school, ChildLeaveRequest $leaveRequest, Request $request, AnswerChildLeave $answer): ChildLeaveResource
     {
+        $request->validate(['note' => ['nullable', 'string', 'max:'.AnswerChildLeave::NOTE_MAX]]);
+
         return $this->answer($leaveRequest, $request, $answer, true);
     }
 
@@ -89,12 +92,14 @@ final class LeaveQueueController
      */
     public function decline(School $school, ChildLeaveRequest $leaveRequest, Request $request, AnswerChildLeave $answer): ChildLeaveResource
     {
+        $request->validate(['note' => ['nullable', 'string', 'max:'.AnswerChildLeave::NOTE_MAX]]);
+
         return $this->answer($leaveRequest, $request, $answer, false);
     }
 
+    /** Both answers validate `note` in their own body, so the API description sees it. */
     private function answer(ChildLeaveRequest $leaveRequest, Request $request, AnswerChildLeave $answer, bool $accept): ChildLeaveResource
     {
-        $request->validate(['note' => ['nullable', 'string', 'max:'.AnswerChildLeave::NOTE_MAX]]);
         $note = $request->input('note');
 
         $answer->handle($leaveRequest, $accept, is_string($note) ? $note : null);
