@@ -133,6 +133,11 @@ Short stage. It can follow the foundation plan, so the pilot uses setup, staff a
 
 The pain the product was started for. Attendance needs the app, so the app arrives here, and parent payment proof, push notifications and absence alerts arrive with it (O26). Needs its own design document before planning.
 
+**Progress (2026-12-14)**
+- Design: `docs/superpowers/specs/2026-12-12-stage-2-app-attendance-staff-design.md` (owner approved). Stage 2 is built in three parts.
+- **Part 1 built** (plan `docs/superpowers/plans/2026-12-12-stage-2-part-1-app-attendance.md`): the server side of the app's sign-in home (`/me`, devices, children, sections, a student's own record), the school calendar, the inbox with push and email, a required parent email, student attendance (morning roll call and periods, offline sync, absence alerts, held changes for review, month finalise, reports on web and API), parent leave for a child, discipline notes, and the published API description `docs/api/openapi-v1.json`. Left for Part 1: the last review and its fixes, then the owner confirms its rulings.
+- Next: Part 2 (staff profile, staff check-in and leave), Part 3 (fees and payment proof in the app, fee reminders by push and email, the principal's overview and approvals), and the Flutter app itself.
+
 **Delivers — Mobile app** (the foundation plan's Tasks 17–20, unchanged)
 - Mobile API: the signed-in user and their schools (`/me`), a parent's children, a facilitator's sections, a student's own record. The general API throttle.
 - Flutter app: skeleton, sign-in, school switcher, simple parent, facilitator and student home screens.

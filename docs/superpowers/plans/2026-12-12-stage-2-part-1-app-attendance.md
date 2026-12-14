@@ -947,7 +947,7 @@ Every name below exists when part 1 is done; parts 2 and 3 use them and change n
 | Who takes roll call (other modules) | `App\Modules\Attendance\Contracts\RollCallTakers`: `takerOf(string $sectionId, CarbonImmutable $date): ?string`, `sectionIdsOf(string $staffId, CarbonImmutable $date): list<string>` | B1 |
 | Who takes roll call (the seam part 2 edits) | `App\Modules\Attendance\Queries\RollCallTaker` (Attendance-internal); **part 2 edits only the body of `private function isAway(string $staffId, CarbonImmutable $date): bool`** in `app/Modules/Attendance/Queries/RollCallTaker.php`, calling a `Leave\Contracts\` interface, adds `'leave'` to `app/Modules/Attendance/module.php` `dependsOn`, and adds rows to `tests/Modules/Attendance/RollCallTakerTest.php` | B1 |
 | Roll call of a day | `App\Modules\Attendance\Contracts\RollCallStatus`: `missingOn(CarbonImmutable $date): list<string>` (section ids), `forDay(CarbonImmutable $date): list<SectionRollCall>`, `studentCounts(CarbonImmutable $date): array{present: int, absent: int, leave: int}`; `SectionRollCall(string $sectionId, ?string $takerStaffId, bool $taken, ?CarbonImmutable $takenAt, ?string $takenByStaffId)`. Attendance reports stay Attendance-internal; other modules link to Attendance's routes | B6 |
-| Users bound to a record | `App\Platform\Identity\BoundUsers::of(SubjectKind $kind, string $recordId): list<string>`, `has(SubjectKind $kind, string $recordId): bool` | A7 |
+| Users bound to a record | `App\Platform\Identity\BoundUsers::of(SubjectKind $kind, string $recordId): list<string>`, `has(SubjectKind $kind, string $recordId): bool`; bound, not necessarily still allowed, so pick recipients through `Audiences` (S171) | A7 |
 | Parent and student permissions | add the key to `PermissionRegistry::NOT_OFFERED` so the staff Roles screen never offers it | A3 |
 | Register a notification type | the module manifest: `'notifications' => ['<module>.<name>' => ['channels' => ['inbox', 'push', 'email']]]`; `push` requires `inbox`; `sms` still allowed for `send()` | A3 |
 | Send a notification | `Notifier::notify(string $type, Recipient $to, AppNotice $notice): void`; `new AppNotice($title, $body, $targetKind, $targetId, $studentId, $emailSubject)`; title, body and subject via `__()` | A7 |
@@ -960,8 +960,8 @@ Every name below exists when part 1 is done; parts 2 and 3 use them and change n
 | Creates | `CreatesWithClientId::createWithClientId(...)` | existing |
 | Idempotent actions | route middleware `idempotent` (header `Idempotency-Key`; 400 `request.idempotency_key_missing`, 409 `request.idempotency_key_reused`; replay sets `Idempotent-Replay: true`; an action behind it catches a query error only around its own `DB::transaction`, Phase A M5) | A5 |
 | Lists | `CursorPage::respond($query, $request, Resource::class, newestFirst: bool)` | A5 |
-| OpenAPI | Scramble; `#[Group]` per controller, summary line, `$request->validate`, typed resources, `@response` for cursor envelopes, `@throws Problem <status> <code>`; run `php artisan api:openapi` and commit `docs/api/openapi-v1.json`; `OpenApiSpecTest` fails on drift | A5 |
-| Change cursor | `App\Platform\Sync\SyncCounter::next(string $stream): int` inside a transaction | B1 |
+| OpenAPI | Scramble; `#[Group]` per controller, summary line, `$request->validate`, typed resources, `@response` for cursor envelopes, `@throws Problem <status> <code>`; a route behind `idempotent` gets its header, 400 and 409 automatically (S250); validate the body in the action itself; run `php artisan api:openapi` and commit `docs/api/openapi-v1.json`; `OpenApiSpecTest` fails on drift | A5 |
+| Change cursor | `App\Platform\Sync\SyncCounter::next(string $stream): int` inside a transaction; `lock(string $stream): int` takes the same lock without a new number (B2) | B1 |
 | Own test database | `TEST_DB_NAME=sms_test_<letters>`; `bin/setup-db.sh` creates it | A1 |
 
 ---

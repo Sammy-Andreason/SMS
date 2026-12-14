@@ -64,7 +64,7 @@ backend/app/
   Modules/
     School/        academic years, classes, sections, subjects            (core)
     People/        students, guardians, staff, enrolments, import         (core)
-    Attendance/  Leave/  Fees/  Ledger/  Banking/  Payables/  Payroll/
+    Attendance/  Discipline/  Leave/  Fees/  Ledger/  Banking/  Payables/  Payroll/
     Timetable/  Assignments/  Diary/  Results/
     Library/  Admissions/  Enrichment/  Appraisal/  Recruitment/
 ```
@@ -74,6 +74,8 @@ Three tiers with one-way dependencies:
 1. **Platform**: depends on nothing in `Modules/`.
 2. **Core modules** (`School`, `People`): depend on Platform. Every feature module may read their models directly, because almost everything points at a student, an enrolment, a staff member or a section, and wrapping those in interfaces would be ceremony.
 3. **Feature modules**: depend on Platform and Core. They may use another feature module only through that module's `Contracts/` and `Events/` namespaces, and only if the dependency is declared.
+
+**The core tier is exactly `School` and `People`** (owner's decision, 2026-12-13; Stage 2 Part 1 rulings S46 and S47). Only their `Models\` and the enums at their root may be read directly; a guard-rail test pins the list, and it is never edited to let a module in. Modules every school uses, such as `Attendance` and `Discipline` (Stage 2), are not core: they are feature modules with no `switch` in their manifest (`tier 'feature'`), which makes them always on, absent from the school admin's module switch and without `module:` middleware on their routes. Making one switchable later is a manifest `switch` and the middleware. Another module reaches them only through their `Contracts\` (interfaces bound in their service provider, returning plain DTOs or arrays that live in `Contracts\`) or `Events\`; an enum another module needs lives in `Contracts\` too, except School's shared enums (`Weekday`, `ClosureKind`), which sit at School's root. Entry points (`Http\`, `Livewire\`) name only their own module, Platform, and core models and root enums: when a screen or API action needs another module's contract, a `Queries\`, `Actions\` or `Support\` class of its own module wraps it.
 
 A core module may define a contract in its `Contracts/` that a feature module implements and binds (amendment A7, O27). Example: `People\Contracts\EnrolmentChangeGate`, which `VoidEnrolment` calls and Fees binds so that an enrolment with money on it is not voided. People binds a default that allows. The dependency still points from feature to core.
 
@@ -130,6 +132,10 @@ Contracts worth naming now:
 | `StaffAttendanceSummary` | Leave | Payroll |
 | `AssignmentMarks` (marks to count toward results) | Assignments | Results |
 | `Notifier` | Platform | all |
+| `SchoolCalendar` (is a date a school day, count and list school days, the previous one, school days ago) | School | Attendance; Leave and reports later |
+| `RollCallTakers` (who takes a section's roll call on a date, and a staff member's sections) | Attendance | Stage 2 Parts 2 and 3 |
+| `RollCallStatus` (sections missing a roll call, each section's roll call of a day, the day's counts) | Attendance | Stage 2 Parts 2 and 3 |
+| `Audiences` (whom to tell: a student's family, a staff member, the principals) | Platform, bound by People | every module that notifies |
 
 ### 1.5 Recipe for a new module
 
@@ -692,56 +698,92 @@ school_role_permissions  school_id, role_id, permission, granted             -- 
 
 ### 6.1 Data model (module `Attendance`)
 
+Built in Stage 2 Part 1. This section describes what was built; where it departs from the first design, the departure and its ruling are named (rulings S1 to S59 are in the ledger of the Stage 2 Part 1 plan, `docs/superpowers/plans/2026-12-12-stage-2-part-1-app-attendance.md`; S60 upward, made during the build, are in its working ledger `.superpowers/sdd/2026-12-12-stage-2-part-1-app-attendance/`, `progress.md` and the task reports, until they are copied into the plan for the owner).
+
 ```
-attendance_sessions
-  id (client or server UUID), school_id, academic_year_id, section_id, attendance_date,
-  kind (morning|period|enrichment), period_no null, taken_by_staff_id,
-  roster_count, present_count, completed_at
-  unique (school_id, section_id, attendance_date, kind, period_no)        -- natural key
+attendance_sessions                    -- one roll call or one period's attendance
+  id (the phone's UUID, or the server's), school_id, academic_year_id, section_id, attendance_date,
+  kind (morning|period), period_no null (1 to 12, null for morning), subject_id null,
+  taken_by_staff_id, roster_count, present_count, completed_at
+  unique (school_id, section_id, attendance_date, kind, period_no) nulls not distinct   -- natural key
 
 attendance_marks                       -- current state, one row per student per session
   id, school_id, session_id, enrolment_id, status (present|absent|leave|left_early),
-  left_at_period null, winning_event_id (plain uuid, no FK; see §9.3), change_seq bigint
+  left_at_period null, winning_event_id null (plain uuid, no FK; see §9.3), change_seq bigint
   unique (school_id, session_id, enrolment_id)
 
 attendance_mark_events                 -- append-only; this is the log the PRD asks for
   id (client UUID), school_id, session_id, enrolment_id, status, left_at_period,
   recorded_by_staff_id, device_id, recorded_at_device, device_sent_at, received_at,
-  effective_recorded_at, outcome (applied|superseded|held_for_review), superseded_event_id null
+  effective_recorded_at, outcome (applied|superseded|held_for_review),
+  superseded_by_event_id null, replaced_event_id null,                    -- plain uuids, no FK
+  review_decision null (accepted|declined), reviewed_by_user_id null, reviewed_at null
 
 attendance_monthly_summaries           -- rebuildable projection for reports
   school_id, enrolment_id, month, days_present, days_absent, days_leave, days_left_early
+
+attendance_month_finalisations         -- a month the principal has finalised (no reopening in Part 1)
+  school_id, month, finalised_by_user_id, finalised_at
+
+attendance_absence_alerts              -- one open alert per student and day
+  school_id, enrolment_id, attendance_date, sent_at, corrected_at null
+
+child_leave_requests                   -- a parent's leave for a child (Stage 2 Part 1)
+  school_id, student_id, section_id, asked_by_guardian_id, first_day, last_day, school_days,
+  reason (sick|family|other), note, status (waiting|accepted|declined|cancelled),
+  answered_by_staff_id, answered_at, answer_note
 ```
+
+Departures from the first design:
+- **No `enrichment` session kind** in Stage 2 (S54): no enrichment classes exist yet. A new enum case and CHECK come with them.
+- **Two pointers instead of `superseded_event_id`** (S55): a loser's `superseded_by_event_id` names the event that beat it, and a winner's `replaced_event_id` names the one it replaced, so the change log reads both ways. Neither is a foreign key; nothing points into the event log (§9.3).
+- **Review columns.** An event is kept exactly as received with its arrival outcome. When the office decides a held event, only the three review columns are set, once each (a database trigger refuses any other change, S21). Accepting does not rewrite the event's outcome: the mark's `winning_event_id` says which event stands.
+- **Period subject.** A period session may name a subject (`subject_id`), as the prototype does (S26).
+
+How marks are written:
+- **Default marks.** When a morning session is first made, the server writes a mark for every student placed in the section that day: `leave` where an accepted child leave covers the day, else `present` (S20). These marks have no event (`winning_event_id` null), and any event beats them. So a facilitator taps only the exceptions.
+- **One write path.** A mark is made or changed only through `Sync\ApplyMark` (S52): a sync push, an accepted held event and an accepted child leave all go through it. It owns `change_seq`, the session's `present_count` and `roster_count`, and the monthly summary. A push recounts each session it touched once, at its end (S241).
+- **Morning sessions are complete.** Every placed student has a mark. A morning session's `roster_count` is its number of marks, so a student placed by a back-dated placement after the roll call joins with their first mark (S242). Period sessions store marks only for exceptions; their `roster_count` stays as it was when made.
+- **Marks are Fact rows** whose state columns change; they are not audited, because the events are the log (S22).
+- **"Left early"** lives on period marks, with the period left at. A day present in the morning with a left-early period mark counts as left early in reports (S44).
 
 **Row per student, or exceptions only?** Mixed, and decided by arithmetic (200 school days):
 
 - Morning roll call stores a mark for every student. It is the legal record of "present for the day" and the basis of every report; with explicit rows, "days present" is a count, with no inference about who was on the roster that day. Cost: 1,500 students x 200 days = 300,000 rows a year for the largest school.
 - Period attendance stores the session (with `present_count`) and marks only for exceptions. That matches what the facilitator actually does (PRD §7.3: confirm the head count, flag exceptions). Cost at 1,500 students, 50 sections, 7 periods: 70,000 sessions plus about 5% exceptions = 105,000 marks a year. Row-per-student would be 2.1 million a year for one school, seven times the morning data, to record "nothing happened".
 
-One table, one rule: `kind = morning` sessions are complete (trigger or `completed_at` check requires `marks = roster_count`); other kinds are sparse.
+**Who takes the roll call** of a section on a day (`Queries\RollCallTaker`, offered to other modules as `Contracts\RollCallTakers`): the section's class facilitator; when there is none, or they are archived, the principal (the first not-archived built-in principal by name, S41, S140). Part 2 adds "away on leave" there. A principal or school admin (`attendance.roll_call.any`) may take any section's roll call; any holder of `attendance.period.take` may take a period for any current section (S25). Period attendance is a per-school setting (`attendance.period_attendance`, on by default).
+
+**School days** come from School's calendar (`School\Contracts\SchoolCalendar`): the school's weekdays (`school.weekdays`, one setting for every date, past ones included, so change it only between academic years, S174) minus holidays and breaks, and only inside an academic year. Marks on a day later made a holiday are kept but not counted (S32).
+
+**Reports** (web and API) count a student only on the school days they were placed in the section. The class percentage is present days out of those school days; days with no roll call show separately, so a missing roll call lowers the percentage and is visible (S45). A month may be finalised by the principal once it is over, even with held events still waiting (S56); there is no reopening in Part 1 (S30).
 
 ### 6.2 Conflict rule
 
-PRD: later-recorded wins, logged. Phone clocks are unreliable, so "later" is defined by the server:
+PRD: later-recorded wins, logged. Phone clocks are unreliable, so "later" is defined by the server (`Sync\ConflictRule`, a pure class):
 
 1. Each event carries `recorded_at_device`. Each sync request carries `device_sent_at` (the phone's clock at send time).
-2. Server computes `effective_recorded_at = recorded_at_device + (received_at - device_sent_at)`, clamped to be no later than `received_at`. A phone whose clock is three hours wrong is corrected, because the error cancels out.
-3. For one `(session, enrolment)`, the event with the greatest `effective_recorded_at` wins; ties go to the later `received_at`, then the greater event id.
-4. Every event is kept. The loser is marked `superseded` with a pointer to the winner. That table is the change log; the web shows "changed from absent to present by X at 09:14".
-5. Events for a date more than 7 days old (setting), or in a month whose attendance report the school has finalised, are stored as `held_for_review` and do not change the mark until a class facilitator or admin accepts them. This stops a phone that was offline for three weeks from rewriting reported totals.
+2. Server computes `effective_recorded_at = recorded_at_device + (received_at - device_sent_at)`, clamped to be no later than `received_at`. A phone whose clock is three hours wrong is corrected, because the error cancels out. Times are kept and compared to the microsecond.
+3. For one `(session, enrolment)`, the event with the greatest `effective_recorded_at` wins; ties go to the later `received_at`, then the greater event id. A default mark (no event) loses to any event.
+4. Every event is kept. The loser is marked `superseded` with a pointer to the winner, and the winner points at the event it replaced. That table is the change log; the web shows "changed from absent to present by X at 09:14".
+5. **Held for review.** An event is stored as `held_for_review` and does not change the mark when its session's date is in a month the school has finalised, or when its date is more than the review window back on a session that already existed before this push. The window counts **school days**, not calendar days (setting `attendance.review_window_school_days`, default 7, 1 to 60; S23). This stops a phone that was offline for three weeks from rewriting reported totals.
+   - **A first roll call is not held for its age** (S160, a departure from the first design): when the push itself makes the session (no roll call was ever taken that day), its events apply even if the day is past the window, because they rewrite nothing; without this the register would show absent students as present until the office decided. Only a finalised month holds them. A second phone's events for that same late day are held, since its session then already exists.
+   - **Who decides** (S53, a departure): holders of `attendance.review.decide`, by default the principal and the school admin, on the web's review screen, not the class facilitator, who works in the app. A school that wants facilitators to decide ticks the permission on their role. Accepting applies the event only if it is still the latest recorded mark; otherwise the later mark stands (S24). Declining leaves the mark. Deciding sends no absence alert.
+6. **An accepted child leave** (S240) turns the child's `absent` morning marks on the leave's days, up to today, into `leave`. It does this through an event the server makes (device id all zeros, recorded by the staff member who accepted, at the time of accepting) and `ApplyMark`, so the change is in the log and the rule above still weighs it: a phone's mark recorded later wins over it. Present and left-early marks are left (the child was there), and so is a day the rule would hold.
 
 Known limit: if someone changes the phone's clock between marking and syncing, the correction is wrong. The clamp bounds the damage and the log shows it.
 
 ### 6.3 Protocol
 
-Phone storage: SQLite through Drift, with a `roster` cache and an `outbox` table. Only attendance is writable offline.
+Phone storage: SQLite through Drift, with a `roster` cache and an `outbox` table. Only attendance is writable offline. The exact request and answer shapes are in `docs/api/openapi-v1.json`.
 
-- **Pull**: `GET /api/v1/schools/{school}/attendance/sync?cursor=<change_seq>` returns the facilitator's sections, their rosters (enrolment id, name, roll no, photo ref), today's and recent sessions, and all marks with `change_seq` greater than the cursor, plus the new cursor. The cursor is never a timestamp. `change_seq` is not a Postgres sequence either: sequence values are handed out at insert time but become visible at commit time, so a slow transaction holding 41 could commit after a pull has already seen 42 and moved its cursor past it, and that row would be skipped for good. Instead `change_seq` is a per-school counter row (`sync_counters (school_id, stream, value)`) locked `FOR UPDATE` and incremented inside the transaction that applies the push. Writers to one school's attendance stream are therefore serialised, and values become visible in order. The lock is held for one batch of a few dozen rows; with at most about 50 sections syncing in a morning this is not a bottleneck.
-- **Push**: `POST /api/v1/schools/{school}/attendance/sync` with `device_id`, `device_sent_at`, and a batch of sessions and events (client UUIDs). The server processes each event in order and answers per event: `applied`, `superseded` (with the current mark), `held_for_review`, or `rejected` (with a code: not your section, enrolment not in section on that date, school inactive).
-- **Idempotent**: an event id already stored is answered with its recorded outcome. The phone deletes an outbox row only after an answer for it.
+- **Pull**: `GET /api/v1/schools/{school}/attendance/sync?cursor=<n>` returns the sections whose morning roll call the caller takes today (`takes_roll_call`) and, with period attendance on and the caller allowed to take periods, every other current section; each with today's roster (enrolment id, student id, name, roll no, and a `prefill` of `leave` where an accepted child leave covers today, else null). It also returns every session of those sections from `review_window_from` (the first day a push changes without review) to `today`, their marks changed after the cursor, and the new cursor. The cursor is a change number, never a timestamp. `change_seq` is not a Postgres sequence either: sequence values are handed out at insert time but become visible at commit time, so a slow transaction holding 41 could commit after a pull has already seen 42 and moved its cursor past it, and that row would be skipped for good. Instead `change_seq` is a per-school counter row (`sync_counters (school_id, stream, value)`, `Platform\Sync\SyncCounter`) locked `FOR UPDATE` and incremented inside the transaction that applies the push. Writers to one school's attendance stream are therefore serialised, and values become visible in order. The lock is held for one batch of a few dozen rows; with at most about 50 sections syncing in a morning this is not a bottleneck. Deciding a held event, accepting a child leave and finalising a month take the same lock first.
+- **Two cursors** (S155, S163): the push answer also carries a `cursor`, the school's change number after that push. It is not a pull cursor: other phones' changes below it may not have been pulled yet. The app resumes pulling only from the last pull's own `cursor`. A cursor holds for the sections and window it was earned in: when a pull names a section the phone did not have, or `review_window_from` moves earlier, the app pulls again from 0. The pull has no page limit yet (about 2 MB on a large school's first pull; go-live list, S245).
+- **Push**: `POST /api/v1/schools/{school}/attendance/sync` with `device_id`, `device_sent_at`, and a batch of sessions and events (client UUIDs). The server processes each event in order and answers per event: `applied`, `superseded` (with the current mark), `held_for_review`, or `rejected` with a code (`unknown_session`, `not_your_section`, `period_attendance_off`, `enrolment_not_in_section`, `not_a_school_day`, `future_date`, `status_not_allowed`). A rejected event is not stored, so it may be sent again once the reason is gone. A session whose section is not current or whose subject is unknown is not made, and its events answer `unknown_session` (S244).
+- **Idempotent**: an event id already stored is answered with its recorded outcome, before the per-event checks (S57; the route's `attendance.sync` permission and the school check still apply). The phone deletes an outbox row only after an answer for it. The push needs no `Idempotency-Key`: the event ids are the idempotency.
 - **Session identity**: two facilitators offline may both create the morning session for the same section. The server resolves by the natural key and returns the canonical session id; the phone rewrites its local reference.
-- **Authorisation at sync time, not at mark time**: a facilitator removed from the school before syncing gets `rejected` for everything; the outbox is kept and shown to them rather than silently dropped.
-- Absent notifications to parents fire from the `applied` outcome, after commit, and only for events less than a few hours old, so a late sync does not send yesterday's absences.
+- **Someone removed from the school** (S28, a departure): the first design answered `rejected` for every event. Built: the whole push gets `403 school.forbidden`, because the tenant middleware refuses a user with no role in the school before any controller runs, and answering 200 would need a sync route outside it, loosening tenancy. The app reads that 403 as "every event of this school rejected": it keeps the outbox and shows it to the user rather than dropping it silently, and stops retrying on its own. Because the same 403 answers an unknown or inactive school, the rows stay sendable, so they go out if access returns (a role given back, the school made active again).
+- **Absence alerts** fire from the `applied` outcome, after commit, only for a session dated the school's today and recorded within `attendance.alert_within_hours` (default 4), so a late sync does not send yesterday's absences. The alert waits 5 minutes and checks the mark is still absent (S29). A student marked present after an alert gets a "present after all" notice; a later absence the same day sends a fresh alert (S188). Held, superseded and rejected events, decided held events and accepted leave send nothing.
 
 Check: a table-driven test of the conflict rule (clock skew, ties, replays, late events), and a replay test that pushes the same batch three times and asserts identical state.
 
@@ -751,7 +793,7 @@ Check: a table-driven test of the conflict rule (clock skew, ties, replays, late
 
 - **Shape**: `/api/v1/schools/{school}/<module>/...`, the school id in the path, plus the school-less `/api/v1/auth/*` and `/api/v1/me`. The path makes the tenant explicit in every log line and makes switching schools stateless.
 - **Versioning**: major version in the URL. Within `v1` only additive changes. The app sends `X-App-Version`; the server can answer `426` with a minimum version, so an old app is told to update instead of misbehaving. A `v2` route file is added per module only when a breaking change is unavoidable, and `v1` stays until usage stops.
-- **Contract** (built in Stage 2 Part 1): the OpenAPI description `docs/api/openapi-v1.json`, generated from the routes, requests and resources by Scramble (a dev package only) and committed. `php artisan api:openapi` writes it, with keys sorted so a diff shows only real changes; `OpenApiSpecTest` fails when the generated file differs from the committed one, so an API change is always a visible diff. Every task that touches the API runs the command and commits the file. No docs page is served in any environment. Errors are described as `application/problem+json`: an action lists each Problem it can answer in its docblock (`@throws Problem 409 <code>`), and a list (one that takes `cursor`) also gets the 422 it answers for a bad cursor. Outside `Platform/Http/OpenApi`, app code uses only Scramble's attributes (`#[Group]`, `#[QueryParameter]`), which are plain names until Scramble reads them, so a production install without dev packages still boots. The Dart API client is generated from the file.
+- **Contract** (built in Stage 2 Part 1): the OpenAPI description `docs/api/openapi-v1.json`, generated from the routes, requests and resources by Scramble (a dev package only) and committed. `php artisan api:openapi` writes it, with keys sorted so a diff shows only real changes; `OpenApiSpecTest` fails when the generated file differs from the committed one, so an API change is always a visible diff. Every task that touches the API runs the command and commits the file. No docs page is served in any environment. Errors are described as `application/problem+json`: an action lists each Problem it can answer in its docblock (`@throws Problem 409 <code>`), a list (one that takes `cursor`) also gets the 422 it answers for a bad cursor, and a route behind the `idempotent` middleware gets its required `Idempotency-Key` header with the 400 and 409 below, without the action repeating them (S250). Each controller carries `#[Group]`, a summary line and a description in its docblock; it validates with `$request->validate` in the action itself (so Scramble sees the body) and documents what Scramble cannot infer: a cursor page's envelope by `@response`, a create's 201 and 200 by `#[Response]`. `OpenApiCompletenessTest` reads the committed file and fails when an API route is missing from it, a school route lacks its 401 and 403, an idempotent route lacks its header or problems, an action with a body lacks its 422, a success answers anything but a JSON object, or any field is named for a phone, an email, a CID or an address. Outside `Platform/Http/OpenApi`, app code uses only Scramble's attributes (`#[Group]`, `#[QueryParameter]`), which are plain names until Scramble reads them, so a production install without dev packages still boots. The Dart API client is generated from the file.
 - **Auth**: Sanctum personal access tokens, one per device, obtained by OTP. Tokens carry no roles; roles and school status are recomputed per request (as the plan already requires). Users can list and revoke devices. Rate limits on OTP per identifier and per IP.
 - **Authorisation**: every route declares a permission (`->can('fees.payment.verify')`). A route-walking test fails on any route under `/schools/{school}` that has none.
 - **Ids**: UUIDs everywhere. Creates accept a client-supplied `id`; repeating the request returns the existing resource. That covers idempotency for creates.
@@ -761,7 +803,7 @@ Check: a table-driven test of the conflict rule (clock skew, ties, replays, late
 - **Payload size** (mobile data costs): sparse resources, gzip, `ETag`/`If-None-Match` on read endpoints the app polls (timetable, diary, fee status).
 - **Devices**: `GET /api/v1/me` lists the schools where the user holds a role now (support access left out), with the roles, the school's role names and the unread count there. `GET /api/v1/me/devices` lists the user's signed-in devices (one Sanctum token each, named by a device id) and `DELETE /api/v1/me/devices/{deviceId}` signs one out. Signing a device out, or `POST /api/v1/auth/logout`, drops its push token first, so a signed-out phone is never pushed to.
 - **Push**: Firebase Cloud Messaging for Android and iOS, called by plain HTTP v1 with a service account (`config/push.php`, `PUSH_DRIVER=fcm`; no Firebase package). `device_tokens (user_id, device_id, token, platform, app_version, last_seen_at)` is global: one row per user and device, written by `PUT /api/v1/me/devices/current/push-token`. One FCM token belongs to one row at a time: registering a token another row holds (the same phone signed in by someone else) moves it, so a shared phone is pushed once and only for whoever registered last; two registrations at once end the same way. A token FCM answers UNREGISTERED is deleted. A push carries only a type, a school id and a record id in `data`, and one fixed generic title and body, never names, marks, amounts or notes; the app fetches the content with its token. This keeps personal data out of a foreign push service and makes pushes safe on a locked screen.
-- **Inbox**: every app notice is also a row in `notifications`, read through `/api/v1/schools/{school}/inbox` (newest first), `inbox/unread-count`, `inbox/{id}/read` and `inbox/read-all`. A user sees the rows addressed to the records they are bound to in that school now (their guardian records with a current child, their staff record, their student record); anyone else's notice is a 404. Push is a hint; the inbox is the truth, so a dropped push loses nothing. Rows are kept 90 days.
+- **Inbox**: every app notice is also a row in `notifications`, read through `/api/v1/schools/{school}/inbox` (newest first), `inbox/unread-count`, `inbox/{id}/read` and `inbox/read-all`. A user sees the rows addressed to the records they are bound to in that school now (their guardian records with a current child, their staff record, their student record); anyone else's notice is a 404. Push is a hint; the inbox is the truth, so a dropped push loses nothing. Rows are kept 90 days. The inbox is read per school (S7): there is no cross-school inbox; `/me` gives each school's unread count and the app merges the schools itself.
 
 ---
 
@@ -791,6 +833,8 @@ One entry point per channel, in Platform's `Notifier`. Modules never call a chan
 - `Notifier::email(type, recipient, subject, text)` sends one email (school website plan W5): the type must name the `email` channel and the recipient must have an email address. The delivery is written inside the caller's transaction (cost 0, never metered or capped), and `SendEmailDelivery` is queued once it commits, on the `notifications` queue, encrypted. The subject is a fixed line the caller writes, one line only; the mail has no Reply-To and no From of its own (`mail.from`). A mailer's error marks the delivery failed with the error's class; the report names only the delivery and that class, never the address or the text.
 
 - `Notifier::notify(type, recipient, notice)` is the app's notice (Stage 2): by the channels the type names, it writes one inbox row for the recipient record (a guardian, staff member or student), queues one push per device of each user bound to that record in the school (`BoundUsers`; a record with no login gets no push and no error), and emails through `email()` when the recipient has an address. All inside the caller's transaction; the pushes are sent by `SendPushDelivery` after commit. The notice's title and body (which may name the child) go to the inbox and the email only, never to the push. A type that names push must name inbox too, and `notify()` refuses a type that names SMS. Whom to tell is `Notifications\Contracts\Audiences`, bound by People: a student's family (current guardians, primary first, then the student when they have a login), a staff member, or the principals.
+- **The inbox is keyed by the recipient record**, `notifications (school_id, recipient_kind, recipient_id, type, title, body, target_kind, target_id, student_id, read_at)`, not by user (S8): a parent who signs in later sees earlier notices, and no row tells the school who has a login. Two people sharing one guardian record share one read state. Pushes look the users up at send time through `Platform\Identity\BoundUsers` (bound, not necessarily still allowed, S171).
+- **Push transport**: `Notifications\Push\PushTransport`, chosen by `config('push.driver')`: `fcm` in production (`FCM_PROJECT_ID`, `FCM_CREDENTIALS`), `log` in development (the type and ids go to the log), `fake` in tests (`Tests\Support\FakePushTransport::sent()`). A push carries `type`, `school_id` and `record_id` only, under a fixed title and body (S9). A token FCM answers UNREGISTERED is dropped; any other error marks the delivery failed (S10). On the go-live list: retrying on FCM 5xx and 429 and HTTP timeouts (S172).
 
 - Each notification type is registered in a module manifest with its default channels (PRD §6.3: push for routine, SMS for OTP and fee reminders, email where present).
 - Recipient resolution lives in Platform: "guardians of this student and the student if they have a login" is one function, so the PRD rule (§5) is implemented once.
@@ -1079,7 +1123,7 @@ Where the two independent proposals differed, what was decided, and what would r
 | 19 | Submission retention | — | Delete after 12 months | **Discussion:** default keep, owner decides | Owner decision |
 | 20 | Soft deletes | Avoid by default | Banned by architecture test | **B** | — |
 | 21 | Polymorphic relations | Not covered | Banned except two value-reference logs | **B** | — |
-| 22 | Late offline attendance | Later-recorded wins | Same, but events older than 7 days or in a finalised month are held for review | **B** | — |
+| 22 | Late offline attendance | Later-recorded wins | Same, but events older than 7 days or in a finalised month are held for review | **B** | Built in Stage 2 as 7 school days, a setting, and a first roll call is not held for its age (§6.2) |
 
 Both proposals already agreed on: modular monolith, Postgres row-level security, composite foreign keys, UUIDv7 keys, integer chhetrum, UTC instants with local business dates, insert-only ledger behind one posting contract, effective-dated payroll rules with snapshots and no formula language, Postgres in tests, object storage, point-in-time recovery, Docker Compose for portability to a Bhutan host.
 
