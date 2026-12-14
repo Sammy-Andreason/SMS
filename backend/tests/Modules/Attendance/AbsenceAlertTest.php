@@ -276,11 +276,29 @@ it('sends the present-after-all note for a correction that syncs after the alert
         ->and(array_unique(array_column(inboxRows($f['school']), 1)))->toBe([$mother->id])
         ->and(inSchool($f['school'], fn (): AbsenceAlert => AbsenceAlert::query()->sole())->corrected_at)->not->toBeNull();
 
-    // An absence recorded as long ago still alerts nobody: the window is the alert's alone.
+    // The family was told "present after all" today, so a later absence that syncs just as late must reach them too (S272):
+    // their last message may never say present while the mark says absent.
     $again = S::id();
     S::push($f['school'], $f['karma'], S::body([], [S::mark($again, $session, $f['choki'], 'absent', '2026-05-06T03:54:00Z')], '2026-05-06T09:00:00Z'))->assertOk();
     expect(S::markOf($f['school'], $session, $f['choki'])?->status->value)->toBe('absent')
-        ->and(inboxRows($f['school']))->toHaveCount(2);
+        ->and(array_column(inboxRows($f['school']), 2))->toBe(['Choki is absent today', 'Choki was marked present after all', 'Choki is absent today'])
+        ->and(inSchool($f['school'], fn (): int => AbsenceAlert::query()->whereNull('corrected_at')->count()))->toBe(1);
+});
+
+it('still alerts nobody for a late absence when only another child, or no one, was corrected today (S272)', function (): void {
+    $f = S::school();
+    alertGuardian($f['school'], $f['choki'], 'Sonam Lhamo', 'sonam@example.com');
+    alertGuardian($f['school'], $f['tashi'], 'Dechen Wangmo', 'dechen@example.com');
+
+    // Choki was alerted and corrected; Tashi was never alerted.
+    $session = rollCall($f, [[$f['choki'], 'absent', '2026-05-06T03:50:00Z']]);
+    Carbon::setTestNow('2026-05-06 09:00:00');
+    S::push($f['school'], $f['karma'], S::body([], [S::mark(S::id(), $session, $f['choki'], 'present', '2026-05-06T03:52:00Z')], '2026-05-06T09:00:00Z'))->assertOk();
+    $before = count(inboxRows($f['school']));
+
+    S::push($f['school'], $f['karma'], S::body([], [S::mark(S::id(), $session, $f['tashi'], 'absent', '2026-05-06T03:54:00Z')], '2026-05-06T09:00:00Z'))->assertOk();
+
+    expect(count(inboxRows($f['school'])))->toBe($before);
 });
 
 it('alerts again when a corrected absence is marked again, once per absent spell (S188)', function (): void {

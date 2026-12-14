@@ -10,6 +10,7 @@ use App\Modules\Attendance\Events\AttendanceBatchApplied;
 use App\Modules\Attendance\Jobs\SendAbsenceAlert;
 use App\Modules\Attendance\Jobs\SendPresentAfterAll;
 use App\Modules\Attendance\MarkStatus;
+use App\Modules\Attendance\Models\AbsenceAlert;
 use App\Modules\Attendance\Models\AttendanceMarkEvent;
 use App\Modules\Attendance\SessionKind;
 use App\Platform\Settings\Settings;
@@ -19,7 +20,8 @@ use App\Platform\Tenancy\SchoolClock;
  * After a sync push commits (AttendanceBatchApplied), tells families of today's roll call (S29). For each student
  * whose morning mark an applied event set, on a session dated the school's today: absent, when recorded within
  * `attendance.alert_within_hours`, queues SendAbsenceAlert five minutes on (a slip corrected at once is never sent);
- * anything else queues SendPresentAfterAll whatever its recorded time, so a correction that syncs late still reaches a
+ * a day whose alert was already corrected is exempt from the window, so the family's last message never says present
+ * while the mark says absent (S272); anything else queues SendPresentAfterAll whatever its recorded time, so a correction that syncs late still reaches a
  * family already alerted (I1). Only the student's last such event in the batch counts: it is the mark the batch left. Held, superseded and rejected events never arrive here, nor a held event the office accepts.
  * Yesterday's roll call synced this morning alerts nobody (Review Focus 1). The jobs re-read the mark.
  */
@@ -58,9 +60,19 @@ final readonly class AlertAbsences
             if ($event->status !== MarkStatus::Absent) {
                 // A correction is told whenever it arrives: the job sends only when an alert went out (I1).
                 SendPresentAfterAll::dispatch($enrolmentId, $today);
-            } elseif ($event->effective_recorded_at->gte($since)) {
+            } elseif ($event->effective_recorded_at->gte($since) || $this->toldPresentToday($enrolmentId, $today)) {
                 SendAbsenceAlert::dispatch($enrolmentId, $today)->delay(self::DELAY_SECONDS);
             }
         }
+    }
+
+    /** Whether the family was already sent a "present after all" note for this day (a corrected alert exists). */
+    private function toldPresentToday(string $enrolmentId, string $date): bool
+    {
+        return AbsenceAlert::query()
+            ->where('enrolment_id', $enrolmentId)
+            ->where('attendance_date', $date)
+            ->whereNotNull('corrected_at')
+            ->exists();
     }
 }
