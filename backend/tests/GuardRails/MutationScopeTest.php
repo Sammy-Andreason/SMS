@@ -27,7 +27,15 @@ it('keeps at least the scope the plan has reached', function (): void {
         ->and(MutationScope::FILES)->toContain('app/Platform/Identity/Phone.php', 'app/Modules/Website/Actions/ReceiveMessage.php')
         // Stage 2 Part 1 Phase A fix wave: the idempotent middleware, the push transport and the push token register.
         ->and(MutationScope::NAMESPACES)->toContain('App\Platform\Http\Idempotency', 'App\Platform\Notifications\Push')
-        ->and(MutationScope::FILES)->toContain('app/Platform/Notifications/PushTokens.php');
+        ->and(MutationScope::FILES)->toContain('app/Platform/Notifications/PushTokens.php')
+        // Stage 2 Part 1 Phase B+C mutation wave: offline sync, the leave and month Actions, the absence alert, discipline.
+        ->and(MutationScope::NAMESPACES)->toContain(
+            'App\Modules\Attendance\Sync',
+            'App\Modules\Attendance\Actions',
+            'App\Modules\Attendance\Listeners',
+            'App\Modules\Attendance\Jobs',
+            'App\Modules\Discipline\Actions',
+        );
 });
 
 it('takes in every module\'s Posting and Calculation directory, and the ledger\'s Verify', function (): void {
@@ -71,7 +79,7 @@ it('finds a file in scope that no test executed', function (): void {
         return "<?xml version=\"1.0\"?><coverage><project>{$files}</project></coverage>";
     };
     $files = [...array_merge(...array_map(MutationScope::classFiles(...), MutationScope::NAMESPACES)), ...MutationScope::FILES];
-    [$first, $second] = $files;
+    [$first, $second] = array_values(array_diff($files, MutationScope::DECLARATION_ONLY));
     $named = MutationScope::FILES[0];
     $executed = array_fill_keys($files, [10 => 1, 11 => 0]);
 
@@ -80,7 +88,10 @@ it('finds a file in scope that no test executed', function (): void {
         ->and(MutationScope::unexecutedFiles($cloverOf([...$executed, $first => [10 => 0, 11 => 0]])))->toBe([$first])
         ->and(MutationScope::unexecutedFiles($cloverOf(array_diff_key($executed, [$second => true]))))->toBe([$second])
         // A file named on its own counts the same.
-        ->and(MutationScope::unexecutedFiles($cloverOf(array_diff_key($executed, [$named => true]))))->toBe([$named]);
+        ->and(MutationScope::unexecutedFiles($cloverOf(array_diff_key($executed, [$named => true]))))->toBe([$named])
+        // A file that is only declarations has no statement to run, and is not asked for one.
+        ->and(MutationScope::unexecutedFiles($cloverOf(array_diff_key($executed, array_flip(MutationScope::DECLARATION_ONLY)))))->toBe([])
+        ->and(array_diff(MutationScope::DECLARATION_ONLY, $files))->toBe([]);
 });
 
 it('runs composer mutate in CI with a coverage driver, and lets nothing skip or excuse it', function (): void {
@@ -99,7 +110,8 @@ it('runs composer mutate in CI with a coverage driver, and lets nothing skip or 
         ->and(array_filter($workflow->stepsWith('mutation', 'uses', './.github/actions/backend-setup'), fn (array $step): bool => is_array($step['with'] ?? null) && ($step['with']['coverage'] ?? null) === 'pcov'))->toHaveCount(1)
         ->and($workflow->stepsWith('mutation', 'run', 'composer mutate'))->toHaveCount(1)
         ->and(array_filter($setup['runs']['steps'], fn (array $step): bool => str_starts_with($step['uses'] ?? '', 'shivammathur/setup-php') && ($step['with']['coverage'] ?? null) === '${{ inputs.coverage }}'))->toHaveCount(1)
-        ->and($composer['scripts']['mutate'])->toBe(['@test-db', '@php bin/mutate.php @additional_args']);
+        // The mutation runner reads the coverage of the whole suite in its own process: the serial limit (S271) as `test` has.
+        ->and($composer['scripts']['mutate'])->toBe(['@test-db', '@putenv SMS_SERIAL_MEMORY_LIMIT=2G', '@php bin/mutate.php @additional_args']);
 });
 
 /**

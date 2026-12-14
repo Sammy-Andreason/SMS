@@ -81,6 +81,7 @@
         ],
         "mutate": [
             "@test-db",
+            "@putenv SMS_SERIAL_MEMORY_LIMIT=2G",
             "@php bin/mutate.php @additional_args"
         ],
         "post-autoload-dump": [

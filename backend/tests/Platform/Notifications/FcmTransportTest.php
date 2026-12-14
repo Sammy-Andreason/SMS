@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 use App\Platform\Notifications\Push\FcmAccessToken;
 use App\Platform\Notifications\Push\FcmTransport;
+use App\Platform\Notifications\Push\LogTransport;
 use App\Platform\Notifications\Push\PushMessage;
 use App\Platform\Notifications\Push\PushResult;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 const FCM_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const FCM_SEND_URL = 'https://fcm.googleapis.com/v1/projects/hillview-push/messages:send';
@@ -181,4 +183,10 @@ it('drops a token FCM calls UNREGISTERED in the error status alone (older answer
     ]);
 
     expect(app(FcmTransport::class)->send(new PushMessage('attendance.absent', 'school', null), 'device-token'))->toBe(PushResult::TokenGone);
+});
+
+it('logs only the type and the ids for the development log driver, and reports it sent', function (): void {
+    Log::shouldReceive('info')->once()->with('push', ['type' => 'attendance.absent', 'school_id' => 'school', 'record_id' => 'record']);
+
+    expect((new LogTransport)->send(new PushMessage('attendance.absent', 'school', 'record'), 'device-token'))->toBe(PushResult::Sent);
 });

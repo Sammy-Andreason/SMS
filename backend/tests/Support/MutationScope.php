@@ -43,6 +43,12 @@ final class MutationScope
         'App\Platform\Notifications\Push',
         // Offline attendance sync (Stage 2 part 1, B2): the conflict rule, the push and the one write path of marks.
         'App\Modules\Attendance\Sync',
+        // Phase B+C mutation wave: the leave, month and summary Actions, the absence alert's listener and jobs, and the
+        // discipline Actions (who is told, what is audited, which notes a parent may answer).
+        'App\Modules\Attendance\Actions',
+        'App\Modules\Attendance\Listeners',
+        'App\Modules\Attendance\Jobs',
+        'App\Modules\Discipline\Actions',
     ];
 
     /**
@@ -62,6 +68,20 @@ final class MutationScope
         'app/Modules/Website/Actions/ReceiveMessage.php',
         // Phase A fix wave: which user's phone a push token reaches.
         'app/Platform/Notifications/PushTokens.php',
+    ];
+
+    /**
+     * Files in scope that hold a declaration and no statement a test could run: the Clover report can never show them
+     * executed, and there is no mutant to make in them. unexecutedFiles() leaves them out.
+     *
+     * @var list<string>
+     */
+    public const array DECLARATION_ONLY = [
+        // An interface and an enum: signatures and cases only.
+        'app/Platform/Notifications/Push/PushTransport.php',
+        'app/Platform/Notifications/Push/PushResult.php',
+        // A promoted constructor with an empty body.
+        'app/Platform/Http/Idempotency/ServerErrorRolledBack.php',
     ];
 
     /**
@@ -165,6 +185,6 @@ final class MutationScope
 
         $files = [...array_merge(...array_map(self::classFiles(...), self::NAMESPACES)), ...self::FILES];
 
-        return array_values(array_filter($files, fn (string $file): bool => ($hits[self::root().'/'.$file] ?? 0) === 0));
+        return array_values(array_filter($files, fn (string $file): bool => ! in_array($file, self::DECLARATION_ONLY, true) && ($hits[self::root().'/'.$file] ?? 0) === 0));
     }
 }
