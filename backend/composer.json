@@ -72,6 +72,7 @@
         ],
         "test": [
             "@test-db",
+            "@putenv SMS_SERIAL_MEMORY_LIMIT=2G",
             "@php vendor/bin/pest @additional_args"
         ],
         "test:nightly": [
