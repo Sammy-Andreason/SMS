@@ -7,6 +7,7 @@ namespace App\Modules\Attendance\Sync;
 use App\Modules\Attendance\AttendanceSetting;
 use App\Modules\Attendance\EventOutcome;
 use App\Modules\Attendance\MarkStatus;
+use App\Modules\Attendance\Models\AbsenceAlert;
 use App\Modules\Attendance\Models\AttendanceMark;
 use App\Modules\Attendance\Models\AttendanceMarkEvent;
 use App\Modules\Attendance\Models\AttendanceSession;
@@ -30,7 +31,9 @@ use Illuminate\Support\Str;
  * recorded later wins over it, an older one loses. A day the conflict rule would hold (past the review window, or in
  * a finalised month) is left for the office as it is. A present or left-early mark is left: the child was there.
  * No AttendanceBatchApplied: the family has just been told the leave was accepted, and an absence alert still
- * waiting reads the mark before it is sent. The caller holds the attendance counter locked, in its transaction.
+ * waiting reads the mark before it is sent. An alert already sent for a flipped day is closed (corrected_at) with no
+ * note of its own, so a later absence that day alerts again (M1). The caller holds the attendance counter locked, in
+ * its transaction.
  */
 final readonly class ApplyAcceptedLeave
 {
@@ -44,6 +47,29 @@ final readonly class ApplyAcceptedLeave
         private SchoolClock $clock,
         private FinalisedMonths $finalised,
     ) {}
+
+    /**
+     * The applied `leave` event the server records for an accepted leave (unsaved): by $staffId, the staff member who
+     * accepted, at $at on every clock, from SERVER_DEVICE. Also a new roll call's leave mark (ApplySyncBatch, M2).
+     */
+    public static function serverEvent(string $id, string $sessionId, string $enrolmentId, string $staffId, CarbonImmutable $at, ?string $replaced): AttendanceMarkEvent
+    {
+        return new AttendanceMarkEvent([
+            'id' => $id,
+            'session_id' => $sessionId,
+            'enrolment_id' => $enrolmentId,
+            'status' => MarkStatus::Leave,
+            'left_at_period' => null,
+            'recorded_by_staff_id' => $staffId,
+            'device_id' => self::SERVER_DEVICE,
+            'recorded_at_device' => $at,
+            'device_sent_at' => $at,
+            'received_at' => $at,
+            'effective_recorded_at' => $at,
+            'outcome' => EventOutcome::Applied,
+            'replaced_event_id' => $replaced,
+        ]);
+    }
 
     public function handle(ChildLeaveRequest $request, string $staffId): void
     {
@@ -76,23 +102,21 @@ final readonly class ApplyAcceptedLeave
                 continue;
             }
 
-            $event = new AttendanceMarkEvent([
-                'id' => $leave->id,
-                'session_id' => $leave->sessionId,
-                'enrolment_id' => $leave->enrolmentId,
-                'status' => $leave->status,
-                'left_at_period' => null,
-                'recorded_by_staff_id' => $staffId,
-                'device_id' => self::SERVER_DEVICE,
-                'recorded_at_device' => $now,
-                'device_sent_at' => $now,
-                'received_at' => $now,
-                'effective_recorded_at' => $now,
-                'outcome' => EventOutcome::Applied,
-                'replaced_event_id' => $current?->id,
-            ]);
+            $event = self::serverEvent($leave->id, $leave->sessionId, $leave->enrolmentId, $staffId, $now, $current?->id);
             $event->save();
             $this->apply->handle($mark, $event);
+
+            // An absence alert already sent for that day is closed: the acceptance notice is the family's message, and
+            // a later absence that day is a new spell, alerted again (M1, S188).
+            $alert = AbsenceAlert::query()
+                ->where('enrolment_id', $mark->enrolment_id)
+                ->where('attendance_date', $date->toDateString())
+                ->whereNull('corrected_at')
+                ->first();
+            if ($alert !== null) {
+                $alert->corrected_at = now();
+                $alert->save();
+            }
         }
     }
 }

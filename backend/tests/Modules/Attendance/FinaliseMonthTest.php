@@ -48,7 +48,7 @@ function finaliseRefusal(School $school, User $user, string $month): ?string
     }
 }
 
-it('holds an event for a finalised month even inside the window', function (): void {
+it('holds an event for a finalised month even inside the window, and makes no new session there (S260)', function (): void {
     Queue::fake();
     $f = S::school();
     // Thursday 30 April's roll call, taken that day: four school days before Wednesday 6 May, inside the window.
@@ -59,7 +59,8 @@ it('holds an event for a finalised month even inside the window', function (): v
 
     finaliseAs($f['school'], $f['deki'], '2026-04-01');
 
-    // A change to the 30 April roll call, a first roll call for 29 April (made in this push, S160) and one for 5 May.
+    // A change to the 30 April roll call, a first roll call for 29 April (not made: the month is finalised, S260) and
+    // one for 5 May.
     [$april29, $may5] = [S::id(), S::id()];
     [$change, $first, $open] = [S::id(), S::id(), S::id()];
     $response = S::push($f['school'], $f['karma'], S::body(
@@ -71,9 +72,10 @@ it('holds an event for a finalised month even inside the window', function (): v
         ],
     ))->assertOk();
 
-    expect(S::byEvent(S::json($response), 'outcome'))->toBe([$change => 'held_for_review', $first => 'held_for_review', $open => 'applied'])
+    expect(S::byEvent(S::json($response), 'outcome'))->toBe([$change => 'held_for_review', $first => 'rejected', $open => 'applied'])
+        ->and(S::byEvent(S::json($response), 'code'))->toBe([$change => null, $first => 'month_finalised', $open => null])
         ->and(S::markOf($f['school'], $april30, $f['zeko'])?->status)->toBe(MarkStatus::Present)
-        ->and(S::markOf($f['school'], $april29, $f['zeko'])?->status)->toBe(MarkStatus::Present)
+        ->and(S::markOf($f['school'], $april29, $f['zeko']))->toBeNull()
         ->and(S::markOf($f['school'], $may5, $f['zeko'])?->status)->toBe(MarkStatus::Absent);
 });
 

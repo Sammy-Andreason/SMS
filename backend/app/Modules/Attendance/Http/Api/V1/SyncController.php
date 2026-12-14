@@ -56,12 +56,14 @@ final class SyncController
      * The sessions and mark events the phone recorded offline, in the order it recorded them. A session that exists
      * already for its section, date, kind and period answers the stored id: the phone rewrites its reference. Each
      * event answers `applied`, `superseded` (a later-recorded mark stands), `held_for_review` (the office decides:
-     * the session's date is in a finalised month, or more than the review window of school days back on a session
-     * that existed before this push; a first roll call of a day, its session made in this push, is never held for
-     * its age) or `rejected` with a `code` (nothing stored; it may be sent again), with the student's mark as this
-     * push left it. A session whose section is not a current one, whose `subject_id` names no subject here, or whose
-     * id names another session, is not made, and its events answer `rejected` with `unknown_session`. An event id already stored answers its stored outcome and changes
-     * nothing, so a push may be repeated safely; the phone deletes an outbox row only once it has an answer for it.
+     * the session existed before this push and its date is in a finalised month, or more than the review window of
+     * school days back; a first roll call of a day, its session made in this push, is never held for its age) or
+     * `rejected` with a `code` (nothing stored; it may be sent again), with the student's mark as this push left it.
+     * A session whose section is not a current one, whose `subject_id` names no subject here, or whose id names
+     * another session, is not made, and its events answer `rejected` with `unknown_session`. No session is made in a
+     * finalised month: its events answer `rejected` with `month_finalised`, and the phone keeps them. A date outside
+     * the section's academic year answers `not_a_school_day`. An event id already stored answers its stored outcome
+     * and changes nothing, so a push may be repeated safely; the phone deletes an outbox row only once it has an answer for it.
      * Someone with no role in the school gets 403 `school.forbidden` for the whole push: the app keeps those rows and
      * shows them, sendable again if access returns. `cursor` is the school's attendance change number after this
      * push. It is not a pull cursor: other phones' changes below it may not have been pulled yet, so the app resumes

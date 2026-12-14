@@ -667,6 +667,7 @@
                                         "not_a_school_day",
                                         "future_date",
                                         "status_not_allowed",
+                                        "month_finalised",
                                         null
                                     ],
                                     "type": [
@@ -3689,7 +3690,7 @@
                 ]
             },
             "post": {
-                "description": "The sessions and mark events the phone recorded offline, in the order it recorded them. A session that exists\nalready for its section, date, kind and period answers the stored id: the phone rewrites its reference. Each\nevent answers `applied`, `superseded` (a later-recorded mark stands), `held_for_review` (the office decides:\nthe session's date is in a finalised month, or more than the review window of school days back on a session\nthat existed before this push; a first roll call of a day, its session made in this push, is never held for\nits age) or `rejected` with a `code` (nothing stored; it may be sent again), with the student's mark as this\npush left it. A session whose section is not a current one, whose `subject_id` names no subject here, or whose\nid names another session, is not made, and its events answer `rejected` with `unknown_session`. An event id already stored answers its stored outcome and changes\nnothing, so a push may be repeated safely; the phone deletes an outbox row only once it has an answer for it.\nSomeone with no role in the school gets 403 `school.forbidden` for the whole push: the app keeps those rows and\nshows them, sendable again if access returns. `cursor` is the school's attendance change number after this\npush. It is not a pull cursor: other phones' changes below it may not have been pulled yet, so the app resumes\npulling only from the last pull's `cursor`.",
+                "description": "The sessions and mark events the phone recorded offline, in the order it recorded them. A session that exists\nalready for its section, date, kind and period answers the stored id: the phone rewrites its reference. Each\nevent answers `applied`, `superseded` (a later-recorded mark stands), `held_for_review` (the office decides:\nthe session existed before this push and its date is in a finalised month, or more than the review window of\nschool days back; a first roll call of a day, its session made in this push, is never held for its age) or\n`rejected` with a `code` (nothing stored; it may be sent again), with the student's mark as this push left it.\nA session whose section is not a current one, whose `subject_id` names no subject here, or whose id names\nanother session, is not made, and its events answer `rejected` with `unknown_session`. No session is made in a\nfinalised month: its events answer `rejected` with `month_finalised`, and the phone keeps them. A date outside\nthe section's academic year answers `not_a_school_day`. An event id already stored answers its stored outcome\nand changes nothing, so a push may be repeated safely; the phone deletes an outbox row only once it has an answer for it.\nSomeone with no role in the school gets 403 `school.forbidden` for the whole push: the app keeps those rows and\nshows them, sendable again if access returns. `cursor` is the school's attendance change number after this\npush. It is not a pull cursor: other phones' changes below it may not have been pulled yet, so the app resumes\npulling only from the last pull's `cursor`.",
                 "operationId": "sync.push",
                 "parameters": [
                     {
@@ -7284,7 +7285,7 @@
         },
         "/v1/schools/{school}/discipline/notes/{note}/withdraw": {
             "post": {
-                "description": "Its author or the principal, with a reason. The note stays, shown as withdrawn, and the family is told. Needs an\n`Idempotency-Key`.",
+                "description": "Its author or the principal, with a reason. The note stays, shown as withdrawn, and the family is told. Needs an\n`Idempotency-Key`. A note the caller may not see answers 404; one they see but did not write, 403.",
                 "operationId": "notes.withdraw",
                 "parameters": [
                     {

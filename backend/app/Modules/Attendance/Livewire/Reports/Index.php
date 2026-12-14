@@ -8,13 +8,11 @@ use App\Modules\Attendance\AttendancePermission;
 use App\Modules\Attendance\MarkStatus;
 use App\Modules\Attendance\Queries\AttendanceReports;
 use App\Modules\Attendance\Queries\ReportAccess;
-use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Models\Section;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Illuminate\Contracts\View\View;
-use Illuminate\Database\Eloquent\Builder;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -50,9 +48,8 @@ class Index extends Component
         $sections = [];
         $absent = [];
         if ($tab === 'sections') {
-            $query = Section::query()->with('schoolClass')
-                ->whereHas('academicYear', fn (Builder $year): Builder => $year->where('status', AcademicYearStatus::Current))
-                ->inClassOrder();
+            // The current year's active sections, as every other reader of sections (M6): a void one has no roster.
+            $query = Section::query()->with('schoolClass')->currentActive()->inClassOrder();
             foreach (($visible === null ? $query : $query->whereKey($visible))->get() as $section) {
                 $sections[] = ['label' => $section->label(), 'url' => route('attendance.reports.section', ['school' => $school, 'section' => $section->id])];
             }

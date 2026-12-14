@@ -4516,6 +4516,7 @@
     "attendance.rejection_code.not_a_school_day": "Not a school day",
     "attendance.rejection_code.future_date": "A day that has not come yet",
     "attendance.rejection_code.status_not_allowed": "This mark cannot be given here",
+    "attendance.rejection_code.month_finalised": "That month is already finalised",
     "discipline.notice.note_added.title": "Discipline note: :name",
     "discipline.notice.note_added.body": ":category, :date. :description",
     "discipline.notice.note_added.serious.title": "Serious discipline note: :name",

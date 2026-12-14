@@ -12,6 +12,7 @@ use App\Modules\Attendance\MarkStatus;
 use App\Modules\Attendance\Models\AttendanceMark;
 use App\Modules\Attendance\Models\AttendanceMarkEvent;
 use App\Modules\Attendance\Models\AttendanceSession;
+use App\Modules\Attendance\Models\ChildLeaveRequest;
 use App\Modules\Attendance\Queries\ChildLeaveDays;
 use App\Modules\Attendance\Queries\FinalisedMonths;
 use App\Modules\Attendance\Queries\RollCallTaker;
@@ -32,6 +33,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use LogicException;
 
 /**
@@ -40,14 +42,15 @@ use LogicException;
  * session meet one row, and a mark is never weighed against a winner that is about to change.
  *
  * 1. Each session: found by its natural key (section, date, kind, period), it is canonical and the answer maps the
- *    phone's id to it; else made with the phone's id when the caller may take it (the same checks as an event's), a
- *    morning one with a default mark for every student on the roster (S20), through ApplyMark::defaults (S52):
- *    `leave` for a student on an accepted child leave that day (ChildLeaveDays), else `present`; its head count
- *    leaves the students on leave out.
+ *    phone's id to it; else made with the phone's id when the caller may take it (the same checks as an event's) and
+ *    its month is not finalised (else its events answer month_finalised, S260). A morning one gets a mark for every
+ *    student on the roster (S20): `present` through ApplyMark::defaults (S52), with no event; `leave`, for a student
+ *    on an accepted child leave that day (ChildLeaveDays), through the server's event at the time the leave was
+ *    accepted (ApplyAcceptedLeave::serverEvent, M2). Its head count leaves the students on leave out.
  * 2. Each event, in order: an id already stored is answered with its stored outcome and changes nothing (S57). Else
  *    refused with a RejectionCode, nothing stored; else stored with its effective time and its outcome decided first
  *    (the log is frozen once written, S21): held (ConflictRule::mustHold: past the review window, unless its session
- *    was made in this push, S160; or in a finalised month), applied (ApplyMark::handle, pointing at the
+ *    was made in this push, S160; or in a finalised month, on a session made before it was finalised), applied (ApplyMark::handle, pointing at the
  *    winner it replaced) or superseded (pointing at the winner).
  * 3. Each answer carries its mark as the batch left it, so the same batch sent again answers the same.
  * 4. After the commit, AttendanceBatchApplied with the applied event ids (none dispatched when none applied).
@@ -178,16 +181,25 @@ final class ApplySyncBatch
         if ($refusal !== null) {
             return $refusal;
         }
+        // A finalised month is left exactly as finalised: no session, so no default marks nobody recorded (S260).
+        if ($this->isFinalised($date)) {
+            return RejectionCode::MonthFinalised;
+        }
 
         $roster = $this->rosters->forSection($section, $date);
         // A morning roll call holds a mark for everyone on the roster; a period holds only its exceptions (ARCH 6.1).
         // A student on an accepted child leave that day starts on leave (S20, S34).
-        $onLeave = $kind === SessionKind::Morning ? array_flip($this->leave->acceptedOn($section->id, $date)) : [];
-        $statuses = [];
+        $onLeave = $kind === SessionKind::Morning ? $this->leave->acceptedRequestsOn($section->id, $date) : [];
+        /** @var array<string, ChildLeaveRequest> $leaves enrolment id => its accepted leave that day */
+        $leaves = [];
+        $present = [];
         foreach ($roster as $enrolment) {
-            $statuses[$enrolment->id] = isset($onLeave[$enrolment->student_id]) ? MarkStatus::Leave : MarkStatus::Present;
+            if (isset($onLeave[$enrolment->student_id])) {
+                $leaves[$enrolment->id] = $onLeave[$enrolment->student_id];
+            } else {
+                $present[] = $enrolment->id;
+            }
         }
-        $present = count(array_filter($statuses, fn (MarkStatus $status): bool => $status === MarkStatus::Present));
 
         $session = new AttendanceSession([
             'id' => $input['id'],
@@ -199,7 +211,7 @@ final class ApplySyncBatch
             'subject_id' => $input['subject_id'],
             'taken_by_staff_id' => $staffId,
             'roster_count' => $roster->count(),
-            'present_count' => $kind === SessionKind::Morning ? $present : $roster->count(),
+            'present_count' => $kind === SessionKind::Morning ? count($present) : $roster->count(),
             'completed_at' => $receivedAt,
         ]);
         $session->save();
@@ -207,13 +219,24 @@ final class ApplySyncBatch
 
         if ($kind === SessionKind::Morning) {
             $marks = [];
-            foreach ($statuses as $enrolmentId => $status) {
+            foreach ($present as $enrolmentId) {
                 $marks[] = new AttendanceMark([
-                    'session_id' => $session->id, 'enrolment_id' => $enrolmentId, 'status' => $status,
+                    'session_id' => $session->id, 'enrolment_id' => $enrolmentId, 'status' => MarkStatus::Present,
                     'left_at_period' => null, 'winning_event_id' => null,
                 ]);
             }
             $this->apply->defaults($session, $marks);
+
+            // A leave mark is the server's event at the time the leave was accepted, as on a saved roll call (S240), so
+            // a phone's mark is weighed against that time whichever came first to the server (M2).
+            foreach ($leaves as $enrolmentId => $request) {
+                $event = ApplyAcceptedLeave::serverEvent(
+                    (string) Str::uuid7(), $session->id, $enrolmentId, $request->answered_by_staff_id ?? $staffId,
+                    CarbonImmutable::instance($request->answered_at ?? $receivedAt), null,
+                );
+                $event->save();
+                $this->apply->handle(ApplyMark::markFor($session->id, $enrolmentId), $event);
+            }
         }
 
         return $session;
@@ -260,8 +283,7 @@ final class ApplySyncBatch
         // A first roll call (its session made in this push) rewrites nothing, so it is not late: only a finalised
         // month holds it (S160). An event on a session that was there before is late past the review window.
         $daysAgo = isset($this->made[$session->id]) ? 0 : $this->calendar->schoolDaysAgo($date, $today);
-        $finalised = $this->finalisedMonths[$date->format('Y-m')] ??= $this->finalised->contains($date);
-        $held = ConflictRule::mustHold($daysAgo, $this->settings->int(AttendanceSetting::REVIEW_WINDOW), $finalised);
+        $held = ConflictRule::mustHold($daysAgo, $this->settings->int(AttendanceSetting::REVIEW_WINDOW), $this->isFinalised($date));
         $verdict = ConflictRule::verdict($incoming, $current, $held);
 
         $event = new AttendanceMarkEvent([
@@ -313,7 +335,8 @@ final class ApplySyncBatch
             $kind === SessionKind::Period && ! $this->settings->bool(AttendanceSetting::PERIOD_ATTENDANCE) => RejectionCode::PeriodAttendanceOff,
             ! $this->mayTake($section, $date, $kind, $access) => RejectionCode::NotYourSection,
             $date->toDateString() > $today->toDateString() => RejectionCode::FutureDate,
-            ! $this->calendar->isSchoolDay($date) => RejectionCode::NotASchoolDay,
+            // A school day of another academic year is not one of this section's (M7).
+            ! $this->calendar->isSchoolDay($date) || $section->academicYear?->contains($date) !== true => RejectionCode::NotASchoolDay,
             default => null,
         };
     }
@@ -351,6 +374,12 @@ final class ApplySyncBatch
         }
 
         return $leftAtPeriod === null && ($session->kind === SessionKind::Morning || $status !== MarkStatus::Leave);
+    }
+
+    /** Whether $date's month is finalised, read once per month for this push (B7-m1). */
+    private function isFinalised(CarbonImmutable $date): bool
+    {
+        return $this->finalisedMonths[$date->format('Y-m')] ??= $this->finalised->contains($date);
     }
 
     private function section(string $id): ?Section

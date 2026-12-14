@@ -6,6 +6,7 @@ namespace App\Modules\People\Models;
 
 use App\Modules\People\Database\Factories\GuardianStudentFactory;
 use App\Modules\People\GuardianRole;
+use App\Modules\People\StudentStatus;
 use App\Platform\Audit\Auditable;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
@@ -75,6 +76,19 @@ class GuardianStudent extends Model
     protected function current(Builder $query): void
     {
         $query->whereNull('ended_at');
+    }
+
+    /**
+     * The current links to a student still at the school: "the caller's child" for a parent (S150), the one rule of
+     * every parent route (M3).
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function currentChild(Builder $query): void
+    {
+        $query->whereNull('ended_at')
+            ->whereHas('student', fn (Builder $student) => $student->where('status', StudentStatus::Active));
     }
 
     /**

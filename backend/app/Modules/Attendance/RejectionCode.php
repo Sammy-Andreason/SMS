@@ -22,7 +22,7 @@ enum RejectionCode: string
     /** The student is not placed in the session's section on its date. */
     case EnrolmentNotInSection = 'enrolment_not_in_section';
 
-    /** The session's date is not a school day. */
+    /** The session's date is not a school day, or not one of its section's academic year (M7). */
     case NotASchoolDay = 'not_a_school_day';
 
     /** The session's date is after today. */
@@ -30,4 +30,7 @@ enum RejectionCode: string
 
     /** A status the session's kind does not take, or a left-early period that is not the session's (S44). */
     case StatusNotAllowed = 'status_not_allowed';
+
+    /** A session the push would make in a month the school has finalised: none is made there (S260). */
+    case MonthFinalised = 'month_finalised';
 }

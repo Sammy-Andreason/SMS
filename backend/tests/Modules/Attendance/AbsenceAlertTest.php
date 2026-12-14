@@ -17,6 +17,7 @@ use App\Platform\Notifications\Mail\NoticeMail;
 use App\Platform\Notifications\Models\DeviceToken;
 use App\Platform\Notifications\Models\InboxNotification;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Tests\Support\AttendanceSync as S;
@@ -256,6 +257,30 @@ it('sends the present-after-all note once, only after an alert was sent', functi
     expect(inboxRows($f['school'], 'attendance.absent'))->toHaveCount(2)
         ->and(inboxRows($f['school'], 'attendance.present_after_all'))->toHaveCount(2)
         ->and(array_column(inboxRows($f['school']), 1))->not->toContain($tashiMother->id);
+});
+
+it('sends the present-after-all note for a correction that syncs after the alert window (I1)', function (): void {
+    $f = S::school();
+    $mother = alertGuardian($f['school'], $f['choki'], 'Sonam Lhamo', 'sonam@example.com');
+
+    // 09:50 in Thimphu: Choki absent, the family alerted.
+    $session = rollCall($f, [[$f['choki'], 'absent', '2026-05-06T03:50:00Z']]);
+
+    // Corrected to present at 09:52 on a phone gone offline, which syncs at 15:00: five hours on, past the 4 hour window.
+    Carbon::setTestNow('2026-05-06 09:00:00');
+    $late = S::id();
+    $response = S::push($f['school'], $f['karma'], S::body([], [S::mark($late, $session, $f['choki'], 'present', '2026-05-06T03:52:00Z')], '2026-05-06T09:00:00Z'))->assertOk();
+
+    expect(S::answer($response, $late)['outcome'])->toBe('applied')
+        ->and(array_column(inboxRows($f['school']), 2))->toBe(['Choki is absent today', 'Choki was marked present after all'])
+        ->and(array_unique(array_column(inboxRows($f['school']), 1)))->toBe([$mother->id])
+        ->and(inSchool($f['school'], fn (): AbsenceAlert => AbsenceAlert::query()->sole())->corrected_at)->not->toBeNull();
+
+    // An absence recorded as long ago still alerts nobody: the window is the alert's alone.
+    $again = S::id();
+    S::push($f['school'], $f['karma'], S::body([], [S::mark($again, $session, $f['choki'], 'absent', '2026-05-06T03:54:00Z')], '2026-05-06T09:00:00Z'))->assertOk();
+    expect(S::markOf($f['school'], $session, $f['choki'])?->status->value)->toBe('absent')
+        ->and(inboxRows($f['school']))->toHaveCount(2);
 });
 
 it('alerts again when a corrected absence is marked again, once per absent spell (S188)', function (): void {

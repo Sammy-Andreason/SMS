@@ -20,11 +20,11 @@ final class SyncPushResult extends JsonResource
     public static $wrap = null;
 
     /**
-     * @return array{sessions: list<array{client_id: string, id: string|null}>, events: list<array{id: string, outcome: 'applied'|'superseded'|'held_for_review'|'rejected', code: 'unknown_session'|'not_your_section'|'period_attendance_off'|'enrolment_not_in_section'|'not_a_school_day'|'future_date'|'status_not_allowed'|null, mark: array{status: 'present'|'absent'|'leave'|'left_early', left_at_period: int|null}|null}>, cursor: string}
+     * @return array{sessions: list<array{client_id: string, id: string|null}>, events: list<array{id: string, outcome: 'applied'|'superseded'|'held_for_review'|'rejected', code: 'unknown_session'|'not_your_section'|'period_attendance_off'|'enrolment_not_in_section'|'not_a_school_day'|'future_date'|'status_not_allowed'|'month_finalised'|null, mark: array{status: 'present'|'absent'|'leave'|'left_early', left_at_period: int|null}|null}>, cursor: string}
      */
     public function toArray(Request $request): array
     {
-        /** @var array{sessions: list<array{client_id: string, id: string|null}>, events: list<array{id: string, outcome: 'applied'|'superseded'|'held_for_review'|'rejected', code: 'unknown_session'|'not_your_section'|'period_attendance_off'|'enrolment_not_in_section'|'not_a_school_day'|'future_date'|'status_not_allowed'|null, mark: array{status: 'present'|'absent'|'leave'|'left_early', left_at_period: int|null}|null}>, cursor: string} */
+        /** @var array{sessions: list<array{client_id: string, id: string|null}>, events: list<array{id: string, outcome: 'applied'|'superseded'|'held_for_review'|'rejected', code: 'unknown_session'|'not_your_section'|'period_attendance_off'|'enrolment_not_in_section'|'not_a_school_day'|'future_date'|'status_not_allowed'|'month_finalised'|null, mark: array{status: 'present'|'absent'|'leave'|'left_early', left_at_period: int|null}|null}>, cursor: string} */
         return $this->resource;
     }
 }

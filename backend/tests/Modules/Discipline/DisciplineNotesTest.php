@@ -230,7 +230,10 @@ it('lets the author or the principal withdraw with a reason; the parent sees it 
     $f->actAs('sonam@example.com');
     $sonams = disciplineAdd($f);
 
-    // Dawa did not write Sonam's note; a reason is needed.
+    // Sonam may not see Dawa's note on Karma (not Sonam's class): not found (M5).
+    expect(disciplineRefusal(fn () => app(WithdrawNote::class)->handle($mine, 'Mine now')))->toBe('404 resource.not_found');
+
+    // Dawa did not write Sonam's note, though Dawa sees it as Karma's class facilitator; a reason is needed.
     $f->actAs('dawa@example.com');
     expect(disciplineRefusal(fn () => app(WithdrawNote::class)->handle($sonams, 'Wrong child')))->toBe('403 discipline.not_yours')
         ->and(disciplineRefusal(fn () => app(WithdrawNote::class)->handle($mine, '   ')))->toBe('reason|discipline.note.withdraw_reason_required');

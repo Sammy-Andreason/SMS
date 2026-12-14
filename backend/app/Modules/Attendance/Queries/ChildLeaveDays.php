@@ -27,12 +27,34 @@ final readonly class ChildLeaveDays
      */
     public function acceptedOn(string $sectionId, CarbonImmutable $date): array
     {
+        return self::ids($this->placedIn($sectionId, $date));
+    }
+
+    /**
+     * acceptedOn()'s leaves themselves, by student id: when each was accepted and by whom is the time a new roll call
+     * weighs a phone's mark against (M2). Accepted leaves of one child never overlap, so one per student.
+     *
+     * @return array<string, ChildLeaveRequest>
+     */
+    public function acceptedRequestsOn(string $sectionId, CarbonImmutable $date): array
+    {
+        $leaves = [];
+        foreach ($this->placedIn($sectionId, $date)->orderBy('student_id')->get() as $leave) {
+            $leaves[$leave->student_id] = $leave;
+        }
+
+        return $leaves;
+    }
+
+    /** @return Builder<ChildLeaveRequest> */
+    private function placedIn(string $sectionId, CarbonImmutable $date): Builder
+    {
         $placed = Enrolment::query()
             ->select('student_id')
             ->where('status', '!=', EnrolmentStatus::Void)
             ->whereHas('placements', fn (Builder $placement): Builder => $placement->where('section_id', $sectionId)->coveringDate($date));
 
-        return self::ids($this->covering($date)->whereIn('student_id', $placed));
+        return $this->covering($date)->whereIn('student_id', $placed);
     }
 
     /**

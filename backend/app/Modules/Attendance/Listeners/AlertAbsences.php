@@ -17,10 +17,10 @@ use App\Platform\Tenancy\SchoolClock;
 
 /**
  * After a sync push commits (AttendanceBatchApplied), tells families of today's roll call (S29). For each student
- * whose morning mark an applied event set, on a session dated the school's today and recorded within
- * `attendance.alert_within_hours`: absent queues SendAbsenceAlert five minutes on (a slip corrected at once is never
- * sent); anything else queues SendPresentAfterAll. Only the student's last such event in the batch counts: it is the
- * mark the batch left. Held, superseded and rejected events never arrive here, nor a held event the office accepts.
+ * whose morning mark an applied event set, on a session dated the school's today: absent, when recorded within
+ * `attendance.alert_within_hours`, queues SendAbsenceAlert five minutes on (a slip corrected at once is never sent);
+ * anything else queues SendPresentAfterAll whatever its recorded time, so a correction that syncs late still reaches a
+ * family already alerted (I1). Only the student's last such event in the batch counts: it is the mark the batch left. Held, superseded and rejected events never arrive here, nor a held event the office accepts.
  * Yesterday's roll call synced this morning alerts nobody (Review Focus 1). The jobs re-read the mark.
  */
 final readonly class AlertAbsences
@@ -42,24 +42,24 @@ final readonly class AlertAbsences
             ->get()
             ->keyBy('id');
 
-        /** @var array<string, MarkStatus> $last enrolment id => the status of its last event in the batch */
+        /** @var array<string, AttendanceMarkEvent> $last enrolment id => its last event in the batch */
         $last = [];
         foreach ($batch->eventIds as $id) {
             $event = $events->get($id);
             if ($event === null
                 || $event->session->kind !== SessionKind::Morning
-                || $event->session->attendance_date->toDateString() !== $today
-                || $event->effective_recorded_at->lt($since)) {
+                || $event->session->attendance_date->toDateString() !== $today) {
                 continue;
             }
-            $last[$event->enrolment_id] = $event->status;
+            $last[$event->enrolment_id] = $event;
         }
 
-        foreach ($last as $enrolmentId => $status) {
-            if ($status === MarkStatus::Absent) {
-                SendAbsenceAlert::dispatch($enrolmentId, $today)->delay(self::DELAY_SECONDS);
-            } else {
+        foreach ($last as $enrolmentId => $event) {
+            if ($event->status !== MarkStatus::Absent) {
+                // A correction is told whenever it arrives: the job sends only when an alert went out (I1).
                 SendPresentAfterAll::dispatch($enrolmentId, $today);
+            } elseif ($event->effective_recorded_at->gte($since)) {
+                SendAbsenceAlert::dispatch($enrolmentId, $today)->delay(self::DELAY_SECONDS);
             }
         }
     }

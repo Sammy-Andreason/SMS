@@ -395,25 +395,54 @@ it('applies a late first roll call in an open month and holds nothing (S160)', f
         ->and(S::state($f['school']))->toBe($state);
 });
 
-it('holds a first roll call in a finalised month, even a recent one (S160)', function (): void {
+it('makes no session in a finalised month: its events answer month_finalised and nothing is stored (S260)', function (): void {
     $f = S::school();
     S::finalised(['2026-04']);
-    [$april23, $april30, $may5] = [S::id(), S::id(), S::id()];
-    [$late, $recent, $open] = [S::id(), S::id(), S::id()];
+    [$april23, $april30, $period, $may5] = [S::id(), S::id(), S::id(), S::id()];
+    [$late, $recent, $third, $open] = [S::id(), S::id(), S::id(), S::id()];
 
     $response = S::push($f['school'], $f['karma'], S::body(
-        [S::morning($april23, $f['a'], '2026-04-23'), S::morning($april30, $f['a'], '2026-04-30'), S::morning($may5, $f['a'], '2026-05-05')],
+        [S::morning($april23, $f['a'], '2026-04-23'), S::morning($april30, $f['a'], '2026-04-30'), S::period($period, $f['a'], 3, '2026-04-30'), S::morning($may5, $f['a'], '2026-05-05')],
         [
             S::mark($late, $april23, $f['zeko'], 'absent', '2026-04-23T03:55:00Z'),
             S::mark($recent, $april30, $f['zeko'], 'absent', '2026-04-30T03:55:00Z'),
+            S::mark($third, $period, $f['zeko'], 'absent', '2026-04-30T05:55:00Z'),
             S::mark($open, $may5, $f['zeko'], 'absent', '2026-05-05T03:55:00Z'),
         ],
     ))->assertOk();
 
-    expect(S::byEvent(S::json($response), 'outcome'))->toBe([$late => 'held_for_review', $recent => 'held_for_review', $open => 'applied'])
-        ->and(S::markOf($f['school'], $april23, $f['zeko'])?->status)->toBe(MarkStatus::Present)
-        ->and(S::markOf($f['school'], $april30, $f['zeko'])?->status)->toBe(MarkStatus::Present)
+    expect(S::byEvent(S::json($response), 'outcome'))->toBe([$late => 'rejected', $recent => 'rejected', $third => 'rejected', $open => 'applied'])
+        ->and(S::byEvent(S::json($response), 'code'))->toBe([$late => 'month_finalised', $recent => 'month_finalised', $third => 'month_finalised', $open => null])
+        ->and(S::sessionIds(S::json($response)))->toBe([null, null, null, $may5])
+        ->and(inSchool($f['school'], fn (): array => AttendanceSession::query()->pluck('id')->all()))->toBe([$may5])
+        ->and(inSchool($f['school'], fn (): int => AttendanceMarkEvent::query()->whereIn('id', [$late, $recent, $third])->count()))->toBe(0)
         ->and(S::markOf($f['school'], $may5, $f['zeko'])?->status)->toBe(MarkStatus::Absent);
+});
+
+it('still holds an event on a session made before its month was finalised (S260)', function (): void {
+    $f = S::school();
+    $april30 = S::id();
+    S::push($f['school'], $f['karma'], S::body([S::morning($april30, $f['a'], '2026-04-30')], []))->assertOk();
+
+    S::finalised(['2026-04']);
+    $late = S::id();
+    $response = S::push($f['school'], $f['karma'], S::body([S::morning(S::id(), $f['a'], '2026-04-30')], [S::mark($late, $april30, $f['zeko'], 'absent', '2026-04-30T03:55:00Z')]))->assertOk();
+
+    expect(S::answer($response, $late)['outcome'])->toBe('held_for_review')
+        ->and(S::sessionIds(S::json($response)))->toBe([$april30])
+        ->and(S::markOf($f['school'], $april30, $f['zeko'])?->status)->toBe(MarkStatus::Present);
+});
+
+it('makes no session for a day outside its section\'s academic year (M7)', function (): void {
+    $f = S::school();
+    // Friday 12 December 2025: a school day of last year, before section A (this year's) existed.
+    inSchool($f['school'], fn () => AcademicYear::factory()->create(['name' => '2025', 'starts_on' => '2025-03-01', 'ends_on' => '2025-12-15']));
+    [$before, $event] = [S::id(), S::id()];
+    $response = S::push($f['school'], $f['karma'], S::body([S::morning($before, $f['a'], '2025-12-12')], [S::mark($event, $before, $f['zeko'], 'absent', '2025-12-12T03:55:00Z')]))->assertOk();
+
+    expect(S::answer($response, $event)['code'])->toBe('not_a_school_day')
+        ->and(S::sessionIds(S::json($response)))->toBe([null])
+        ->and(inSchool($f['school'], fn (): int => AttendanceSession::query()->count()))->toBe(0);
 });
 
 it('keeps a left-early student present for the day', function (): void {

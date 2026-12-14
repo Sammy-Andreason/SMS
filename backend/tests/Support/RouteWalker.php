@@ -415,7 +415,8 @@ final class RouteWalker
                     $section = Section::factory()->create(['class_facilitator_staff_id' => $staff]);
                     $enrolment = Enrolment::factory()->create(['student_id' => $id, 'academic_year_id' => $section->academic_year_id, 'class_id' => $section->class_id]);
                     EnrolmentPlacement::factory()->create(['enrolment_id' => $enrolment->id, 'section_id' => $section->id, 'starts_on' => $enrolment->joined_on]);
-                } elseif ($class === Student::class && $access->studentId !== null && $access->staffId === null && $access->guardianIds === [] && Str::isUuid($id)) {
+                } elseif ($class === Student::class && $access->studentId !== null && $access->staffId === null && $access->guardianIds === [] && Str::isUuid($id) && Student::query()->whereKey($id)->exists()) {
+                    // Only a student of the path's school is swapped for the caller (M8): another school's id stays, and is refused.
                     $path = str_replace($id, $access->studentId, $path);
                 }
             }

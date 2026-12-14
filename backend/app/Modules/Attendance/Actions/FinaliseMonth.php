@@ -49,7 +49,7 @@ final readonly class FinaliseMonth
             $finalisation = MonthFinalisation::query()->create([
                 'month' => $first->toDateString(),
                 'finalised_by_user_id' => $access->userId,
-                'finalised_at' => now(),
+                'finalised_at' => $this->clock->now(),
             ]);
             $this->audit->record(self::AUDIT_ACTION, $finalisation, after: ['month' => $first->toDateString()]);
 

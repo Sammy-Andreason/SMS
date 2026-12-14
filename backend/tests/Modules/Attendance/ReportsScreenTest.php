@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use App\Modules\Attendance\Livewire\Reports\Index as ReportsIndex;
 use App\Modules\Attendance\Livewire\Reports\Section as SectionReport;
+use App\Modules\School\Models\Section;
+use App\Modules\School\SectionStatus;
 use App\Platform\Authorization\Role;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Queue;
@@ -50,4 +52,14 @@ it('shows the reports screen to the principal and refuses a librarian', function
 
     ActsInSchool::signedIn($f['school'], $librarian);
     Livewire::test(ReportsIndex::class)->assertForbidden();
+});
+
+it('lists only the current active sections, not a void one (M6)', function (): void {
+    $f = S::school();
+    inSchool($f['school'], fn () => Section::factory()->create([
+        'academic_year_id' => $f['year']->id, 'class_id' => $f['five']->id, 'name' => 'C', 'status' => SectionStatus::Void,
+    ]));
+
+    ActsInSchool::signedIn($f['school'], $f['deki']);
+    Livewire::test(ReportsIndex::class)->assertSee('V · A')->assertSee('V · B')->assertDontSee('V · C');
 });

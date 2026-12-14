@@ -17,8 +17,8 @@ use Illuminate\Database\Eloquent\Builder;
 /**
  * Who may see which attendance report (B6). `view_all`: every section and student. `view_own`: the sections the
  * caller is class facilitator of, or takes today's roll call of, and every student ever placed in one of them
- * (S207). `view_child`: the caller's current children. `view_self`: the caller's own record. Anything else is
- * answered as if it did not exist (404).
+ * (S207). `view_child`: the caller's current children still at the school (M3). `view_self`: the caller's own
+ * record. Anything else is answered as if it did not exist (404).
  */
 final readonly class ReportAccess
 {
@@ -111,7 +111,7 @@ final readonly class ReportAccess
         ));
     }
 
-    /** @return list<string> the students the caller is a current guardian of, when they may see a child's report */
+    /** @return list<string> the students still at the school the caller is a current guardian of, when they may see a child's report */
     private function childIds(AccessContext $access): array
     {
         if (! $access->can(P::REPORTS_VIEW_CHILD) || $access->guardianIds === []) {
@@ -119,7 +119,7 @@ final readonly class ReportAccess
         }
 
         return array_values(array_filter(
-            GuardianStudent::query()->current()->whereIn('guardian_id', $access->guardianIds)->pluck('student_id')->unique()->all(),
+            GuardianStudent::query()->currentChild()->whereIn('guardian_id', $access->guardianIds)->pluck('student_id')->unique()->all(),
             is_string(...),
         ));
     }

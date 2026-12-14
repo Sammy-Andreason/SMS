@@ -201,7 +201,13 @@ it('lets the author or the principal withdraw with a reason; the parent sees it 
     $note = disciplineNoteId(disciplinePost($f, $dawa, $f->karma));
     $withdraw = "/api/v1/schools/{$a->id}/discipline/notes/{$note}/withdraw";
 
-    disciplineAs(disciplineToken('sonam@example.com'))->withHeader('Idempotency-Key', 'w0')->postJson($withdraw, ['reason' => 'No'])
+    // Sonam may not see Dawa's note on Karma: not found, as if it did not exist (M5). On Tashi, Sonam's own class,
+    // Sonam sees Dawa's note but may not withdraw it.
+    $sonam = disciplineToken('sonam@example.com');
+    disciplineAs($sonam)->withHeader('Idempotency-Key', 'w0')->postJson($withdraw, ['reason' => 'No'])
+        ->assertNotFound()->assertJsonPath('code', 'resource.not_found');
+    $onTashi = disciplineNoteId(disciplinePost($f, $dawa, $f->tashi));
+    disciplineAs($sonam)->withHeader('Idempotency-Key', 'w0b')->postJson("/api/v1/schools/{$a->id}/discipline/notes/{$onTashi}/withdraw", ['reason' => 'No'])
         ->assertStatus(403)->assertJsonPath('code', 'discipline.not_yours');
     disciplineAs($dawa)->withHeader('Idempotency-Key', 'w1')->postJson($withdraw, [])->assertStatus(422);
     disciplineAs($dawa)->withHeader('Idempotency-Key', 'w2')->postJson($withdraw, ['reason' => 'Wrong child'])

@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 use App\Modules\People\Models\Enrolment;
+use App\Modules\People\Models\GuardianStudent;
+use App\Modules\People\Models\Student;
+use App\Modules\People\StudentStatus;
 use App\Platform\Authorization\Role;
 use Illuminate\Support\Facades\Queue;
 use Tests\Support\ActsInSchool;
@@ -95,4 +98,24 @@ it('lets a parent read only their own child and a student only themselves', func
     // A year report names its year; another school's year is not found.
     R::get($f['school'], $parent, "students/{$f['tashi']->student_id}?period=year&academic_year_id={$f['year']->id}")->assertOk()
         ->assertJsonPath('data.period', ['kind' => 'year', 'from' => '2026-03-01', 'to' => '2026-12-15']);
+});
+
+it('treats a child who has left the school as no longer the parent\'s child, on reports and leave as on discipline (M3)', function (): void {
+    Queue::fake();
+    $f = S::school();
+    R::rollCalls($f['school'], $f['karma'], $f['a'], [S::TODAY], [S::TODAY => [[$f['tashi'], 'absent'], [$f['zeko'], 'absent']]]);
+    [$guardian, $parent] = ChildLeaves::parentOf($f['school'], $f['tashi']);
+    inSchool($f['school'], fn () => GuardianStudent::factory()->create(['guardian_id' => $guardian->id, 'student_id' => $f['zeko']->student_id]));
+    R::get($f['school'], $parent, "students/{$f['zeko']->student_id}")->assertOk();
+    ChildLeaves::list($f['school'], $parent, $f['zeko'])->assertOk();
+
+    // Zeko leaves the school; the link to the parent is not ended.
+    inSchool($f['school'], fn () => Student::query()->whereKey($f['zeko']->student_id)->update(['status' => StudentStatus::Left]));
+
+    R::get($f['school'], $parent, "students/{$f['zeko']->student_id}")->assertNotFound()->assertJsonPath('code', 'resource.not_found');
+    ChildLeaves::list($f['school'], $parent, $f['zeko'])->assertNotFound()->assertJsonPath('code', 'resource.not_found');
+    R::get($f['school'], $parent, 'absent-today')->assertOk()->assertJsonPath('data.*.student_id', [$f['tashi']->student_id]);
+    // Tashi, still at the school, is unchanged.
+    R::get($f['school'], $parent, "students/{$f['tashi']->student_id}")->assertOk();
+    ChildLeaves::list($f['school'], $parent, $f['tashi'])->assertOk();
 });

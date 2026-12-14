@@ -13,7 +13,8 @@ use App\Platform\Http\ProblemCodes;
 /**
  * Whether the caller is a parent of a child, by the house's guardian access: one of the guardian records the caller
  * is bound to as a parent here (AccessContext::guardianIds, which already keeps only parents with a current child,
- * S150) with a current link to the student (GuardianStudent::current, as People's ChildrenController reads it).
+ * S150) with a current link to the student, who is still at the school (GuardianStudent::currentChild, as Discipline's
+ * NoteVisibility reads it, M3).
  */
 final readonly class ChildGuardians
 {
@@ -25,7 +26,7 @@ final readonly class ChildGuardians
      */
     public function require(AccessContext $access, Student $student): string
     {
-        $id = $access->guardianIds === [] ? null : GuardianStudent::query()->current()
+        $id = $access->guardianIds === [] ? null : GuardianStudent::query()->currentChild()
             ->where('student_id', $student->id)
             ->whereIn('guardian_id', $access->guardianIds)
             ->orderBy('guardian_id')

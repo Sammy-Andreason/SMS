@@ -135,9 +135,10 @@ final class NotesController
      * Withdraw a discipline note.
      *
      * Its author or the principal, with a reason. The note stays, shown as withdrawn, and the family is told. Needs an
-     * `Idempotency-Key`.
+     * `Idempotency-Key`. A note the caller may not see answers 404; one they see but did not write, 403.
      *
      * @throws Problem 403 discipline.not_yours
+     * @throws Problem 404 resource.not_found
      * @throws Problem 409 discipline.withdrawn
      * @throws Problem 422 validation.failed
      */
