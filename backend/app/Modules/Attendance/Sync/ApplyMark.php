@@ -84,6 +84,13 @@ final class ApplyMark
         $this->touched($session->id, array_map(fn (AttendanceMark $mark): string => $mark->enrolment_id, $marks));
     }
 
+    /** The stored mark of $enrolmentId in $sessionId, or a new one for handle() to make. */
+    public static function markFor(string $sessionId, string $enrolmentId): AttendanceMark
+    {
+        return AttendanceMark::query()->where('session_id', $sessionId)->where('enrolment_id', $enrolmentId)->first()
+            ?? new AttendanceMark(['session_id' => $sessionId, 'enrolment_id' => $enrolmentId]);
+    }
+
     /**
      * Makes $event the winner of $mark (a stored mark, or a new one of the event's session and student): its status,
      * period left at, winning event and a new change number; then the session's head count and the student's summary

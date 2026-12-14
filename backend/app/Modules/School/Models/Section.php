@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\School\Models;
 
+use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Database\Factories\SectionFactory;
 use App\Modules\School\SectionStatus;
 use App\Platform\Audit\Auditable;
@@ -81,6 +82,18 @@ class Section extends Model
             ->where('status', SectionStatus::Active)
             ->whereHas('schoolClass', fn (Builder $class) => $class->whereNull('archived_at'))
             ->inClassOrder();
+    }
+
+    /**
+     * Not void, and of the current academic year.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function currentActive(Builder $query): void
+    {
+        $query->where('status', SectionStatus::Active)
+            ->whereHas('academicYear', fn (Builder $year): Builder => $year->where('status', AcademicYearStatus::Current));
     }
 
     /**

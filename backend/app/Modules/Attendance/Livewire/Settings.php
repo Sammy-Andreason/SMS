@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Attendance\Livewire;
 
 use App\Modules\Attendance\AttendancePermission;
+use App\Modules\Attendance\AttendanceSetting;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\Settings as SchoolSettings;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
@@ -28,9 +29,9 @@ class Settings extends Component
 
     /** Each setting's key => the property its field binds. */
     public const array FIELDS = [
-        'attendance.period_attendance' => 'periodAttendance',
-        'attendance.review_window_school_days' => 'reviewWindow',
-        'attendance.alert_within_hours' => 'alertHours',
+        AttendanceSetting::PERIOD_ATTENDANCE => 'periodAttendance',
+        AttendanceSetting::REVIEW_WINDOW => 'reviewWindow',
+        AttendanceSetting::ALERT_WITHIN_HOURS => 'alertHours',
     ];
 
     public bool $periodAttendance = true;
@@ -62,9 +63,9 @@ class Settings extends Component
         $this->requirePermission(AttendancePermission::SETTINGS_MANAGE);
 
         $typed = [
-            'attendance.period_attendance' => $this->periodAttendance,
-            'attendance.review_window_school_days' => self::int($this->reviewWindow),
-            'attendance.alert_within_hours' => self::int($this->alertHours),
+            AttendanceSetting::PERIOD_ATTENDANCE => $this->periodAttendance,
+            AttendanceSetting::REVIEW_WINDOW => self::int($this->reviewWindow),
+            AttendanceSetting::ALERT_WITHIN_HOURS => self::int($this->alertHours),
         ];
         $changed = array_filter($typed, fn (mixed $value, string $key): bool => $value !== ($this->loaded[$key] ?? null), ARRAY_FILTER_USE_BOTH);
 
@@ -90,9 +91,9 @@ class Settings extends Component
         foreach (array_keys(self::FIELDS) as $key) {
             $this->loaded[$key] = $settings->get($key);
         }
-        $this->periodAttendance = $settings->bool('attendance.period_attendance');
-        $this->reviewWindow = (string) $settings->int('attendance.review_window_school_days');
-        $this->alertHours = (string) $settings->int('attendance.alert_within_hours');
+        $this->periodAttendance = $settings->bool(AttendanceSetting::PERIOD_ATTENDANCE);
+        $this->reviewWindow = (string) $settings->int(AttendanceSetting::REVIEW_WINDOW);
+        $this->alertHours = (string) $settings->int(AttendanceSetting::ALERT_WITHIN_HOURS);
     }
 
     /** $value as a whole number when it is only digits (spaces around it trimmed); as typed otherwise, for the setting's rules to refuse. */

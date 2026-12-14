@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Attendance\Queries;
 
 use App\Modules\People\Models\Staff;
-use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Models\Section;
-use App\Modules\School\SectionStatus;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolRoles;
 use Carbon\CarbonImmutable;
@@ -44,8 +42,7 @@ final readonly class RollCallTaker
     public function sectionsFor(string $staffId, CarbonImmutable $date): Collection
     {
         $sections = Section::query()
-            ->where('status', SectionStatus::Active)
-            ->whereHas('academicYear', fn (Builder $year): Builder => $year->where('status', AcademicYearStatus::Current))
+            ->currentActive()
             ->inClassOrder()
             ->get();
 

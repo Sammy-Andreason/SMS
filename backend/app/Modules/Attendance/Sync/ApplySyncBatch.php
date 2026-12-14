@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Attendance\Sync;
 
 use App\Modules\Attendance\AttendancePermission;
+use App\Modules\Attendance\AttendanceSetting;
 use App\Modules\Attendance\Events\AttendanceBatchApplied;
 use App\Modules\Attendance\Http\Api\V1\Resources\SyncPushResult;
 use App\Modules\Attendance\MarkStatus;
@@ -17,11 +18,9 @@ use App\Modules\Attendance\Queries\RollCallTaker;
 use App\Modules\Attendance\Queries\Rosters;
 use App\Modules\Attendance\RejectionCode;
 use App\Modules\Attendance\SessionKind;
-use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Contracts\SchoolCalendar;
 use App\Modules\School\Models\Section;
 use App\Modules\School\Models\Subject;
-use App\Modules\School\SectionStatus;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Http\Problem;
 use App\Platform\Http\ProblemCodes;
@@ -58,10 +57,6 @@ use LogicException;
  */
 final class ApplySyncBatch
 {
-    private const string PERIOD_ATTENDANCE = 'attendance.period_attendance';
-
-    private const string REVIEW_WINDOW = 'attendance.review_window_school_days';
-
     /** @var array<string, ?string> "section|date" => the roll-call taker, for this push */
     private array $takers = [];
 
@@ -171,11 +166,7 @@ final class ApplySyncBatch
             return $existing;
         }
 
-        $section = Section::query()
-            ->whereKey($input['section_id'])
-            ->where('status', SectionStatus::Active)
-            ->whereHas('academicYear', fn (Builder $year): Builder => $year->where('status', AcademicYearStatus::Current))
-            ->first();
+        $section = Section::query()->whereKey($input['section_id'])->currentActive()->first();
         if ($section === null
             || ($input['subject_id'] !== null && ! Subject::query()->whereKey($input['subject_id'])->exists())
             // The phone's id already names another session here.
@@ -263,15 +254,14 @@ final class ApplySyncBatch
             ConflictRule::effective($input['recorded_at_device'], $batch->deviceSentAt, $receivedAt),
         );
 
-        $mark = AttendanceMark::query()->where('session_id', $session->id)->where('enrolment_id', $incoming->enrolmentId)->first()
-            ?? new AttendanceMark(['session_id' => $session->id, 'enrolment_id' => $incoming->enrolmentId]);
-        $current = $this->winnerOf($mark);
+        $mark = ApplyMark::markFor($session->id, $incoming->enrolmentId);
+        $current = IncomingEvent::standing($mark);
         $date = CarbonImmutable::instance($session->attendance_date);
         // A first roll call (its session made in this push) rewrites nothing, so it is not late: only a finalised
         // month holds it (S160). An event on a session that was there before is late past the review window.
         $daysAgo = isset($this->made[$session->id]) ? 0 : $this->calendar->schoolDaysAgo($date, $today);
         $finalised = $this->finalisedMonths[$date->format('Y-m')] ??= $this->finalised->contains($date);
-        $held = ConflictRule::mustHold($daysAgo, $this->settings->int(self::REVIEW_WINDOW), $finalised);
+        $held = ConflictRule::mustHold($daysAgo, $this->settings->int(AttendanceSetting::REVIEW_WINDOW), $finalised);
         $verdict = ConflictRule::verdict($incoming, $current, $held);
 
         $event = new AttendanceMarkEvent([
@@ -320,7 +310,7 @@ final class ApplySyncBatch
     private function refusal(Section $section, CarbonImmutable $date, SessionKind $kind, AccessContext $access, CarbonImmutable $today): ?RejectionCode
     {
         return match (true) {
-            $kind === SessionKind::Period && ! $this->settings->bool(self::PERIOD_ATTENDANCE) => RejectionCode::PeriodAttendanceOff,
+            $kind === SessionKind::Period && ! $this->settings->bool(AttendanceSetting::PERIOD_ATTENDANCE) => RejectionCode::PeriodAttendanceOff,
             ! $this->mayTake($section, $date, $kind, $access) => RejectionCode::NotYourSection,
             $date->toDateString() > $today->toDateString() => RejectionCode::FutureDate,
             ! $this->calendar->isSchoolDay($date) => RejectionCode::NotASchoolDay,
@@ -370,16 +360,6 @@ final class ApplySyncBatch
         }
 
         return $this->sections[$id];
-    }
-
-    /** The event whose mark stands, or null for a default mark or none (S20). */
-    private function winnerOf(AttendanceMark $mark): ?IncomingEvent
-    {
-        if ($mark->winning_event_id === null) {
-            return null;
-        }
-
-        return IncomingEvent::of(AttendanceMarkEvent::query()->findOrFail($mark->winning_event_id));
     }
 
     /**

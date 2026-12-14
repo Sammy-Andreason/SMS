@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Attendance\Listeners;
 
+use App\Modules\Attendance\AttendanceSetting;
 use App\Modules\Attendance\EventOutcome;
 use App\Modules\Attendance\Events\AttendanceBatchApplied;
 use App\Modules\Attendance\Jobs\SendAbsenceAlert;
@@ -27,14 +28,12 @@ final readonly class AlertAbsences
     /** How long an absence waits before the family hears, in seconds. */
     public const int DELAY_SECONDS = 300;
 
-    private const string WINDOW = 'attendance.alert_within_hours';
-
     public function __construct(private SchoolClock $clock, private Settings $settings) {}
 
     public function handle(AttendanceBatchApplied $batch): void
     {
         $today = $this->clock->today()->toDateString();
-        $since = $this->clock->now()->subHours($this->settings->int(self::WINDOW));
+        $since = $this->clock->now()->subHours($this->settings->int(AttendanceSetting::ALERT_WITHIN_HOURS));
 
         $events = AttendanceMarkEvent::query()
             ->whereIn('id', $batch->eventIds)

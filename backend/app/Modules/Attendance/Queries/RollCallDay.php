@@ -10,12 +10,9 @@ use App\Modules\Attendance\MarkStatus;
 use App\Modules\Attendance\Models\AttendanceSession;
 use App\Modules\Attendance\SessionKind;
 use App\Modules\People\EnrolmentStatus;
-use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Contracts\SchoolCalendar;
 use App\Modules\School\Models\Section;
-use App\Modules\School\SectionStatus;
 use Carbon\CarbonImmutable;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
@@ -99,8 +96,7 @@ final readonly class RollCallDay implements RollCallStatus
     private function sections(): Collection
     {
         return Section::query()
-            ->where('status', SectionStatus::Active)
-            ->whereHas('academicYear', fn (Builder $year): Builder => $year->where('status', AcademicYearStatus::Current))
+            ->currentActive()
             ->inClassOrder()
             ->get();
     }

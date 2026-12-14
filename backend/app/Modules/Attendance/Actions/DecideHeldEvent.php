@@ -6,7 +6,6 @@ namespace App\Modules\Attendance\Actions;
 
 use App\Modules\Attendance\AttendancePermission;
 use App\Modules\Attendance\EventOutcome;
-use App\Modules\Attendance\Models\AttendanceMark;
 use App\Modules\Attendance\Models\AttendanceMarkEvent;
 use App\Modules\Attendance\ReviewDecision;
 use App\Modules\Attendance\Sync\ApplyMark;
@@ -45,11 +44,9 @@ final readonly class DecideHeldEvent
             }
 
             if ($decision === ReviewDecision::Accepted) {
-                $mark = AttendanceMark::query()->where('session_id', $held->session_id)->where('enrolment_id', $held->enrolment_id)->first()
-                    ?? new AttendanceMark(['session_id' => $held->session_id, 'enrolment_id' => $held->enrolment_id]);
-                $winner = $mark->winning_event_id === null ? null : IncomingEvent::of(AttendanceMarkEvent::query()->findOrFail($mark->winning_event_id));
+                $mark = ApplyMark::markFor($held->session_id, $held->enrolment_id);
 
-                if (ConflictRule::beats(IncomingEvent::of($held), $winner)) {
+                if (ConflictRule::beats(IncomingEvent::of($held), IncomingEvent::standing($mark))) {
                     $this->apply->handle($mark, $held);
                 }
             }

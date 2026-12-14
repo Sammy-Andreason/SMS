@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Attendance\AttendancePermission as P;
 use App\Modules\Attendance\AttendanceServiceProvider;
+use App\Modules\Attendance\AttendanceSetting as S;
 
 // Attendance (Stage 2 part 1): the roll call and period attendance taken in the facilitator app, their reports, the
 // month's close and a parent's leave for a child. A feature module with no switch, so always on and never on the
@@ -50,11 +51,11 @@ return [
     ],
     'settings' => [
         // Whether facilitators take attendance each period as well as the roll call.
-        'attendance.period_attendance' => ['type' => 'bool', 'default' => true, 'permission' => P::SETTINGS_MANAGE],
+        S::PERIOD_ATTENDANCE => ['type' => 'bool', 'default' => true, 'permission' => P::SETTINGS_MANAGE],
         // How many school days back a held event may still be decided.
-        'attendance.review_window_school_days' => ['type' => 'int', 'default' => 7, 'rules' => ['integer', 'between:1,60'], 'permission' => P::SETTINGS_MANAGE],
+        S::REVIEW_WINDOW => ['type' => 'int', 'default' => 7, 'rules' => ['integer', 'between:1,60'], 'permission' => P::SETTINGS_MANAGE],
         // Within how many hours of roll call the family hears of an absence.
-        'attendance.alert_within_hours' => ['type' => 'int', 'default' => 4, 'rules' => ['integer', 'between:1,12'], 'permission' => P::SETTINGS_MANAGE],
+        S::ALERT_WITHIN_HOURS => ['type' => 'int', 'default' => 4, 'rules' => ['integer', 'between:1,12'], 'permission' => P::SETTINGS_MANAGE],
     ],
     'notifications' => [
         // To the linked guardians and the student with a login.

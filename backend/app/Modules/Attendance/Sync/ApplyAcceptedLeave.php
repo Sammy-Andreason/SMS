@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Attendance\Sync;
 
+use App\Modules\Attendance\AttendanceSetting;
 use App\Modules\Attendance\EventOutcome;
 use App\Modules\Attendance\MarkStatus;
 use App\Modules\Attendance\Models\AttendanceMark;
@@ -36,8 +37,6 @@ final readonly class ApplyAcceptedLeave
     /** The device id of a mark event no phone sent. */
     public const string SERVER_DEVICE = '00000000-0000-0000-0000-000000000000';
 
-    private const string REVIEW_WINDOW = 'attendance.review_window_school_days';
-
     public function __construct(
         private ApplyMark $apply,
         private SchoolCalendar $calendar,
@@ -67,7 +66,7 @@ final readonly class ApplyAcceptedLeave
             /** @var AttendanceSession $session */
             $session = $mark->session;
             $date = CarbonImmutable::instance($session->attendance_date);
-            if (ConflictRule::mustHold($this->calendar->schoolDaysAgo($date, $today), $this->settings->int(self::REVIEW_WINDOW), $this->finalised->contains($date))) {
+            if (ConflictRule::mustHold($this->calendar->schoolDaysAgo($date, $today), $this->settings->int(AttendanceSetting::REVIEW_WINDOW), $this->finalised->contains($date))) {
                 continue;
             }
 

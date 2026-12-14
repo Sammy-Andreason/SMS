@@ -5,16 +5,15 @@ declare(strict_types=1);
 namespace App\Modules\Attendance\Sync;
 
 use App\Modules\Attendance\AttendancePermission;
+use App\Modules\Attendance\AttendanceSetting;
 use App\Modules\Attendance\Http\Api\V1\Resources\SyncPullResult;
 use App\Modules\Attendance\Models\AttendanceMark;
 use App\Modules\Attendance\Models\AttendanceSession;
 use App\Modules\Attendance\Queries\ChildLeaveDays;
 use App\Modules\Attendance\Queries\RollCallTaker;
 use App\Modules\Attendance\Queries\Rosters;
-use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Contracts\SchoolCalendar;
 use App\Modules\School\Models\Section;
-use App\Modules\School\SectionStatus;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\SchoolClock;
@@ -46,10 +45,6 @@ use Illuminate\Database\Eloquent\Collection;
  */
 final readonly class SyncPull
 {
-    private const string PERIOD_ATTENDANCE = 'attendance.period_attendance';
-
-    private const string REVIEW_WINDOW = 'attendance.review_window_school_days';
-
     /** How far back the window's first day is looked for (a calendar with no school days in a year ends it there). */
     private const int LOOK_BACK_DAYS = 366;
 
@@ -69,7 +64,7 @@ final readonly class SyncPull
         $staffId = $access->staffId ?? throw new AuthorizationException;
         $today = $this->clock->today();
         $from = $this->windowFrom($today);
-        $periodAttendance = $this->settings->bool(self::PERIOD_ATTENDANCE);
+        $periodAttendance = $this->settings->bool(AttendanceSetting::PERIOD_ATTENDANCE);
 
         // The day's roll-call taker, when the push would let them take it (S156, S164).
         $mayTakeRollCall = $access->can(AttendancePermission::ROLL_CALL_TAKE) || $access->can(AttendancePermission::ROLL_CALL_ANY);
@@ -77,8 +72,7 @@ final readonly class SyncPull
         $takes = array_fill_keys(array_map(fn (Section $section): string => $section->id, $rollCalls), true);
         $sections = new Collection($periodAttendance && $access->can(AttendancePermission::PERIOD_TAKE)
             ? Section::query()
-                ->where('status', SectionStatus::Active)
-                ->whereHas('academicYear', fn (Builder $year): Builder => $year->where('status', AcademicYearStatus::Current))
+                ->currentActive()
                 ->inClassOrder()
                 ->get()
                 ->all()
@@ -134,7 +128,7 @@ final readonly class SyncPull
      */
     private function windowFrom(CarbonImmutable $today): CarbonImmutable
     {
-        $window = $this->settings->int(self::REVIEW_WINDOW);
+        $window = $this->settings->int(AttendanceSetting::REVIEW_WINDOW);
         $from = $today;
         // The school days after $from, up to today (SchoolCalendar::schoolDaysAgo).
         $after = 0;
