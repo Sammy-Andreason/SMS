@@ -18,6 +18,7 @@ use App\Platform\Http\CreatesWithClientId;
 use App\Platform\Http\CursorPage;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\Problem;
+use App\Platform\Http\ProblemCodes;
 use App\Platform\Tenancy\Models\School;
 use Dedoc\Scramble\Attributes\BodyParameter;
 use Dedoc\Scramble\Attributes\Group;
@@ -41,8 +42,8 @@ final class NotesController
      *
      * About a student enrolled this year, dated today or the school day before; the signed-in staff member is its
      * author. The guardians and the student (with a login) are told, the class facilitator when not the author, and
-     * for a serious note the principals. With the phone's `id` (UUIDv7) a retry answers 200 with the same note and
-     * tells nobody again.
+     * for a serious note the principals. With the phone's `id` (UUIDv7) the author's retry answers 200 with the same
+     * note and tells nobody again; anyone else's create with that id is 409 `resource.id_conflict`.
      *
      * @throws Problem 422 discipline.day_not_allowed
      * @throws Problem 409 resource.id_conflict
@@ -64,6 +65,13 @@ final class NotesController
         $input = $request->only(['day', 'category', 'what_happened', 'action_taken', 'severity']);
 
         return Transactions::run(function () use ($request, $add, $student, $input): JsonResponse {
+            // A retry is its author's: another staff member's create with that id learns nothing of the note (C1-m2).
+            $id = $request->input('id');
+            $existing = is_string($id) && Str::isUuid($id) ? DisciplineNote::query()->find(strtolower($id)) : null;
+            if ($existing !== null && $existing->author_staff_id !== AccessContext::current()?->staffId) {
+                throw new Problem(409, ProblemCodes::RESOURCE_ID_CONFLICT);
+            }
+
             $created = null;
             $response = $this->createWithClientId($request, DisciplineNote::class, NoteResource::class, function (DisciplineNote $note) use ($add, $student, $input, &$created): void {
                 $add->fill($note, $student ?? throw new FieldError('student_id', 'discipline.note.student_not_current'), $input);

@@ -4,6 +4,8 @@ includes:
 
 parameters:
     level: max
+    # This checkout's own cache (git-ignored): a second worktree no longer shares the result cache in the system temp dir.
+    tmpDir: storage/framework/cache/phpstan
     paths:
         - app
         - tests

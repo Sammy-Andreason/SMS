@@ -159,8 +159,17 @@ it('refuses deciding twice and refuses a facilitator', function (): void {
 
     // An event that was never held is not one to decide.
     $applied = S::markIn($f['school'], $day['morning'], $f['tashi'])->winning_event_id ?? '';
-    expect(fn () => decide($f['school'], $f['deki'], $applied, ReviewDecision::Accepted))
-        ->toThrow(Problem::class);
+    $state = S::state($f['school']);
+    $neverHeld = null;
+    try {
+        decide($f['school'], $f['deki'], $applied, ReviewDecision::Accepted);
+    } catch (Problem $problem) {
+        $neverHeld = $problem;
+    }
+    expect($neverHeld?->getStatusCode())->toBe(409)
+        ->and($neverHeld?->problemCode)->toBe(ProblemCodes::ATTENDANCE_HELD_EVENT_DECIDED)
+        ->and(S::eventOf($f['school'], $applied)?->review_decision)->toBeNull()
+        ->and(S::state($f['school']))->toBe($state);
 });
 
 it('sends no absence alert when a held absence is accepted', function (): void {

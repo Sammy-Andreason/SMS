@@ -28,6 +28,7 @@ use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -349,6 +350,46 @@ it('does not say a section is the caller\'s roll call when the caller may not ta
     // Section A is still pulled for its periods, but Karma's push of its roll call would be refused.
     expect(pulled($json, 'sections', 'id'))->toBe([$f['a']->id, $f['b']->id])
         ->and(pulled($json, 'sections', 'takes_roll_call'))->toBe([false, false]);
+});
+
+/** Sets whether $role holds $permission in $school (its stored grant row, made when missing). */
+function grantRole(School $school, Role $role, string $permission, bool $granted): void
+{
+    inSchool($school, function () use ($role, $permission, $granted): void {
+        $roleId = app(SchoolRoles::class)->builtIn($role)->id;
+        $row = SchoolRolePermission::query()->where('role_id', $roleId)->where('permission', $permission)->first()
+            ?? SchoolRolePermission::factory()->make(['role_id' => $roleId, 'permission' => $permission]);
+        $row->granted = $granted;
+        $row->save();
+    });
+}
+
+it('says a section is the caller\'s roll call when the caller holds attendance.roll_call.any but not .take (S164)', function (): void {
+    $f = S::school();
+    grantRole($f['school'], Role::Facilitator, 'attendance.roll_call.take', false);
+    grantRole($f['school'], Role::Facilitator, 'attendance.roll_call.any', true);
+
+    $json = pullJson($f['school'], $f['karma'], 0);
+
+    expect(pulled($json, 'sections', 'id'))->toBe([$f['a']->id, $f['b']->id])
+        ->and(pulled($json, 'sections', 'takes_roll_call'))->toBe([true, false]);
+});
+
+it('refuses a pull by a caller with no staff record (S156)', function (): void {
+    // No built-in role gives attendance.sync without a staff record, so the access is made by hand.
+    $f = S::school();
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+    Auth::guard('web')->setUser($f['deki']);
+    app(CurrentSchool::class)->set($f['school']);
+    app()->instance(AccessContext::class, new AccessContext($f['deki']->id, [], null, [], null, app(PermissionRegistry::class), ['attendance.sync', 'attendance.roll_call.any'], false));
+
+    try {
+        expect(fn () => app(SyncPull::class)->handle(0))->toThrow(AuthorizationException::class);
+    } finally {
+        app()->forgetInstance(AccessContext::class);
+        app(CurrentSchool::class)->clear();
+    }
 });
 
 /*

@@ -18,6 +18,7 @@ use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\SchoolClosure;
 use App\Modules\School\Models\Section;
+use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
@@ -27,6 +28,7 @@ use App\Platform\Sync\SyncCounterRow;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Event;
@@ -441,6 +443,51 @@ it('keeps a left-early student present for the day', function (): void {
     expect(inSchool($f['school'], fn () => AttendanceSession::query()->findOrFail($third)->present_count))->toBe(3);
 });
 
+it('recounts a session once per push, one audit row for its head count however many marks changed (B2-m3)', function (): void {
+    $f = S::school();
+    $session = S::id();
+    S::push($f['school'], $f['karma'], S::body([S::morning($session, $f['a'])], []))->assertOk();
+    $updates = fn (): int => inSchool($f['school'], fn (): int => AuditEvent::query()->where('action', 'attendance.session.updated')->where('subject_id', $session)->count());
+
+    S::push($f['school'], $f['karma'], S::body([], [
+        S::mark(S::id(), $session, $f['choki'], 'absent'),
+        S::mark(S::id(), $session, $f['tashi'], 'absent'),
+        S::mark(S::id(), $session, $f['zeko'], 'leave'),
+    ]))->assertOk();
+
+    expect($updates())->toBe(1)
+        ->and(inSchool($f['school'], fn (): int => AttendanceSession::query()->findOrFail($session)->present_count))->toBe(0)
+        ->and(inSchool($f['school'], fn () => AuditEvent::query()->where('action', 'attendance.session.updated')->where('subject_id', $session)->firstOrFail()->after))->toBe(['present_count' => 0]);
+
+    // Made and marked in one push: the session's created row, then one update.
+    $pupils = inSchool($f['school'], fn (): array => [S::placed($f['b'], 'Dorji', 1, '2026-03-01'), S::placed($f['b'], 'Sonam', 2, '2026-03-01')]);
+    $fresh = S::id();
+    S::push($f['school'], $f['deki'], S::body([S::morning($fresh, $f['b'], '2026-05-05')], [
+        S::mark(S::id(), $fresh, $pupils[0], 'absent', '2026-05-05T03:55:00Z'),
+        S::mark(S::id(), $fresh, $pupils[1], 'absent', '2026-05-05T03:55:00Z'),
+    ]))->assertOk();
+    expect(inSchool($f['school'], fn (): int => AuditEvent::query()->where('action', 'attendance.session.updated')->where('subject_id', $fresh)->count()))->toBe(1);
+});
+
+it('counts a student placed after the roll call was made, by a back-dated placement, in its roster (B2-m10)', function (): void {
+    $f = S::school();
+    $session = S::id();
+    S::push($f['school'], $f['karma'], S::body([S::morning($session, $f['a'])], []))->assertOk();
+    // Placed in A from 1 May, recorded after the roll call.
+    $late = inSchool($f['school'], fn (): Enrolment => S::placed($f['a'], 'Pelden', 4, '2026-05-01'));
+    $event = S::id();
+
+    $response = S::push($f['school'], $f['karma'], S::body([], [S::mark($event, $session, $late, 'absent')]))->assertOk();
+
+    expect(S::answer($response, $event)['outcome'])->toBe('applied');
+    inSchool($f['school'], function () use ($session): void {
+        $row = AttendanceSession::query()->findOrFail($session);
+        expect(AttendanceMark::query()->where('session_id', $session)->count())->toBe(4)
+            ->and($row->roster_count)->toBe(4)
+            ->and($row->present_count)->toBe(3);
+    });
+});
+
 it('answers 403 school.forbidden to someone removed from the school', function (): void {
     $f = S::school();
     inSchool($f['school'], function () use ($f): void {
@@ -455,12 +502,129 @@ it('answers 403 school.forbidden to someone removed from the school', function (
     expect(inSchool($f['school'], fn () => AttendanceSession::query()->count()))->toBe(0);
 });
 
+/**
+ * ApplySyncBatch run directly at $school as $user, with an access holding only $granted, as staff $staffId.
+ *
+ * @param  list<string>  $granted
+ * @param  list<array<string, mixed>>  $sessions
+ * @param  list<array<string, mixed>>  $events
+ * @return array<string, mixed>
+ */
+function pushAs(School $school, User $user, ?string $staffId, array $granted, array $sessions, array $events): array
+{
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+    Auth::guard('web')->setUser($user);
+    app(CurrentSchool::class)->set($school);
+    app()->instance(AccessContext::class, new AccessContext($user->id, [], $staffId, [], null, app(PermissionRegistry::class), $granted, $staffId !== null));
+
+    try {
+        $events = array_map(fn (array $e): array => [...$e, 'recorded_at_device' => CarbonImmutable::parse(is_string($e['recorded_at_device'] ?? null) ? $e['recorded_at_device'] : '')], $events);
+        /** @var list<array{id: string, section_id: string, date: string, kind: string, period_no: int|null, subject_id: string|null}> $sessions */
+        /** @var list<array{id: string, session_id: string, enrolment_id: string, status: string, left_at_period: int|null, recorded_at_device: CarbonImmutable}> $events */
+        $result = app(ApplySyncBatch::class)->handle(new SyncBatch('0196a000-0000-7000-8000-000000000001', CarbonImmutable::parse('2026-05-06T04:00:00Z'), $sessions, $events));
+
+        /** @var array<string, mixed> */
+        return $result->resource;
+    } finally {
+        app()->forgetInstance(AccessContext::class);
+        app(CurrentSchool::class)->clear();
+    }
+}
+
+it('refuses the day\'s roll-call taker who does not hold attendance.roll_call.take (S156)', function (): void {
+    $f = S::school();
+    [$session, $event] = [S::id(), S::id()];
+
+    // Karma is section A's class facilitator, so its taker today, but this access holds only the sync.
+    $answer = pushAs($f['school'], $f['karma'], $f['karmaStaff']->id, ['attendance.sync'], [S::morning($session, $f['a'])], [S::mark($event, $session, $f['tashi'], 'absent')]);
+
+    expect($answer['sessions'])->toBe([['client_id' => $session, 'id' => null]])
+        ->and($answer['events'])->toBe([['id' => $event, 'outcome' => 'rejected', 'code' => 'not_your_section', 'mark' => null]])
+        ->and(inSchool($f['school'], fn () => AttendanceSession::query()->count()))->toBe(0);
+});
+
+it('refuses the whole push of a caller with no staff record (S156)', function (): void {
+    $f = S::school();
+    $session = S::id();
+
+    expect(fn () => pushAs($f['school'], $f['deki'], null, ['attendance.sync', 'attendance.roll_call.take', 'attendance.roll_call.any'], [S::morning($session, $f['a'])], [S::mark(S::id(), $session, $f['tashi'], 'absent')]))
+        ->toThrow(AuthorizationException::class);
+    expect(inSchool($f['school'], fn () => AttendanceSession::query()->count()))->toBe(0);
+});
+
+it('answers 409 resource.id_conflict for an event or session id another school holds, and keeps nothing (S159)', function (): void {
+    $other = S::school();
+    [$theirSession, $theirEvent] = [S::id(), S::id()];
+    S::push($other['school'], $other['karma'], S::body([S::morning($theirSession, $other['a'])], [S::mark($theirEvent, $theirSession, $other['tashi'], 'absent')]))->assertOk();
+
+    $f = S::school();
+    $mine = S::id();
+    S::push($f['school'], $f['karma'], S::body([S::morning($mine, $f['a'])], [S::mark($theirEvent, $mine, $f['tashi'], 'absent')]))
+        ->assertStatus(409)
+        ->assertJsonPath('code', 'resource.id_conflict');
+    S::push($f['school'], $f['karma'], S::body([S::morning($theirSession, $f['a'])], []))
+        ->assertStatus(409)
+        ->assertJsonPath('code', 'resource.id_conflict');
+
+    expect(S::state($f['school'])['marks'])->toBe([])
+        ->and(inSchool($f['school'], fn () => [AttendanceSession::query()->count(), AttendanceMarkEvent::query()->count()]))->toBe([0, 0]);
+});
+
 it('labels every rejection code', function (): void {
     foreach (RejectionCode::cases() as $code) {
         $key = 'attendance.rejection_code.'.$code->value;
         expect(__($key))->not->toBe($key, "{$key} has no label");
     }
 });
+
+/**
+ * The forms of writing a mark (S52): its state set or the model saved or deleted (a variable named for a mark), a
+ * static or query-builder write on the model, a write through a session's marks(), and a table or raw SQL write.
+ *
+ * @return array<string, string> name => pattern
+ */
+function markWriterPatterns(): array
+{
+    return [
+        'state set' => '/\$\w*mark\w*->(status|left_at_period|winning_event_id|change_seq|session_id|enrolment_id)\s*=(?![=>])/i',
+        'pointer set' => '/->(winning_event_id|change_seq)\s*=(?![=>])/',
+        'model written' => '/\$\w*mark\w*->(save|saveQuietly|delete|deleteQuietly|forceDelete|update|updateQuietly|push|fill|forceFill|setAttribute|increment|decrement)\(/i',
+        'static or query write' => '/AttendanceMark::(create|forceCreate|insert|insertOrIgnore|upsert|updateOrCreate|firstOrCreate|updateOrInsert|destroy|query\(\)[^;]*?->(update|insert|insertOrIgnore|upsert|delete|forceDelete|increment|decrement|updateOrInsert)\()/s',
+        'relation write' => '/->marks\(\)[^;]*?->(create|createMany|save|saveMany|update|delete|insert|upsert)\(/s',
+        'table write' => '/DB::table\(\s*[\'"]attendance_marks[\'"]/',
+        'raw SQL write' => '/(update|insert\s+into|delete\s+from)\s+attendance_marks\b/i',
+    ];
+}
+
+it('catches every form of writing a mark in its source guard', function (string $source): void {
+    expect(array_any(markWriterPatterns(), fn (string $pattern): bool => preg_match($pattern, $source) === 1))->toBeTrue();
+})->with([
+    'status set' => ['$mark->status = MarkStatus::Absent;'],
+    'left at set' => ['$theMark->left_at_period = 3;'],
+    'pointer set' => ['$row->winning_event_id = $id;'],
+    'change number set' => ['$row->change_seq = 9;'],
+    'saved' => ['$mark->save();'],
+    'deleted' => ['$mark->delete();'],
+    'updated' => ['$mark->update([\'status\' => \'absent\']);'],
+    'created' => ['AttendanceMark::create([\'status\' => \'absent\']);'],
+    'query update' => ["AttendanceMark::query()\n    ->where('session_id', \$id)\n    ->update(['status' => 'absent']);"],
+    'query delete' => ['AttendanceMark::query()->whereKey($id)->delete();'],
+    'query insert' => ['AttendanceMark::query()->insert($rows);'],
+    'relation write' => ['$session->marks()->create([]);'],
+    'table write' => ["DB::table('attendance_marks')->where('id', \$id)->update([]);"],
+    'raw update' => ["DB::statement('update attendance_marks set status = ?', ['absent']);"],
+    'raw insert' => ["\$db->insert('insert into attendance_marks (id) values (?)', [\$id]);"],
+]);
+
+it('leaves the reads of marks alone in its source guard', function (string $source): void {
+    expect(array_any(markWriterPatterns(), fn (string $pattern): bool => preg_match($pattern, $source) === 1))->toBeFalse();
+})->with([
+    'status compared' => ['if ($mark->status === MarkStatus::Absent) {'],
+    'status in an array' => ["['status' => \$mark->status->value]"],
+    'query read' => ["AttendanceMark::query()->where('session_id', \$id)->get();"],
+    'raw read' => ["->selectRaw('attendance_marks.enrolment_id, attendance_marks.status')"],
+]);
 
 it('writes marks only through ApplyMark', function (): void {
     $writers = [];
@@ -469,8 +633,7 @@ it('writes marks only through ApplyMark', function (): void {
             continue;
         }
         $source = (string) file_get_contents($file->getPathname());
-        // A mark's state set, or a mark made or written by a query, anywhere but ApplyMark (S52).
-        if (preg_match('/->(winning_event_id|change_seq)\s*=[^=>]|AttendanceMark::(create|query\(\)->(update|insert|upsert))/', $source) === 1) {
+        if (array_any(markWriterPatterns(), fn (string $pattern): bool => preg_match($pattern, $source) === 1)) {
             $writers[] = str_replace(app_path().'/', '', $file->getPathname());
         }
     }

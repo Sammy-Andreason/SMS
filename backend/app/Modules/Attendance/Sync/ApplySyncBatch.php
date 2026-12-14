@@ -71,6 +71,9 @@ final class ApplySyncBatch
     /** @var array<string, true> the ids of the sessions this push made */
     private array $made = [];
 
+    /** @var array<string, bool> "Y-m" => whether that month is finalised, for this push (B7-m1) */
+    private array $finalisedMonths = [];
+
     public function __construct(
         private readonly SyncCounter $counter,
         private readonly ApplyMark $apply,
@@ -91,6 +94,7 @@ final class ApplySyncBatch
         $this->takers = [];
         $this->sections = [];
         $this->made = [];
+        $this->finalisedMonths = [];
         $receivedAt = $this->clock->now();
         $today = $this->clock->today();
 
@@ -98,38 +102,8 @@ final class ApplySyncBatch
             return DB::transaction(function () use ($batch, $access, $staffId, $receivedAt, $today): SyncPushResult {
                 $this->counter->lock(ApplyMark::STREAM);
 
-                /** @var array<string, AttendanceSession|RejectionCode> $sessions the phone's session id => what it became */
-                $sessions = [];
-                $sessionAnswers = [];
-                foreach ($batch->sessions as $input) {
-                    $sessions[$input['id']] ??= $this->session($input, $access, $staffId, $receivedAt, $today);
-                    $made = $sessions[$input['id']];
-                    $sessionAnswers[] = ['client_id' => $input['id'], 'id' => $made instanceof AttendanceSession ? $made->id : null];
-                }
-
-                $stored = [];
-                foreach (AttendanceMarkEvent::query()->whereIn('id', array_column($batch->events, 'id'))->get() as $event) {
-                    $stored[$event->id] = $event;
-                }
-                $answers = [];
-                $applied = [];
-                foreach ($batch->events as $input) {
-                    $answer = $this->event($input, $batch, $sessions, $stored, $access, $staffId, $receivedAt, $today);
-                    if ($answer['applied']) {
-                        $applied[] = $input['id'];
-                    }
-                    $answers[] = $answer;
-                }
-
-                if ($applied !== []) {
-                    AttendanceBatchApplied::dispatch($applied);
-                }
-
-                return new SyncPushResult([
-                    'sessions' => $sessionAnswers,
-                    'events' => $this->withMarks($answers),
-                    'cursor' => (string) $this->counter->lock(ApplyMark::STREAM),
-                ]);
+                // Every session the push touched is recounted once, at its end (ApplyMark::batch).
+                return $this->apply->batch(fn (): SyncPushResult => $this->steps($batch, $access, $staffId, $receivedAt, $today));
             });
         } catch (UniqueConstraintViolationException $e) {
             if (in_array($e->index, ['attendance_mark_events_pkey', 'attendance_sessions_pkey'], true)) {
@@ -138,6 +112,43 @@ final class ApplySyncBatch
 
             throw $e;
         }
+    }
+
+    /** Steps 1 to 4, under the counter's lock. */
+    private function steps(SyncBatch $batch, AccessContext $access, string $staffId, CarbonImmutable $receivedAt, CarbonImmutable $today): SyncPushResult
+    {
+        /** @var array<string, AttendanceSession|RejectionCode> $sessions the phone's session id => what it became */
+        $sessions = [];
+        $sessionAnswers = [];
+        foreach ($batch->sessions as $input) {
+            $sessions[$input['id']] ??= $this->session($input, $access, $staffId, $receivedAt, $today);
+            $made = $sessions[$input['id']];
+            $sessionAnswers[] = ['client_id' => $input['id'], 'id' => $made instanceof AttendanceSession ? $made->id : null];
+        }
+
+        $stored = [];
+        foreach (AttendanceMarkEvent::query()->whereIn('id', array_column($batch->events, 'id'))->get() as $event) {
+            $stored[$event->id] = $event;
+        }
+        $answers = [];
+        $applied = [];
+        foreach ($batch->events as $input) {
+            $answer = $this->event($input, $batch, $sessions, $stored, $access, $staffId, $receivedAt, $today);
+            if ($answer['applied']) {
+                $applied[] = $input['id'];
+            }
+            $answers[] = $answer;
+        }
+
+        if ($applied !== []) {
+            AttendanceBatchApplied::dispatch($applied);
+        }
+
+        return new SyncPushResult([
+            'sessions' => $sessionAnswers,
+            'events' => $this->withMarks($answers),
+            'cursor' => (string) $this->counter->lock(ApplyMark::STREAM),
+        ]);
     }
 
     /**
@@ -259,7 +270,8 @@ final class ApplySyncBatch
         // A first roll call (its session made in this push) rewrites nothing, so it is not late: only a finalised
         // month holds it (S160). An event on a session that was there before is late past the review window.
         $daysAgo = isset($this->made[$session->id]) ? 0 : $this->calendar->schoolDaysAgo($date, $today);
-        $held = ConflictRule::mustHold($daysAgo, $this->settings->int(self::REVIEW_WINDOW), $this->finalised->contains($date));
+        $finalised = $this->finalisedMonths[$date->format('Y-m')] ??= $this->finalised->contains($date);
+        $held = ConflictRule::mustHold($daysAgo, $this->settings->int(self::REVIEW_WINDOW), $finalised);
         $verdict = ConflictRule::verdict($incoming, $current, $held);
 
         $event = new AttendanceMarkEvent([

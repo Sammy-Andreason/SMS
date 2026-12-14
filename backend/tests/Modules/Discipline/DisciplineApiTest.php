@@ -128,6 +128,21 @@ it('repeats a create with the same id as the same note', function (): void {
     });
 });
 
+it('answers 409 resource.id_conflict to a create retried with another author\'s note id, and shows nothing of it (C1-m2)', function (): void {
+    [$a] = twoSchools();
+    $f = DisciplineFixture::make($a);
+    $id = (string) Str::uuid7();
+    $body = ['id' => $id, 'student_id' => $f->karma, ...DisciplineFixture::input()];
+    disciplineAs(disciplineToken('dawa@example.com'))->postJson("/api/v1/schools/{$a->id}/discipline/notes", $body)->assertCreated();
+
+    // Sonam may add notes but did not write this one, and may not see it (Karma is in Dawa's section).
+    $response = disciplineAs(disciplineToken('sonam@example.com'))->postJson("/api/v1/schools/{$a->id}/discipline/notes", $body)
+        ->assertStatus(409)
+        ->assertJsonPath('code', 'resource.id_conflict');
+    expect($response->getContent())->not->toContain('maths');
+    inSchool($a, fn () => expect(DisciplineNote::query()->count())->toBe(1));
+});
+
 it('lets a parent read their child\'s notes, acknowledge once and reply once', function (): void {
     [$a] = twoSchools();
     $f = DisciplineFixture::make($a);

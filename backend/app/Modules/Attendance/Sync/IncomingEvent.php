@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Attendance\Sync;
 
 use App\Modules\Attendance\MarkStatus;
+use App\Modules\Attendance\Models\AttendanceMark;
 use App\Modules\Attendance\Models\AttendanceMarkEvent;
 use Carbon\CarbonImmutable;
 
@@ -22,6 +23,12 @@ final readonly class IncomingEvent
         public CarbonImmutable $receivedAt,
         public CarbonImmutable $effective,
     ) {}
+
+    /** The event whose mark stands on $mark, or null for a default mark or none (S20). */
+    public static function standing(AttendanceMark $mark): ?self
+    {
+        return $mark->winning_event_id === null ? null : self::of(AttendanceMarkEvent::query()->findOrFail($mark->winning_event_id));
+    }
 
     /** A stored event, its times as stored (to the microsecond). */
     public static function of(AttendanceMarkEvent $event): self

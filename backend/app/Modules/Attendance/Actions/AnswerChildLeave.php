@@ -8,6 +8,8 @@ use App\Modules\Attendance\AttendancePermission;
 use App\Modules\Attendance\LeaveStatus;
 use App\Modules\Attendance\Models\ChildLeaveRequest;
 use App\Modules\Attendance\Queries\RollCallTaker;
+use App\Modules\Attendance\Sync\ApplyAcceptedLeave;
+use App\Modules\Attendance\Sync\ApplyMark;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\Student;
 use App\Modules\School\Models\Section;
@@ -18,6 +20,7 @@ use App\Platform\Identity\SubjectKind;
 use App\Platform\Notifications\AppNotice;
 use App\Platform\Notifications\Contracts\Audiences;
 use App\Platform\Notifications\Notifier;
+use App\Platform\Sync\SyncCounter;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -25,8 +28,10 @@ use Illuminate\Support\Facades\DB;
  * The roll-call taker accepts or declines a child's leave, with an optional note (S34): the taker of the request's
  * section on its first day (RollCallTaker), or anyone holding attendance.roll_call.any (the principal); either way a
  * staff member, who is named on the answer. Only a waiting request (409 child_leave.not_waiting); anyone else 403
- * child_leave.not_yours_to_answer. The family is told (inbox, push, email). Accepting changes no roll call already
- * saved (the prototype): only a morning roll call made later takes the leave as its default mark (ChildLeaveDays).
+ * child_leave.not_yours_to_answer. The family is told (inbox, push, email). A morning roll call made later takes an
+ * accepted leave as its default mark (ChildLeaveDays); on one already saved, the child's absent mark becomes leave
+ * (ApplyAcceptedLeave, S240). The transaction locks the attendance counter first, as a sync push does, so a push
+ * making that day's roll call and the acceptance never miss each other.
  */
 final readonly class AnswerChildLeave
 {
@@ -34,6 +39,8 @@ final readonly class AnswerChildLeave
     public const int NOTE_MAX = 500;
 
     public function __construct(
+        private SyncCounter $counter,
+        private ApplyAcceptedLeave $leave,
         private RollCallTaker $rollCall,
         private Audiences $audiences,
         private Notifier $notifier,
@@ -50,6 +57,7 @@ final readonly class AnswerChildLeave
         $note = trim((string) $note);
 
         DB::transaction(function () use ($request, $accept, $note, $access, $staffId): void {
+            $this->counter->lock(ApplyMark::STREAM);
             $locked = ChildLeaveRequest::query()->lockForUpdate()->findOrFail($request->id);
             $section = Section::query()->with('schoolClass')->findOrFail($locked->section_id);
             $firstDay = CarbonImmutable::instance($locked->first_day);
@@ -66,6 +74,9 @@ final readonly class AnswerChildLeave
             $locked->answer_note = $note === '' ? null : $note;
             $locked->save();
 
+            if ($accept) {
+                $this->leave->handle($locked, $staffId);
+            }
             $this->tell($locked, Staff::query()->findOrFail($staffId)->name);
         });
     }

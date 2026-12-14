@@ -2,16 +2,23 @@
 
 declare(strict_types=1);
 
+use App\Modules\Attendance\EventOutcome;
+use App\Modules\Attendance\Events\AttendanceBatchApplied;
 use App\Modules\Attendance\Jobs\SendAbsenceAlert;
+use App\Modules\Attendance\MarkStatus;
 use App\Modules\Attendance\Models\AttendanceSession;
 use App\Modules\Attendance\Models\ChildLeaveRequest;
 use App\Modules\Attendance\Queries\ChildLeaveDays;
+use App\Modules\Attendance\Sync\ApplyAcceptedLeave;
 use App\Modules\School\Models\Section;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Notifications\Mail\NoticeMail;
 use App\Platform\Notifications\Models\InboxNotification;
+use App\Platform\Sync\SyncCounter;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Tests\Support\ActsInSchool;
@@ -263,4 +270,73 @@ it('leaves a roll call saved before the acceptance as it was', function (): void
     // The pull still pre-fills the leave for the app's next roll call screen.
     $pull = S::pull($f['school'], $f['karma'])->assertOk();
     expect($pull->json('sections.0.roster.0.prefill'))->toBe('leave');
+});
+
+it('turns the absent marks of roll calls saved before the acceptance to leave, through a server event (S240)', function (): void {
+    $f = S::school();
+    Queue::fake([SendAbsenceAlert::class]);
+    [, $parent] = L::parentOf($f['school'], $f['choki']);
+    [, $tashiParent] = L::parentOf($f['school'], $f['tashi'], 'Ugyen Dorji', 'ugyen@example.com');
+    $choki = L::asked($f['school'], $parent, $f['choki'], L::body(S::TODAY, '2026-05-08'));
+    $tashi = L::asked($f['school'], $tashiParent, $f['tashi'], L::body(S::TODAY, S::TODAY));
+
+    // Wednesday's roll call: Choki and Tashi absent. Thursday's: Choki absent.
+    [$wednesday, $thursday] = [S::id(), S::id()];
+    [$chokiAbsent, $tashiAbsent] = [S::id(), S::id()];
+    S::push($f['school'], $f['karma'], S::body([S::morning($wednesday, $f['a'])], [
+        S::mark($chokiAbsent, $wednesday, $f['choki'], 'absent'),
+        S::mark($tashiAbsent, $wednesday, $f['tashi'], 'absent'),
+    ]))->assertOk();
+    Carbon::setTestNow('2026-05-07 04:00:00');
+    S::push($f['school'], $f['karma'], S::body([S::morning($thursday, $f['a'], '2026-05-07')], [S::mark(S::id(), $thursday, $f['choki'], 'absent', '2026-05-07T03:55:00Z')], '2026-05-07T04:00:00Z'))->assertOk();
+
+    // Friday: the leave is accepted. Tashi's is declined.
+    Carbon::setTestNow('2026-05-08 04:00:00');
+    Event::fake([AttendanceBatchApplied::class]);
+    L::answer($f['school'], $f['karma'], $choki, true)->assertOk();
+    L::answer($f['school'], $f['karma'], $tashi, false)->assertOk();
+
+    foreach ([$wednesday, $thursday] as $session) {
+        $mark = S::markIn($f['school'], $session, $f['choki']);
+        $event = S::eventOf($f['school'], (string) $mark->winning_event_id);
+        expect($mark->status)->toBe(MarkStatus::Leave)
+            ->and($event?->status)->toBe(MarkStatus::Leave)
+            ->and($event?->outcome)->toBe(EventOutcome::Applied)
+            ->and($event?->recorded_by_staff_id)->toBe($f['karmaStaff']->id)
+            ->and($event?->device_id)->toBe(ApplyAcceptedLeave::SERVER_DEVICE)
+            ->and($event?->effective_recorded_at->toIso8601ZuluString())->toBe('2026-05-08T04:00:00Z');
+    }
+    expect(S::eventOf($f['school'], (string) S::markIn($f['school'], $wednesday, $f['choki'])->winning_event_id)?->replaced_event_id)->toBe($chokiAbsent)
+        ->and(S::markIn($f['school'], $wednesday, $f['tashi'])->status)->toBe(MarkStatus::Absent)
+        ->and(S::markIn($f['school'], $wednesday, $f['zeko'])->status)->toBe(MarkStatus::Present)
+        ->and(inSchool($f['school'], fn (): int => AttendanceSession::query()->findOrFail($wednesday)->present_count))->toBe(1);
+    // The family asked for the leave: no alert or note on top of the answer.
+    Event::assertNotDispatched(AttendanceBatchApplied::class);
+
+    // A phone's older absence arriving now loses to the leave; a later mark still wins.
+    $older = S::id();
+    $later = S::id();
+    Carbon::setTestNow('2026-05-08 04:02:00');
+    $answer = S::push($f['school'], $f['deki'], S::body([], [
+        S::mark($older, $wednesday, $f['choki'], 'absent', '2026-05-08T03:59:00Z'),
+        S::mark($later, $thursday, $f['choki'], 'present', '2026-05-08T04:01:00Z'),
+    ], '2026-05-08T04:02:00Z'));
+    expect(S::byEvent(S::json($answer), 'outcome'))->toBe([$older => 'superseded', $later => 'applied']);
+});
+
+it('leaves a roll call alone in a finalised month, and takes the attendance counter lock first', function (): void {
+    $f = S::school();
+    [, $parent] = L::parentOf($f['school'], $f['choki']);
+    $id = L::asked($f['school'], $parent, $f['choki'], L::body(S::TODAY, S::TODAY));
+    $session = S::id();
+    S::push($f['school'], $f['karma'], S::body([S::morning($session, $f['a'])], [S::mark(S::id(), $session, $f['choki'], 'absent')]))->assertOk();
+    S::finalised(['2026-05']);
+
+    $locks = lockingSelects(fn () => L::answer($f['school'], $f['karma'], $id, true)->assertOk());
+
+    // After the request's own idempotency key: the counter, then the leave request (as a push: the counter first).
+    $own = array_values(array_filter($locks, fn (string $sql): bool => ! str_contains($sql, 'idempotency_keys')));
+    expect($own[0] ?? null)->toBe(SyncCounter::LOCK)
+        ->and($own[1] ?? '')->toContain('child_leave_requests')
+        ->and(S::markIn($f['school'], $session, $f['choki'])->status)->toBe(MarkStatus::Absent);
 });
