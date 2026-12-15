@@ -18,6 +18,7 @@ use App\Modules\Fees\Reports\OutstandingByClass;
 use App\Modules\Fees\Reports\ReceiptRegister;
 use App\Modules\Fees\Reports\VoidedReceipts;
 use App\Modules\Fees\Support\AttentionHomeCard;
+use App\Modules\Fees\Support\ClaimsHomeCard;
 use App\Modules\Fees\Support\FeesReady;
 use App\Modules\Fees\Support\FeesSourceLink;
 use App\Modules\Fees\Support\ReminderSettings;
@@ -91,6 +92,8 @@ return [
         // Fee status, school to student (design 7.1, C12).
         ['group' => 'fees', 'route' => 'fees.status', 'labelKey' => 'fees.nav.status', 'icon' => 'list', 'permission' => 'fees.status.view'],
         ['group' => 'fees', 'route' => 'fees.payments', 'labelKey' => 'fees.nav.payments', 'icon' => 'list', 'permission' => 'fees.status.view', 'active' => ['fees.payments', 'fees.payments.receipt']],
+        // Parents' payment proof from the app, to confirm or reject (Stage 2 part 3, F6).
+        ['group' => 'fees', 'route' => 'fees.claims', 'labelKey' => 'fees.nav.claims', 'icon' => 'list', 'permission' => FeesPermission::CLAIM_VERIFY],
         // Refunds of advance and write-off requests, with their status (design 7.1, C10b).
         ['group' => 'fees', 'route' => 'fees.refunds', 'labelKey' => 'fees.nav.refunds', 'icon' => 'list', 'permission' => 'fees.refund.request', 'active' => ['fees.refunds', 'fees.refunds.*']],
         // The Needs attention worklist (design 7.1, C11).
@@ -169,8 +172,8 @@ return [
     'settingsLinks' => [
         ['route' => 'fees.reminders', 'labelKey' => 'fees.reminders.settings_link'],
     ],
-    // The accountant's home: the Needs attention counts (design 6.2, C12).
-    'homeCards' => [AttentionHomeCard::class],
+    // The accountant's home: the Needs attention counts (design 6.2, C12), and the payment proof waiting (F6).
+    'homeCards' => [AttentionHomeCard::class, ClaimsHomeCard::class],
     // The journals screen's link from a fee journal to its receipt or the student's fees (plan M1).
     'sourceLinks' => [FeesSourceLink::class],
     // Banking's Reconcile screen offers Record payment on a money-in bank line, filled from it (plan M4, F3b).

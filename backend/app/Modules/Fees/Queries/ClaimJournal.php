@@ -50,4 +50,21 @@ final class ClaimJournal
 
         return $days === [] ? null : min($days);
     }
+
+    /**
+     * The clerk's side of the same rule (F6; P81, P82): the earliest standing mBoB, MPay or bank-transfer payment with
+     * $key paid into an account other than $accountId, which a claim may not be confirmed over. One into $accountId
+     * itself is RecordPayment's own refusal (DuplicateReference::standing), and no other claim can be waiting with $key
+     * (the waiting claims' unique index). ConfirmPaymentClaim asks it under the claim's lock; the queue shows it first.
+     */
+    public static function standingElsewhere(string $key, string $accountId): ?FeePayment
+    {
+        return FeePayment::query()
+            ->whereNull('voided_at')
+            ->where('bank_ref_key', $key)
+            ->whereIn('method', self::METHODS)
+            ->where('deposit_account_id', '<>', $accountId)
+            ->orderBy('received_on')->orderBy('id')
+            ->first();
+    }
 }

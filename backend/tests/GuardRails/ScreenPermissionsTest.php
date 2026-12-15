@@ -15,6 +15,7 @@ use App\Modules\Banking\Livewire\Statements\Import as BankStatementImport;
 use App\Modules\Banking\Livewire\Transfers\Form as TransferForm;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Livewire\Calendar;
+use App\Modules\Fees\Livewire\Claims\Index as ClaimsQueue;
 use App\Modules\Fees\Livewire\Concessions\End as ConcessionEnd;
 use App\Modules\Fees\Livewire\Concessions\Form as ConcessionForm;
 use App\Modules\Fees\Livewire\ConcessionTypes\Form as ConcessionTypeForm;
@@ -354,6 +355,8 @@ it('refuses mount and save on every form screen without its permission', functio
         BankStatementImport::class => 'banking.statement.import',
         TransferForm::class => 'banking.transfer.create',
         Calendar::class => 'fees.setup.manage',
+        // The payment proof queue (F6): Confirm, Reject and the receiving accounts.
+        ClaimsQueue::class => 'fees.claim.verify',
         ConcessionTypeForm::class => 'fees.setup.manage',
         ConcessionEnd::class => 'fees.concession.manage',
         ConcessionForm::class => 'fees.concession.manage',

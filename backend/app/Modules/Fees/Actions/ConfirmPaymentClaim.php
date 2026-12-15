@@ -10,8 +10,10 @@ use App\Modules\Fees\ClaimStatus;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentClaim;
+use App\Modules\Fees\Queries\ClaimJournal;
 use App\Modules\Fees\Support\ClaimCheck;
 use App\Platform\Database\Transactions;
+use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use Illuminate\Support\Str;
@@ -25,7 +27,9 @@ use Illuminate\Support\Str;
  *
  * In one transaction (a savepoint inside the caller's):
  *  1. the claim's row FOR UPDATE, before anything RecordPayment locks (lock order step 0); a claim no longer waiting
- *     is refused (`form|fees.claim.not_waiting`). This lock, not a form id, stops a second confirm (P18);
+ *     is refused (`form|fees.claim.not_waiting`). This lock, not a form id, stops a second confirm (P18). Its journal
+ *     number standing on a payment into another account is refused here too (`bank_ref|fees.claim.journal_used_elsewhere`,
+ *     ClaimJournal::standingElsewhere; P81, P82), since RecordPayment refuses a repeat into the same account only;
  *  2. RecordPayment with the claim's facts (P17): the paid date as the bank's date, its method, the clerk's account,
  *     its journal number as typed, no payer name and no note, one line for the child with no split (the oldest dues
  *     first, the rest held as advance), and the clerk's "post on today's date instead" after a closed-month refusal.
@@ -50,6 +54,7 @@ final readonly class ConfirmPaymentClaim
 
         return Transactions::run(function () use ($claim, $depositAccountId, $postOnToday, $userId): FeePayment {
             $row = $this->check->lockWaiting($claim);
+            self::refuseUsedElsewhere($row, $depositAccountId);
 
             $payment = $this->record->handle(new RecordPaymentInput(
                 id: (string) Str::uuid7(),
@@ -77,5 +82,21 @@ final readonly class ConfirmPaymentClaim
 
             return $payment;
         });
+    }
+
+    /**
+     * Refuses $claim's journal number while a standing payment into another account than $accountId holds it
+     * (ClaimJournal::standingElsewhere), naming that payment's receipt and bank date to the clerk (N5: the clerk's side
+     * may). Asked under the claim's lock. An account that is no id is left for RecordPayment to refuse.
+     */
+    private static function refuseUsedElsewhere(FeePaymentClaim $claim, string $accountId): void
+    {
+        $first = Str::isUuid($accountId) ? ClaimJournal::standingElsewhere($claim->journal_key, $accountId) : null;
+        if ($first !== null) {
+            throw new FieldError('bank_ref', 'fees.claim.journal_used_elsewhere', [
+                'receipt' => $first->receipt_no,
+                'date' => $first->received_on->format('j M Y'),
+            ]);
+        }
     }
 }

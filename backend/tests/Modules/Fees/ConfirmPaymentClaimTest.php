@@ -26,6 +26,7 @@ use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
+use App\Platform\Http\FieldError;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Money\Money;
@@ -290,6 +291,37 @@ it('passes up RecordPayment\'s refusal of a number already on a payment into the
     expect(refusedWith(fn () => cpcConfirm($claim)))->toBe('bank_ref|fees.payment.duplicate_reference')
         ->and($claim->fresh()?->status)->toBe(ClaimStatus::Waiting)
         ->and(FeePayment::query()->count())->toBe(1);
+});
+
+it('refuses a number standing on a payment into another account, under its own check, until that payment is voided', function (): void {
+    // Review Focus 2 on the clerk's side (P81, P82): RecordPayment refuses a repeat into the same account only, so the
+    // confirm itself refuses one school-wide, whatever the screen showed or did not show.
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema, 'dawa' => $dawa] = cpcSchool();
+    $other = app(AddBankAccount::class)->handle('Bhutan National Bank');
+    $web = FeePayments::record([[$pema->id, 14_000]], on: '2026-11-10', method: PaymentMethod::BankTransfer, account: $other->id, ref: '7729 0415');
+    $claim = cpcClaim($dawa);
+
+    $refusal = null;
+    try {
+        cpcConfirm($claim);
+    } catch (FieldError $e) {
+        $refusal = $e;
+    }
+
+    expect($refusal?->field.'|'.$refusal?->messageKey)->toBe('bank_ref|fees.claim.journal_used_elsewhere')
+        // The clerk is told which receipt holds it, and when it was paid (the clerk's side may name it, N5).
+        ->and($refusal?->message())->toContain($web->receipt_no)->toContain('10 Nov 2026')
+        ->and($claim->fresh()?->status)->toBe(ClaimStatus::Waiting)
+        ->and(FeePayment::query()->count())->toBe(1);
+
+    // Voided, it holds nothing; nor does a cheque with the same number (a cheque's number is not a journal number).
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Principal));
+    app(VoidPayment::class)->handle($web, 'Typed against the wrong family');
+    ActsInSchool::signedIn($school, $accountant);
+    FeePayments::record([[$pema->id, 14_000]], on: '2026-11-11', method: PaymentMethod::Cheque, account: $other->id, ref: '77290415');
+
+    expect(cpcConfirm($claim)->deposit_account_id)->toBe(FeePayments::account())
+        ->and($claim->fresh()?->status)->toBe(ClaimStatus::Confirmed);
 });
 
 it('confirms once when two clerks confirm at the same moment', function (): void {

@@ -1,0 +1,373 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Fees\Actions\RecordPayment;
+use App\Modules\Fees\Actions\SaveClaimAccounts;
+use App\Modules\Fees\ClaimStatus;
+use App\Modules\Fees\Livewire\Claims\Index;
+use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\Models\FeePaymentClaim;
+use App\Modules\Fees\PaymentMethod;
+use App\Modules\Fees\Support\ClaimAccounts;
+use App\Modules\Fees\Support\ClaimsHomeCard;
+use App\Modules\Fees\Support\ReceiptLinks;
+use App\Modules\Ledger\Actions\AddBankAccount;
+use App\Modules\Ledger\Actions\ArchiveAccount;
+use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\People\Models\Guardian;
+use App\Modules\People\Models\Student;
+use App\Modules\School\Models\Section;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\PermissionRegistry;
+use App\Platform\Authorization\Role;
+use App\Platform\Files\Models\StoredFile;
+use App\Platform\Identity\Models\User;
+use App\Platform\Money\Money;
+use App\Platform\Settings\Actions\SwitchModule;
+use App\Platform\Settings\Models\SchoolSetting;
+use App\Platform\Tenancy\Models\School;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Livewire\Livewire;
+use Tests\Support\ActsInSchool;
+use Tests\Support\FeeDues;
+use Tests\Support\FeeEnrolments;
+use Tests\Support\FeePayments;
+use Tests\Support\Periods;
+
+/*
+ * The payment proof queue (F6): accounts see each parent's claim with the child, what the child owes now, the
+ * screenshot and the duplicate finding, and confirm it (through ConfirmPaymentClaim, which posts as the web form
+ * does) or reject it with a reason. The receipt is stored once the confirm has committed.
+ */
+
+beforeEach(function (): void {
+    Carbon::setTestNow('2026-11-15 10:00:00');
+    // The receipt renders after the confirm; a test of the screen does not need its retry run.
+    Queue::fake();
+});
+
+afterEach(function (): void {
+    Carbon::setTestNow();
+    app()->forgetInstance(AccessContext::class);
+    ActsInSchool::none();
+});
+
+/**
+ * FeePayments::school() (the accountant signed in) with Pema and Dawa in V-A, each owing Nu. 14,000 March tuition.
+ *
+ * @return array{school: School, accountant: User, section: Section, pema: Student, dawa: Student}
+ */
+function csqSchool(): array
+{
+    ['school' => $school, 'accountant' => $accountant, 'section' => $section, 'pema' => $pema] = FeePayments::school();
+    $dawa = FeeEnrolments::enrol($section, 'Dawa');
+    FeeDues::generate($dawa, '2026-03-01');
+
+    return [
+        'school' => $school, 'accountant' => $accountant, 'section' => $section,
+        'pema' => Student::query()->findOrFail($pema->student_id),
+        'dawa' => Student::query()->findOrFail($dawa->student_id),
+    ];
+}
+
+/**
+ * A waiting claim for $student: Nu. 14,000 by mBoB, paid on 14 November 2026, sent by a guardian named $sender.
+ *
+ * @param  array<string, mixed>  $attributes
+ */
+function csqClaim(Student $student, string $sender = 'Deki Dorji', array $attributes = []): FeePaymentClaim
+{
+    return FeePaymentClaim::factory()->create($attributes + [
+        'student_id' => $student->id,
+        'sent_by_guardian_id' => Guardian::factory()->create(['name' => $sender])->id,
+    ]);
+}
+
+/** Signs $user in with exactly $granted, as a custom role would give them. */
+/** @param  list<string>  $granted */
+function csqAs(User $user, array $granted): void
+{
+    Auth::guard('web')->setUser($user);
+    app()->instance(AccessContext::class, new AccessContext($user->id, [], null, [], null, app(PermissionRegistry::class), $granted));
+}
+
+it('lists waiting claims oldest first with the screenshot link and what the child owes', function (): void {
+    ['pema' => $pema, 'dawa' => $dawa, 'section' => $section] = csqSchool();
+    $later = csqClaim($dawa, 'Karma Wangmo', ['sent_at' => '2026-11-14 09:00:00', 'amount' => Money::ngultrum(9_000), 'journal_number' => '5555 6666', 'journal_key' => '55556666', 'method' => PaymentMethod::Mpay]);
+    $first = csqClaim($pema, 'Deki Dorji', ['sent_at' => '2026-11-13 09:00:00', 'note' => 'For March', 'journal_number' => '7729 0415', 'journal_key' => '77290415']);
+    // Checked claims are on their own tabs.
+    FeePaymentClaim::factory()->rejected('Not on the statement')->create(['student_id' => $pema->id]);
+
+    $screen = Livewire::test(Index::class);
+    $screen->assertSet('tab', 'waiting')
+        ->assertSeeInOrder([$pema->fullName(), $dawa->fullName()])
+        ->assertSee($section->label())
+        ->assertSee($pema->admission_no)
+        // What each child owes now, and what the claim says was paid.
+        ->assertSee('Nu. 14,000.00')
+        ->assertSee('Nu. 9,000.00')
+        ->assertSee('7729 0415')
+        ->assertSee(__('fees.payment.method.mpay'))
+        ->assertSee('14 Nov 2026')
+        ->assertSee('Deki Dorji')
+        ->assertSee('Karma Wangmo')
+        ->assertSee('For March')
+        ->assertDontSee('Not on the statement');
+
+    // The screenshot is a short-lived signed link, shown in the browser.
+    $html = $screen->html();
+    expect($html)->toContain($first->screenshot_file_id)->toContain($later->screenshot_file_id)
+        ->toContain('inline=1')->toContain('signature=');
+});
+
+it('confirms a claim into the default account and shows the receipt', function (): void {
+    ['pema' => $pema] = csqSchool();
+    SchoolSetting::query()->create(['key' => 'fees.claims.mbob_account', 'value' => FeePayments::account('1100')]);
+    $claim = csqClaim($pema);
+
+    $screen = Livewire::test(Index::class);
+    $screen->call('open', $claim->id)->assertSet('account', FeePayments::account('1100'))->call('confirm')->assertHasNoErrors();
+    $screen->assertSee('Confirmed. Receipt RCT-2026-000001.');
+
+    $payment = FeePayment::query()->sole();
+    expect($claim->fresh()?->status)->toBe(ClaimStatus::Confirmed)
+        ->and($claim->fresh()?->fee_payment_id)->toBe($payment->id)
+        ->and($payment->deposit_account_id)->toBe(FeePayments::account('1100'))
+        ->and($payment->receipt_file_id)->not->toBeNull();
+    $screen->assertSeeHtml(e(ReceiptLinks::print($payment)))->assertSee(__('fees.claims.print_receipt'))
+        // Gone from the waiting tab; on the confirmed tab with its receipt.
+        ->assertSet('openId', null)
+        ->assertDontSee($pema->fullName())
+        ->set('tab', 'confirmed')
+        ->assertSee($pema->fullName())
+        ->assertSee('RCT-2026-000001')
+        ->assertSeeHtml(e(ReceiptLinks::page($payment)));
+});
+
+it('stores the receipt only once the confirm has committed', function (): void {
+    ['pema' => $pema] = csqSchool();
+    $claim = csqClaim($pema);
+    $screen = Livewire::test(Index::class);
+    $screen->call('open', $claim->id)->set('account', FeePayments::account('1100'));
+
+    /** @var list<array{string, int}> $log */
+    $log = [];
+    DB::listen(function (QueryExecuted $query) use (&$log): void {
+        $log[] = [$query->sql, DB::transactionLevel()];
+    });
+    $screen->call('confirm')->assertHasNoErrors();
+
+    $claimUpdate = array_key_first(array_filter($log, fn (array $row): bool => str_starts_with($row[0], 'update "fee_payment_claims"')));
+    $fileInsert = array_key_first(array_filter($log, fn (array $row): bool => str_starts_with($row[0], 'insert into "files"')));
+
+    // The file is written after the claim is confirmed, and not nested inside the confirm's transaction.
+    if (! is_int($claimUpdate) || ! is_int($fileInsert)) {
+        throw new LogicException('The confirm wrote no claim update or no receipt file.');
+    }
+    expect($fileInsert)->toBeGreaterThan($claimUpdate)
+        ->and($log[$fileInsert][1])->toBeLessThanOrEqual($log[$claimUpdate][1])
+        ->and(FeePayment::query()->sole()->receipt_file_id)->not->toBeNull();
+});
+
+it('confirms into another account the clerk picks', function (): void {
+    ['pema' => $pema] = csqSchool();
+    SchoolSetting::query()->create(['key' => 'fees.claims.mbob_account', 'value' => FeePayments::account('1100')]);
+    $other = app(AddBankAccount::class)->handle('Bhutan National Bank');
+    $claim = csqClaim($pema);
+
+    Livewire::test(Index::class)
+        ->call('open', $claim->id)
+        // Only the accounts RecordPayment takes for mBoB: the banks, not cash on hand.
+        ->assertSee('Bhutan National Bank')
+        ->set('account', $other->id)
+        ->call('confirm')
+        ->assertHasNoErrors();
+
+    expect(FeePayment::query()->sole()->deposit_account_id)->toBe($other->id);
+});
+
+it('offers post on today\'s date only after a closed-month refusal, then confirms', function (): void {
+    // Review Focus 3.
+    ['pema' => $pema, 'dawa' => $dawa] = csqSchool();
+    $claim = csqClaim($pema, attributes: ['paid_on' => '2026-10-20']);
+    $other = csqClaim($dawa, 'Karma Wangmo');
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-10-01')->sole());
+    $files = StoredFile::query()->count();
+
+    $screen = Livewire::test(Index::class);
+    $screen->call('open', $claim->id)
+        ->set('account', FeePayments::account('1100'))
+        ->assertSet('offerPostOnToday', false)
+        ->assertDontSee(__('fees.payments.record.post_on_today'))
+        ->call('confirm')
+        ->assertHasErrors('formError');
+    $screen->assertSee(__(RecordPayment::PERIOD_CLOSED))
+        ->assertSet('offerPostOnToday', true)
+        ->assertSee(__('fees.payments.record.post_on_today'));
+
+    // Nothing posted, no receipt stored, and the claim still waits.
+    expect(FeePayment::query()->count())->toBe(0)
+        ->and(StoredFile::query()->count())->toBe($files)
+        ->and($claim->fresh()?->status)->toBe(ClaimStatus::Waiting);
+
+    // The offer is that claim's: opening another one takes it away.
+    $screen->set('postOnToday', true)->call('open', $other->id)
+        ->assertSet('offerPostOnToday', false)->assertSet('postOnToday', false)
+        ->call('open', $claim->id)->set('account', FeePayments::account('1100'))
+        ->call('confirm')->assertSet('offerPostOnToday', true)
+        ->set('postOnToday', true)
+        ->call('confirm')
+        ->assertHasNoErrors();
+    $screen->assertSee('Confirmed. Receipt RCT-2026-000001.');
+
+    $payment = FeePayment::query()->sole();
+    expect([$payment->received_on->toDateString(), $payment->entry_date->toDateString()])->toBe(['2026-10-20', '2026-11-15'])
+        ->and($claim->fresh()?->status)->toBe(ClaimStatus::Confirmed)
+        ->and($other->fresh()?->status)->toBe(ClaimStatus::Waiting);
+});
+
+it('shows the duplicate finding for the account chosen', function (): void {
+    ['pema' => $pema, 'dawa' => $dawa] = csqSchool();
+    $web = FeePayments::record([[$pema->id, 14_000]], on: '2026-11-10', ref: '7729 0415');
+    $other = app(AddBankAccount::class)->handle('Bhutan National Bank');
+    $claim = csqClaim($dawa, attributes: ['journal_number' => '77290415', 'journal_key' => '77290415']);
+
+    // Into the same bank: the refusal RecordPayment would give, naming the receipt.
+    $screen = Livewire::test(Index::class);
+    $screen->call('open', $claim->id)
+        ->set('account', FeePayments::account('1100'))
+        ->assertSee($web->receipt_no)
+        ->assertSee(__('fees.claims.duplicate_refused'));
+
+    // Into another account: the school-wide rule (ClaimJournal), which the confirm refuses too (P81, P82).
+    $screen->set('account', $other->id)
+        ->assertSee(__('fees.claim.journal_used_elsewhere', ['receipt' => $web->receipt_no, 'date' => '10 Nov 2026']))
+        ->call('confirm')
+        ->assertHasErrors('formError');
+    $screen->assertSee(__('fees.claim.journal_used_elsewhere', ['receipt' => $web->receipt_no, 'date' => '10 Nov 2026']));
+
+    expect(FeePayment::query()->count())->toBe(1)
+        ->and($claim->fresh()?->status)->toBe(ClaimStatus::Waiting);
+
+    // A claim with a number of its own shows no finding.
+    $fresh = csqClaim($pema, 'Karma Wangmo', ['journal_number' => '31313131', 'journal_key' => '31313131']);
+    $screen->call('open', $fresh->id)->set('account', FeePayments::account('1100'))
+        ->assertDontSee(__('fees.claims.duplicate_refused'))
+        ->assertDontSee($web->receipt_no);
+});
+
+it('rejects with a reason and moves the claim to the rejected tab', function (): void {
+    ['pema' => $pema] = csqSchool();
+    $claim = csqClaim($pema);
+
+    $screen = Livewire::test(Index::class);
+    $screen->call('open', $claim->id)->call('reject')->assertHasErrors('reason');
+    expect($claim->fresh()?->status)->toBe(ClaimStatus::Waiting);
+
+    $screen->set('reason', 'No such journal number on the statement')
+        ->call('reject')
+        ->assertHasNoErrors();
+    $screen->assertSee(__('fees.claims.rejected'))
+        ->assertDontSee($pema->fullName())
+        ->set('tab', 'rejected')
+        ->assertSee($pema->fullName())
+        ->assertSee('No such journal number on the statement');
+
+    expect($claim->fresh()?->status)->toBe(ClaimStatus::Rejected)
+        ->and(FeePayment::query()->count())->toBe(0);
+});
+
+it('hides Confirm from a holder of fees.claim.verify without fees.payment.record', function (): void {
+    // Plan N4: such a custom role may reject, never confirm.
+    ['pema' => $pema, 'dawa' => $dawa] = csqSchool();
+    $claim = csqClaim($pema);
+    $second = csqClaim($dawa, 'Karma Wangmo');
+    csqAs(User::factory()->create(), ['fees.claim.verify']);
+
+    Livewire::test(Index::class)
+        ->call('open', $claim->id)
+        ->assertDontSeeHtml('wire:click="confirm"')
+        ->assertSeeHtml('wire:click="reject"')
+        // Nor the receiving accounts, which are fees.setup.manage's.
+        ->assertDontSee(__('fees.claims.accounts.title'))
+        ->call('confirm')
+        ->assertForbidden();
+
+    Livewire::test(Index::class)->call('saveAccounts')->assertForbidden();
+
+    expect($claim->fresh()?->status)->toBe(ClaimStatus::Waiting)
+        ->and(FeePayment::query()->count())->toBe(0);
+
+    Livewire::test(Index::class)->call('open', $second->id)->set('reason', 'Not on the statement')->call('reject')->assertHasNoErrors();
+    expect($second->fresh()?->status)->toBe(ClaimStatus::Rejected);
+});
+
+it('saves the receiving accounts and refuses a cash or archived account', function (): void {
+    csqSchool();
+    $bank = FeePayments::account('1100');
+    $other = app(AddBankAccount::class)->handle('Bhutan National Bank');
+
+    $screen = Livewire::test(Index::class);
+    $screen->assertSee(__('fees.claims.accounts.title'))
+        ->set('mbobAccount', $other->id)
+        ->set('mpayAccount', $bank)
+        ->call('saveAccounts')
+        ->assertHasNoErrors();
+    $screen->assertSee(__('fees.claims.accounts.saved'));
+
+    expect(app(ClaimAccounts::class)->defaultFor(PaymentMethod::Mbob))->toBe($other->id)
+        ->and(app(ClaimAccounts::class)->defaultFor(PaymentMethod::Mpay))->toBe($bank);
+
+    // Cash on hand takes no mBoB payment: refused under its field, and nothing saved.
+    $screen->set('mbobAccount', FeePayments::account('1010'))->call('saveAccounts')->assertHasErrors('mbobAccount');
+    expect(refusedWith(fn () => app(SaveClaimAccounts::class)->handle(FeePayments::account('1010'), $bank)))->toBe('mbob_account|fees.claim.account_invalid')
+        ->and(app(ClaimAccounts::class)->defaultFor(PaymentMethod::Mbob))->toBe($other->id);
+
+    // An archived bank is no longer offered.
+    $spare = app(AddBankAccount::class)->handle('Druk PNB Bank');
+    app(ArchiveAccount::class)->handle(LedgerAccount::query()->findOrFail($spare->id));
+    expect(refusedWith(fn () => app(SaveClaimAccounts::class)->handle($bank, $spare->id)))->toBe('mpay_account|fees.claim.account_invalid');
+    $screen->set('mbobAccount', $bank)->set('mpayAccount', $spare->id)->call('saveAccounts')->assertHasErrors('mpayAccount');
+
+    // Blank clears a setting: the clerk then picks the account each time.
+    $screen->set('mbobAccount', '')->set('mpayAccount', $bank)->call('saveAccounts')->assertHasNoErrors();
+    expect(app(ClaimAccounts::class)->defaultFor(PaymentMethod::Mbob))->toBeNull()
+        ->and(SchoolSetting::query()->where('key', 'fees.claims.mbob_account')->value('value'))->toBeNull();
+});
+
+it('counts waiting claims on the accountant\'s home', function (): void {
+    ['school' => $school, 'pema' => $pema, 'dawa' => $dawa] = csqSchool();
+    csqClaim($pema);
+    csqClaim($dawa, 'Karma Wangmo');
+    FeePaymentClaim::factory()->rejected()->create(['student_id' => $pema->id]);
+
+    $card = app(ClaimsHomeCard::class);
+    expect($card->permission())->toBe('fees.claim.verify')
+        ->and($card->items(AccessContext::current() ?? throw new LogicException('no access')))->toBe([
+            ['label' => 'Payment proof to check', 'count' => 2, 'url' => route('fees.claims', ['school' => $school])],
+        ]);
+
+    http()->get(route('school.home', ['school' => $school]))->assertOk()->assertSee('Payment proof to check');
+});
+
+it('refuses the screen to a facilitator and while fees are off', function (): void {
+    ['school' => $school, 'accountant' => $accountant] = csqSchool();
+    $path = "/s/{$school->slug}/fees/claims";
+
+    http()->actingAs($accountant, 'web')->get($path)->assertOk()->assertSee(__('fees.claims.title'))->assertSee(__('fees.nav.claims'));
+    http()->actingAs($accountant, 'web')->get($path.'?tab=rejected')->assertOk();
+
+    $facilitator = ActsInSchool::userWithRole($school, Role::Facilitator);
+    http()->actingAs($facilitator, 'web')->get($path)->assertForbidden();
+
+    ActsInSchool::signedIn($school, ActsInSchool::setupAdmin($school));
+    app(SwitchModule::class)->handle('fees', false);
+    ActsInSchool::none();
+    http()->actingAs($accountant, 'web')->get($path)->assertNotFound();
+});
