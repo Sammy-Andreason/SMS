@@ -83,7 +83,7 @@ it('shows the chart as a tree, with each account\'s balance today', function ():
     // By code, each account under its group; a group's balance is its accounts' (each by its normal side).
     expect(array_slice($codes, 0, 5))->toBe(['1000', '1010', '1020', '1100', '1200'])
         ->and($rows)->toMatchArray(['1000' => [0, 50000], '1010' => [1, 50000], '4200' => [0, 50000], '4290' => [1, 50000], '4210' => [1, 0], '4900' => [1, 0]])
-        ->and(array_search('4900', $codes, true))->toBe(array_search('4290', $codes, true) + 1)
+        ->and(array_search('4900', $codes, true))->toBe(array_search('4295', $codes, true) + 1)
         ->and(count($rows))->toBe(LedgerAccount::query()->count());
 
     Livewire::test(AccountIndex::class)

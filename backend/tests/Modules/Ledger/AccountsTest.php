@@ -295,7 +295,7 @@ it('keeps one school\'s chart from another', function (): void {
             ->and(app(AddBankAccount::class)->handle('BoB current')->code)->toBe('1110');
     });
 
-    inSchool($a, fn () => expect(LedgerAccount::query()->count())->toBe(64));
+    inSchool($a, fn () => expect(LedgerAccount::query()->count())->toBe(65));
 });
 
 /**

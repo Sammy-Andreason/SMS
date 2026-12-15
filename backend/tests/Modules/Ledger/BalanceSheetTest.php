@@ -75,7 +75,7 @@ function bsTwoYears(): void
     Postings::post(Postings::request([Postings::line('5010', Side::Debit, 65_000_000), Postings::line('1100', Side::Credit, 65_000_000)], '2027-12-31'));
     Postings::post(Postings::charge($pema, 20_000_000, '2028-02-01'));
     Postings::post(Postings::request([Postings::line('5220', Side::Debit, 5_000_000), Postings::line('1100', Side::Credit, 5_000_000)], '2028-03-01'));
-    Postings::post(Postings::request([Postings::line('1100', Side::Debit, 1_000_000), Postings::line('2400', Side::Credit, 1_000_000)], '2028-04-01'));
+    Postings::post(Postings::request([Postings::line('1100', Side::Debit, 1_000_000), Postings::line('2400', Side::Credit, 1_000_000, $pema)], '2028-04-01'));
 }
 
 /**
@@ -154,7 +154,7 @@ it('the balance sheet balances with computed accumulated surplus', function (): 
         ['total', null, __('ledger.statement.group_total', ['name' => 'Fixed assets']), '50,000'],
         ['total', null, __('ledger.statement.total.asset'), '760,000'],
         ['heading', null, __('ledger.statement.heading.liability'), null],
-        ['line', '2400', 'Refundable deposits held', '10,000'],
+        ['line', '2400', 'Security deposits held', '10,000'],
         ['total', null, __('ledger.statement.total.liability'), '10,000'],
         ['heading', null, __('ledger.statement.heading.equity'), null],
         ['line', '3000', 'Owner\'s capital', '250,000'],

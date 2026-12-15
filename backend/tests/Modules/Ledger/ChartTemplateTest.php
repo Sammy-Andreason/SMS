@@ -44,7 +44,7 @@ function standardChart(): array
         '2200' => ['Tax deducted at source payable', $l, null, true],
         '2300' => ['Salaries payable', $l, null, true],
         '2310' => ['Statutory deductions payable', $l, null, false],
-        '2400' => ['Refundable deposits held', $l, null, true],
+        '2400' => ['Security deposits held', $l, null, true],
         '2500' => ['Loans', $l, null, true],
         '3000' => ["Owner's capital", $e, null, true],
         '3100' => ['Accumulated surplus', $e, null, true],
@@ -62,6 +62,7 @@ function standardChart(): array
         '4210' => ['Bank interest', $i, '4200', true],
         '4220' => ['Donations and grants', $i, '4200', true],
         '4290' => ['Sundry income', $i, '4200', true],
+        '4295' => ['Deposits kept for damages', $i, '4200', true],
         '5000' => ['Staff costs', $x, null, false],
         '5010' => ['Salaries', $x, '5000', true],
         '5020' => ['Allowances', $x, '5000', true],
@@ -100,8 +101,8 @@ it('applies the template once', function (): void {
         app(ApplyChartTemplate::class)->handle();
 
         expect(refusedWith(fn () => app(ApplyChartTemplate::class)->handle()))->toBe('chart|ledger.chart.already_applied')
-            ->and(LedgerAccount::query()->count())->toBe(64)
-            ->and(AccountMapping::query()->count())->toBe(8)
+            ->and(LedgerAccount::query()->count())->toBe(65)
+            ->and(AccountMapping::query()->count())->toBe(10)
             ->and(AuditEvent::query()->where('action', 'ledger.template.applied')->count())->toBe(1);
 
         // A chart the school started by hand is never overwritten by the template either.
@@ -131,6 +132,8 @@ it('copies every account, group and mapping of the standard chart', function ():
             'banking.interest' => '4210',
             'fees.advance' => '2100',
             'fees.bad_debts' => '5500',
+            'fees.deposit' => '2400',
+            'fees.deposit_kept' => '4295',
             'fees.receivable' => '1200',
             'ledger.opening_equity' => '3900',
             'payables.payable' => '2000',
@@ -153,8 +156,8 @@ it('marks money, control and party accounts as the template says', function (): 
         expect($money)->toBe(['1010' => 'cash', '1020' => 'petty_cash', '1100' => 'bank']);
 
         $control = array_map(fn (LedgerAccount $account): ?string => $account->party_kind?->value, array_filter($chart, fn (LedgerAccount $account): bool => $account->is_control));
-        expect($control)->toBe(['1200' => 'student', '2000' => 'supplier', '2100' => 'student', '2300' => 'staff'])
-            ->and(array_keys(array_filter($chart, fn (LedgerAccount $account): bool => $account->party_kind !== null)))->toBe([1200, 2000, 2100, 2300]);
+        expect($control)->toBe(['1200' => 'student', '2000' => 'supplier', '2100' => 'student', '2300' => 'staff', '2400' => 'student'])
+            ->and(array_keys(array_filter($chart, fn (LedgerAccount $account): bool => $account->party_kind !== null)))->toBe([1200, 2000, 2100, 2300, 2400]);
 
         $keys = array_filter(array_map(fn (LedgerAccount $account): ?string => $account->system_key, $chart));
         expect($keys)->toBe([

@@ -345,11 +345,11 @@ function demoPilotRules(School $pilot, School $second): void
             // they are to be kept student by student, and a lump figure with no student would stand in the way.
             ->and($owed('2400'))->toBe(0)
             ->and($owed('2500'))->toBe(600_000_00)
-            // The standard 64 and the second bank, less the four archived (hostel and mess, and rent: the school pays
+            // The standard 65 and the second bank, less the four archived (hostel and mess, and rent: the school pays
             // none), and her 19 (18 accounts, 1 group).
             ->and(count($own))->toBe(19)
             ->and(LedgerAccount::query()->where('code', 'like', '57%')->count())->toBe(1)
-            ->and($liveAccounts())->toBe(65 - 4 + 19)
+            ->and($liveAccounts())->toBe(66 - 4 + 19)
             ->and(LedgerAccount::query()->whereIn('code', array_keys($own))->get()->map(fn (LedgerAccount $account): ?string => $account->cash_flow_activity?->value)->unique()->sort()->values()->all())->toBe(['investing', 'operating'])
             ->and(LedgerAccount::query()->where('type', 'asset')->whereIn('code', array_keys($own))->where('cash_flow_activity', '<>', 'investing')->count())->toBe(0)
             ->and(LedgerAccount::query()->where('type', 'expense')->whereIn('code', array_keys($own))->where('cash_flow_activity', '<>', 'operating')->count())->toBe(0);
@@ -363,10 +363,10 @@ function demoPilotRules(School $pilot, School $second): void
             ->and(SchoolRole::query()->whereNull('built_in')->count())->toBe(0)
             // None of the pilot's own accounts, by code or by name, and the standard names unchanged.
             ->and(LedgerAccount::query()->whereIn('code', array_keys($own))->orWhereIn('name', array_column($own, 0))->count())->toBe(0)
-            ->and($names(['2400', '2500', '5020', '5110', '5140', '5220']))->toBe(['2400' => 'Refundable deposits held', '2500' => 'Loans', '5020' => 'Allowances', '5110' => 'Books and learning materials', '5140' => 'Enrichment program costs', '5220' => 'Electricity and water'])
+            ->and($names(['2400', '2500', '5020', '5110', '5140', '5220']))->toBe(['2400' => 'Security deposits held', '2500' => 'Loans', '5020' => 'Allowances', '5110' => 'Books and learning materials', '5140' => 'Enrichment program costs', '5220' => 'Electricity and water'])
             ->and($owed('2400'))->toBe(0)
             ->and($owed('2500'))->toBe(0)
-            ->and($liveAccounts())->toBe(65);
+            ->and($liveAccounts())->toBe(66);
     });
 }
 
