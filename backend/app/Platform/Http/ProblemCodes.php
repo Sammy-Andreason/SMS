@@ -73,6 +73,48 @@ final class ProblemCodes
     /** A discipline note the caller did not write. */
     public const string DISCIPLINE_NOT_YOURS = 'discipline.not_yours';
 
+    /** A staff action (check-in, leave) by a caller with no staff record in this school. */
+    public const string LEAVE_NOT_STAFF = 'leave.not_staff';
+
+    /** A leave type that is unknown or archived. */
+    public const string LEAVE_TYPE_UNAVAILABLE = 'leave.type_unavailable';
+
+    /** Leave whose last day is before its first. */
+    public const string LEAVE_REQUEST_DATES_REVERSED = 'leave.request.dates_reversed';
+
+    /** Leave whose dates hold no school day. */
+    public const string LEAVE_REQUEST_NO_SCHOOL_DAY = 'leave.request.no_school_day';
+
+    /** Leave starting in a leave year already gone, or more than one leave year ahead. */
+    public const string LEAVE_REQUEST_OUTSIDE_LEAVE_YEAR = 'leave.request.outside_leave_year';
+
+    /** Leave in a leave year not yet opened for the staff member and the type. */
+    public const string LEAVE_REQUEST_YEAR_NOT_OPEN = 'leave.request.year_not_open';
+
+    /** Leave spanning more than 366 days. */
+    public const string LEAVE_REQUEST_TOO_LONG = 'leave.request.too_long';
+
+    /** A half day over more than one day, or on a day that is not a school day. */
+    public const string LEAVE_REQUEST_HALF_DAY_SINGLE_DAY = 'leave.request.half_day_single_day';
+
+    /** Leave overlapping one of the staff member's waiting or approved requests. */
+    public const string LEAVE_REQUEST_OVERLAPS = 'leave.request.overlaps';
+
+    /** Leave of more days than the staff member has left of that type. */
+    public const string LEAVE_REQUEST_OVER_BALANCE = 'leave.request.over_balance';
+
+    /** A cancel or decision on leave that is no longer waiting. */
+    public const string LEAVE_REQUEST_NOT_WAITING = 'leave.request.not_waiting';
+
+    /** A decision on leave by someone who may not decide it (their own, or without the permission). */
+    public const string LEAVE_REQUEST_NOT_YOURS_TO_DECIDE = 'leave.request.not_yours_to_decide';
+
+    /** A check-in or office mark on a day that is not a school day. */
+    public const string STAFF_ATTENDANCE_NOT_A_SCHOOL_DAY = 'staff_attendance.not_a_school_day';
+
+    /** A check-in on a day the office has already marked. */
+    public const string STAFF_ATTENDANCE_ALREADY_MARKED = 'staff_attendance.already_marked';
+
     /** Any other 4xx the platform does not name more precisely. */
     public const string REQUEST_REJECTED = 'request.rejected';
 
@@ -104,6 +146,20 @@ final class ProblemCodes
         self::DISCIPLINE_ALREADY_ACKNOWLEDGED,
         self::DISCIPLINE_WITHDRAWN,
         self::DISCIPLINE_NOT_YOURS,
+        self::LEAVE_NOT_STAFF,
+        self::LEAVE_TYPE_UNAVAILABLE,
+        self::LEAVE_REQUEST_DATES_REVERSED,
+        self::LEAVE_REQUEST_NO_SCHOOL_DAY,
+        self::LEAVE_REQUEST_OUTSIDE_LEAVE_YEAR,
+        self::LEAVE_REQUEST_YEAR_NOT_OPEN,
+        self::LEAVE_REQUEST_TOO_LONG,
+        self::LEAVE_REQUEST_HALF_DAY_SINGLE_DAY,
+        self::LEAVE_REQUEST_OVERLAPS,
+        self::LEAVE_REQUEST_OVER_BALANCE,
+        self::LEAVE_REQUEST_NOT_WAITING,
+        self::LEAVE_REQUEST_NOT_YOURS_TO_DECIDE,
+        self::STAFF_ATTENDANCE_NOT_A_SCHOOL_DAY,
+        self::STAFF_ATTENDANCE_ALREADY_MARKED,
         self::REQUEST_REJECTED,
         self::SERVER_ERROR,
     ];

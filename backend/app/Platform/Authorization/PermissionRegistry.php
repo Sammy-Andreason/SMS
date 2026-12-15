@@ -72,9 +72,10 @@ final class PermissionRegistry
 
     /**
      * Held by every staff role, never a tick. school.calendar.view is School's, named as a string as NOT_OFFERED names
-     * People's: the apps show the school calendar to every member of staff, a custom role's too (ruling S78).
+     * People's: the apps show the school calendar to every member of staff, a custom role's too (ruling S78). Checking
+     * in and asking for leave are Leave's, likewise: a cook whose only role is a custom one does both (part 2 T37).
      */
-    public const array EVERY_STAFF_ROLE = [self::FILES_DOWNLOAD, self::INBOX_VIEW, 'school.calendar.view'];
+    public const array EVERY_STAFF_ROLE = [self::FILES_DOWNLOAD, self::INBOX_VIEW, 'school.calendar.view', 'staff.attendance.check_in', 'leave.request.create'];
 
     /**
      * Never offered on a staff role: the parent and student apps' (People's, Attendance's and Discipline's, S50), named
