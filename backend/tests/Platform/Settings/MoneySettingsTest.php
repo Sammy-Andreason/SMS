@@ -171,6 +171,42 @@ it('a money field left blank says an amount is needed (Phase E review, end of pl
     expect(app(Settings::class)->fresh('payables.petty_cash.float')->money('payables.petty_cash.float')->equals(Money::ngultrum(10_000)))->toBeTrue();
 });
 
+it('shows a nullable money setting blank while it is not set, saves a figure, and clears it again when emptied', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    app(SwitchPayablesOn::class)->handle();
+    ActsInSchool::none();
+    // Someone who may clear the principal's limit too (Payables' guard, pilot plan B1.2): a director who saves money settings.
+    $director = ActsInSchool::userWithCustomRole($a, ['payables.bill.approve_high', 'payables.report.view', 'settings.money.manage']);
+    ActsInSchool::signedIn($a, $director);
+    $stored = fn (): ?int => app(Settings::class)->fresh('payables.bill.principal_limit')->moneyOrNull('payables.bill.principal_limit')?->chhetrum;
+
+    Livewire::test(MoneySettings::class)
+        ->assertSee(__('settings.money.label.payables.bill.principal_limit'))
+        ->assertSeeHtml('placeholder="'.e(__('settings.money.not_set')).'"')
+        ->assertSet('values.payables_bill_principal_limit', '')
+        ->assertSet('loaded.payables_bill_principal_limit', null)
+        ->set('values.payables_bill_principal_limit', '50,000')
+        ->call('save')
+        ->assertHasNoErrors();
+    expect($stored())->toBe(Money::ngultrum(50_000)->chhetrum);
+
+    $page = Livewire::test(MoneySettings::class)
+        ->assertSet('values.payables_bill_principal_limit', '50,000')
+        ->set('values.payables_bill_principal_limit', '  ');
+    $page->call('save')->assertHasNoErrors();
+    $page->assertSet('values.payables_bill_principal_limit', '');
+    expect($stored())->toBeNull()
+        // Cleared, not forgotten: the row stays, holding null, and names who cleared it.
+        ->and(app(Settings::class)->lastChangedBy('payables.bill.principal_limit'))->toBe($director->id);
+
+    // A figure it cannot read is still refused under the field; a required money field stays required.
+    Livewire::test(MoneySettings::class)
+        ->set('values.payables_bill_principal_limit', 'fifty')
+        ->call('save')
+        ->assertHasErrors(['values.payables_bill_principal_limit' => __('ui.money.invalid')]);
+});
+
 it('links each module\'s own money settings screen, while the module is on and the viewer may open it (E1 review I2)', function (): void {
     [$a] = twoSchools();
     feesBooksOf($a);

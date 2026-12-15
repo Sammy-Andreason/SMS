@@ -29,7 +29,9 @@ use Livewire\Component;
  * the signed-in user, and all or nothing; only the settings the person changed from what the page loaded are sent. A
  * list or a date setting has no field here (none is settings.money.manage's alone).
  *
- * Each field is `values.<key with dots as underscores>`; a money one is typed in ngultrum, an int as digits.
+ * Each field is `values.<key with dots as underscores>`; a money one is typed in ngultrum, an int as digits. A nullable
+ * money setting (the principal's limit of bills) shows blank, "Not set", while it is not set, and is saved as null
+ * when emptied; the module's own setting guard decides whether that clear is allowed (SaveSetting).
  */
 #[Layout('ui::layouts.school')]
 class MoneySettings extends Component
@@ -65,7 +67,7 @@ class MoneySettings extends Component
             $this->loaded[self::field($definition->key)] = $settings->get($definition->key);
             $this->values[self::field($definition->key)] = match ($definition->type) {
                 SettingType::Bool => $settings->bool($definition->key),
-                SettingType::Money => $settings->money($definition->key)->formatShort(),
+                SettingType::Money => $settings->moneyOrNull($definition->key)?->formatShort() ?? '',
                 SettingType::Int => (string) $settings->int($definition->key),
                 default => $settings->string($definition->key),
             };
@@ -117,6 +119,7 @@ class MoneySettings extends Component
                     'name' => 'values.'.self::field($definition->key),
                     'type' => $definition->type->value,
                     'label' => (string) __("settings.money.label.{$definition->key}"),
+                    'nullable' => $definition->nullable,
                 ], $definitions),
             ];
         }
@@ -148,9 +151,9 @@ class MoneySettings extends Component
                 continue;
             }
             foreach ($manifest->settings as $definition) {
-                // A nullable setting (the principal's limit of bills, pilot plan B1.1) has no field here until the page
-                // learns a blank "not set" value (pilot plan B1.2).
-                if ($definition->permissions === [PermissionRegistry::SETTINGS_MONEY] && ! $definition->nullable && ! in_array($definition->type, [SettingType::List, SettingType::Date], true)) {
+                // A nullable setting has a field only as money (blank is "not set": the principal's limit of bills,
+                // pilot plan B1.2); a nullable bool, int or string would have no way to say it.
+                if ($definition->permissions === [PermissionRegistry::SETTINGS_MONEY] && ($definition->type === SettingType::Money || (! $definition->nullable && ! in_array($definition->type, [SettingType::List, SettingType::Date], true)))) {
                     $groups[$manifest->key][] = $definition;
                 }
             }
@@ -172,7 +175,9 @@ class MoneySettings extends Component
 
         return match ($definition->type) {
             SettingType::Bool => $value === true,
-            SettingType::Money => $this->money('values.'.self::field($definition->key))->chhetrum,
+            SettingType::Money => $definition->nullable
+                ? $this->moneyOrNull('values.'.self::field($definition->key))?->chhetrum
+                : $this->money('values.'.self::field($definition->key))->chhetrum,
             SettingType::Int => is_string($value) && preg_match('/^\d{1,9}$/', trim($value)) === 1 ? (int) trim($value) : $value,
             default => is_string($value) ? trim($value) : $value,
         };

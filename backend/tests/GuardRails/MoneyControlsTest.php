@@ -8,8 +8,15 @@ use App\Modules\Payables\BillApprovalTier;
 use App\Modules\Payables\Models\Bill;
 use App\Platform\Approvals\Approvable;
 use App\Platform\Authorization\PermissionRegistry;
+use App\Platform\Authorization\Role;
 use App\Platform\Authorization\RoleRules;
+use App\Platform\Http\FieldError;
+use App\Platform\Settings\Actions\SaveSetting;
+use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Settings\SettingDefinitions;
+use App\Platform\Settings\Settings;
+use Tests\Support\ActsInSchool;
+use Tests\Support\Bills;
 use Tests\Support\ModelWalker;
 use Tests\Support\SourceFile;
 
@@ -73,6 +80,8 @@ it('declares a money control pair for every approval rule in the app', function 
         ['fees.refund.request', 'fees.refund.approve'],
         ['payables.bill.manage', 'payables.bill.approve'],
         ['payables.bill.manage', 'payables.bill.approve_high'],
+        // The principal's tier against the only one who may lift the limit above it (pilot plan B1.2, R49).
+        ['payables.bill.approve', 'payables.bill.approve_high'],
     );
 });
 
@@ -88,7 +97,7 @@ it('declares the four same-day void pairs and the three money settings pairs', f
         // must not also spend from the box (review I1).
         ['payables.pettycash.spend', 'settings.money.manage'],
         // Exact on purpose: a new pair in any manifest must bump this count and be named above.
-    )->and(mcPairs())->toHaveCount(15);
+    )->and(mcPairs())->toHaveCount(16);
 });
 
 it('declares a pair between each money limit setting and the maker it limits, for every permission that moves it', function (): void {
@@ -108,6 +117,35 @@ it('declares a pair between each money limit setting and the maker it limits, fo
         foreach ($movers as $mover) {
             expect(in_array([$maker, $mover], mcPairs(), true))->toBeTrue("{$setting} is moved by {$mover}, but [{$maker}, {$mover}] is no money control pair");
         }
+    }
+});
+
+it('lets only the second permission of its pair lift a limit that limits an approver, never the approver it limits', function (): void {
+    // Named by hand: the limits above which an approver of one tier stops deciding (pilot plan B1.2, R49). Each is
+    // [the approver it limits, the only permission that may raise or clear it]. A new one must be listed here.
+    $lifted = ['payables.bill.principal_limit' => ['payables.bill.approve', 'payables.bill.approve_high']];
+
+    foreach ($lifted as $setting => [$limited, $lifter]) {
+        expect(in_array([$limited, $lifter], mcPairs(), true))->toBeTrue("[{$limited}, {$lifter}] is no money control pair");
+
+        // The built-in principal holds the approver it limits and may save money settings, but not the lifter: a
+        // raise and a clear by him are refused, with a live holder of the lifter in the school.
+        [$school] = Bills::books();
+        ActsInSchool::none();
+        ActsInSchool::userWithCustomRole($school, [$lifter, 'payables.report.view']);
+        inSchool($school, fn () => SchoolSetting::query()->updateOrCreate(['key' => $setting], ['value' => 50_000_00]));
+        $principal = ActsInSchool::userWithRole($school, Role::Principal);
+        $access = ActsInSchool::signedIn($school, $principal);
+        expect($access->can($limited))->toBeTrue()
+            ->and($access->can($lifter))->toBeFalse()
+            ->and(app(SettingDefinitions::class)->get($setting)->permits($access->can(...)))->toBeTrue();
+
+        foreach ([1_00_000_00, null] as $raised) {
+            expect(fn () => app(SaveSetting::class)->handle($setting, $raised))
+                ->toThrow(fn (FieldError $e) => expect($e->field)->toBe($setting));
+        }
+        expect(app(Settings::class)->fresh($setting)->get($setting))->toBe(50_000_00);
+        ActsInSchool::none();
     }
 });
 

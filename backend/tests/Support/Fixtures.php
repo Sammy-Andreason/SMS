@@ -22,6 +22,7 @@ use Tests\Fixtures\Http\FixtureThingController;
 use Tests\Fixtures\Livewire\FixtureTable;
 use Tests\Fixtures\Modules\Good\GoodServiceProvider;
 use Tests\Fixtures\Reports\FixtureReport;
+use Tests\Fixtures\Settings\FixtureSettingGuard;
 
 /**
  * Turns the deliberately broken canary fixtures on for one test.
@@ -80,6 +81,21 @@ final class Fixtures
             'notice.alert' => ['channels' => ['inbox', 'push', 'email']],
             'notice.ping' => ['channels' => ['inbox', 'push']],
         ],
+        'provider' => GoodServiceProvider::class,
+    ];
+
+    /**
+     * The fixture module behind the setting guard tests (pilot plan B1.2): two int settings anyone may save, kept in
+     * order by FixtureSettingGuard.
+     */
+    public const array GUARDED_MANIFEST = [
+        'key' => 'guarded',
+        'tier' => 'feature',
+        'settings' => [
+            'guarded.low' => ['type' => 'int', 'default' => 1],
+            'guarded.high' => ['type' => 'int', 'default' => 10],
+        ],
+        'settingGuards' => [FixtureSettingGuard::class],
         'provider' => GoodServiceProvider::class,
     ];
 
@@ -191,6 +207,22 @@ final class Fixtures
         putenv('FIXTURES=1');
 
         self::bindManifests([ModuleManifest::fromArray(self::VOUCHERS_MANIFEST)]);
+    }
+
+    /**
+     * The guarded fixture module (GUARDED_MANIFEST) beside the real ones, for this test's application only, with
+     * FixtureSettingGuard's record of calls emptied.
+     */
+    public static function enableSettingGuard(): void
+    {
+        if (! app()->runningUnitTests()) {
+            throw new LogicException('Fixtures can only be enabled while running tests.');
+        }
+
+        putenv('FIXTURES=1');
+        FixtureSettingGuard::$calls = [];
+
+        self::bindManifests([ModuleManifest::fromArray(self::GUARDED_MANIFEST)]);
     }
 
     /**

@@ -8,6 +8,7 @@ use App\Platform\Approvals\Contracts\ApprovalQueue;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Notifications\Channel;
 use App\Platform\Reporting\Contracts\Report;
+use App\Platform\Settings\Contracts\SettingGuard;
 use App\Platform\Settings\SettingDefinition;
 use App\Platform\Ui\Contracts\HomeCard;
 use App\Platform\Ui\Contracts\PartyLabel;
@@ -42,6 +43,9 @@ use InvalidArgumentException;
  * [maker, approver] one person should not hold together (the warning): the maker its own, the approver its own or a
  * Platform one.
  *
+ * `settingGuards` are the module's checks of its settings taken together (Settings\Contracts\SettingGuard, pilot plan
+ * N2), which SaveSetting::many() calls under the settings lock whenever a save changes one of the module's settings.
+ *
  * `switch` is null for a module that is always on (every core module, and a feature module that declares none); a
  * switchable feature module declares one (ModuleSwitch). `path` is the module's directory (where its `module.php`,
  * `Routes/` and `Database/Migrations` are).
@@ -73,6 +77,7 @@ final readonly class ModuleManifest
      * @param  list<class-string<ApprovalQueue>>  $approvals  the module's kinds of document waiting for a decision (Approvals\ApprovalQueues)
      * @param  list<array{route: string, labelKey: string, permission: string, direction: 'in'|'out'}>  $bankLineLinks  the module's forms filled from a bank line
      * @param  array{adminKeeps: list<string>, together: list<array{permissions: list<string>, labelKey: string}>, derived: array<string, list<string>>, moneyControls: list<array{0: string, 1: string}>}  $roleRules  the module's rules for the Roles screen (Authorization\RoleRules)
+     * @param  list<class-string<SettingGuard>>  $settingGuards  the module's checks of its settings taken together (SaveSetting)
      */
     public function __construct(
         public string $key,
@@ -95,6 +100,7 @@ final readonly class ModuleManifest
         public array $approvals = [],
         public array $bankLineLinks = [],
         public array $roleRules = self::NO_ROLE_RULES,
+        public array $settingGuards = [],
     ) {}
 
     /** Whether a school switches this module on and off (school_modules); otherwise it is always on. */
@@ -157,6 +163,7 @@ final readonly class ModuleManifest
             approvals: self::classListOf($data['approvals'] ?? [], $key, 'approvals', 'approval queue', ApprovalQueue::class),
             bankLineLinks: self::bankLineLinksOf($data['bankLineLinks'] ?? [], $key, $permissions),
             roleRules: self::roleRulesOf($data['roleRules'] ?? [], $key, $permissions),
+            settingGuards: self::classListOf($data['settingGuards'] ?? [], $key, 'settingGuards', 'setting guard', SettingGuard::class),
         );
     }
 
