@@ -177,7 +177,12 @@ function moneySeeds(): array
     // seed again: seeds 1 to 90 at 160 steps, each its own test, all pass; 1, 8, 14, 30, 36 and 90 between them do
     // every operation and count (a split instalment, a bill payment posted on today and a bill payment void reversed on
     // today are the rarest: 2 seeds of the 90 each).
-    return ['seed 1' => [1, 160], 'seed 8' => [8, 160], 'seed 14' => [14, 160], 'seed 30' => [30, 160], 'seed 36' => [36, 160], 'seed 90' => [90, 160]];
+    // Pilot plan B2.2b added "void a deposit", which moved every seed again: seeds 1 to 180 at 160 steps, each its own
+    // test, all pass and each does half its steps and twelve charges. None of 1 to 90 posts a bill payment on today
+    // (91 and 107 of the 180 do); a bill payment void reversed on today is reached by 2 seeds (66, 74), a split
+    // instalment by 4. 25, 66, 91, 113 and 140 between them do every operation and count (1, 8, 14, 30, 36 and 90 no
+    // longer re-issue a returned student's months).
+    return ['seed 25' => [25, 160], 'seed 66' => [66, 160], 'seed 91' => [91, 160], 'seed 113' => [113, 160], 'seed 140' => [140, 160]];
 }
 
 /**

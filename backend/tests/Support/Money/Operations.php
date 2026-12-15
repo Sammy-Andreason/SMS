@@ -40,6 +40,7 @@ use App\Modules\Fees\Actions\SetPlanForMany;
 use App\Modules\Fees\Actions\SettleAwayMonths;
 use App\Modules\Fees\Actions\SettleLeaver;
 use App\Modules\Fees\Actions\StartScheduleDraft;
+use App\Modules\Fees\Actions\VoidDeposit;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Actions\VoidRefund;
 use App\Modules\Fees\Actions\WriteOffCharge;
@@ -58,6 +59,7 @@ use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeConcession;
 use App\Modules\Fees\Models\FeeConcessionType;
+use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
@@ -65,6 +67,7 @@ use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\PaymentMethod;
+use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\Queries\ChargeFactsReader;
 use App\Modules\Fees\Queries\NeedsAttention;
 use App\Modules\Fees\Queries\OpeningBalances;
@@ -249,6 +252,7 @@ final class Operations
                 new Operation('record opening arrears', RecordOpeningArrears::class, 1, self::openingArrears(...)),
                 new Operation('record an opening credit', RecordOpeningCredit::class, 1, self::openingCredit(...)),
                 new Operation('take a deposit', RecordDeposit::class, 2, self::deposit(...)),
+                new Operation('void a deposit', VoidDeposit::class, 1, self::voidDeposit(...)),
             ],
             'Ledger' => [
                 new Operation('post a manual journal', PostManualJournal::class, 2, self::manualJournal(...)),
@@ -551,6 +555,32 @@ final class Operations
             $run->deposited(app(RecordDeposit::class)->handle($in));
             // On a fee payment's transfer, the student may hold a deposit of that transfer already.
         }, is_string($shared) ? [self::DEPOSIT_PERIOD_CLOSED, 'bank_ref|fees.deposit.reference_used'] : [self::DEPOSIT_PERIOD_CLOSED], $run->monthOf($on));
+    }
+
+    /**
+     * One of the run's security deposits voided by the principal (pilot plan B2.2b; D20: any day), with a reason: its
+     * P24 reversed under `voided`, on its entry date while that month is open, else today, checked here (recorded by
+     * depositVoided()). Voided already (a replay, or picked again) is a valid refusal; so is today's month closed when
+     * the deposit's is too.
+     */
+    private static function voidDeposit(MoneyProperty $run): ?Step
+    {
+        if ($run->deposits === []) {
+            return null;
+        }
+        $depositId = $run->pick(array_keys($run->deposits));
+
+        return new Step('void a deposit', "void deposit {$depositId}", function () use ($run, $depositId): void {
+            $run->signInPrincipal();
+            $deposit = FeeDeposit::query()->findOrFail($depositId);
+            $expected = app(Periods::class)->isOpen($deposit->entry_date) ? $deposit->entry_date->toDateString() : app(SchoolClock::class)->today()->toDateString();
+            app(VoidDeposit::class)->handle($deposit, 'Entered twice');
+            $on = Journal::query()->where('source_type', DepositReceived::SOURCE_TYPE)->where('source_id', $depositId)->where('source_event', VoidDeposit::EVENT)->sole()->entry_date->toDateString();
+            if ($on !== $expected) {
+                throw new LogicException("Deposit {$depositId}'s void was reversed on {$on}, not {$expected}.");
+            }
+            $run->depositVoided($deposit);
+        }, [self::PERIOD_CLOSED, 'deposit|fees.deposit.void.already_voided'], null);
     }
 
     /**

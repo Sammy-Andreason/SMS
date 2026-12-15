@@ -10,6 +10,7 @@ use App\Modules\Fees\Actions\PublishSchedule;
 use App\Modules\Fees\Actions\ReverseAdjustment;
 use App\Modules\Fees\Actions\SetFeePlan;
 use App\Modules\Fees\Actions\SwitchFeesOn;
+use App\Modules\Fees\Actions\VoidDeposit;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Actions\VoidRefund;
 use App\Modules\Fees\AdjustmentKind;
@@ -191,6 +192,7 @@ final class MoneyProperty
         'opening credits' => 0,
         'deposits' => 0,
         'deposits on a fee payment\'s transfer' => 0,
+        'deposits voided' => 0,
         'opening charges cancelled' => 0,
         'returns in the month left' => 0,
         'returns the month after' => 0,
@@ -662,6 +664,14 @@ final class MoneyProperty
         $this->subledger->held[$deposit->student_id] = ($this->subledger->held[$deposit->student_id] ?? 0) + $deposit->amount->chhetrum;
         $this->counts['deposits']++;
         $this->counts['deposits on a fee payment\'s transfer'] += $deposit->same_transfer ? 1 : 0;
+    }
+
+    /** Records a security deposit voided (pilot plan B2.2b): its P24 reversed, and what the student holds less it. */
+    public function depositVoided(FeeDeposit $deposit): void
+    {
+        $this->expectedJournals[DepositReceived::SOURCE_TYPE." {$deposit->id} ".VoidDeposit::EVENT] = 1;
+        $this->subledger->held[$deposit->student_id] -= $deposit->amount->chhetrum;
+        $this->counts['deposits voided']++;
     }
 
     /**

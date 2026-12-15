@@ -88,9 +88,11 @@ it('declares a money control pair for every approval rule in the app', function 
     );
 });
 
-it('declares the four same-day void pairs and the three money settings pairs', function (): void {
+it('declares the five same-day void pairs and the three money settings pairs', function (): void {
     expect(mcPairs())->toContain(
         ['fees.payment.record', 'fees.payment.void'],
+        // Pilot plan B2.2b: a security deposit, voided by the accountant on its day, the principal after.
+        ['fees.deposit.record', 'fees.deposit.approve'],
         ['banking.transfer.create', 'banking.transfer.void'],
         ['payables.bill.pay', 'payables.bill.approve'],
         ['payables.pettycash.spend', 'payables.bill.approve'],
@@ -173,10 +175,10 @@ it('declares a pair for the two permissions of every same-day void in the app', 
         }
     }
 
-    // Today: VoidPayment, VoidTransfer, VoidBankAdjustment, VoidBillPayment and VoidPettyCashVoucher. Exact on purpose:
-    // a new same-day void must bump these counts.
-    expect($pairs)->toHaveCount(5)
-        ->and(array_values(array_unique(array_map(fn (array $pair): string => implode('|', $pair), $pairs))))->toHaveCount(4);
+    // Today: VoidPayment, VoidDeposit, VoidTransfer, VoidBankAdjustment, VoidBillPayment and VoidPettyCashVoucher. Exact
+    // on purpose: a new same-day void must bump these counts.
+    expect($pairs)->toHaveCount(6)
+        ->and(array_values(array_unique(array_map(fn (array $pair): string => implode('|', $pair), $pairs))))->toHaveCount(5);
 });
 
 it('declares only pairs whose two permissions are registered and different', function (): void {

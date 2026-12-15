@@ -7,6 +7,7 @@ namespace Tests\Support\Money;
 use App\Modules\Fees\Actions\MarkRefundPaid;
 use App\Modules\Fees\Actions\RecordOpeningCredit;
 use App\Modules\Fees\Actions\ReverseAdjustment;
+use App\Modules\Fees\Actions\VoidDeposit;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Actions\VoidRefund;
 use App\Modules\Fees\DepositKind;
@@ -137,10 +138,10 @@ final class FeeDocumentChecks
             };
         }
 
-        // A security deposit (pilot plan B2.2a): its P24 journal (B2.3 adds its void's reversal).
+        // A security deposit (pilot plan B2.2a): its P24 journal, and a voided one's reversal (B2.2b).
         $deposits = [];
-        foreach (FeeDeposit::query()->get(['id']) as $deposit) {
-            $deposits[$deposit->id] = [$events(DepositReceived::EVENT)];
+        foreach (FeeDeposit::query()->get(['id', 'voided_at']) as $deposit) {
+            $deposits[$deposit->id] = [$events(DepositReceived::EVENT, $deposit->voided_at !== null ? VoidDeposit::EVENT : null)];
         }
 
         return [

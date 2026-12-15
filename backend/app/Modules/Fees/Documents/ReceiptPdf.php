@@ -17,6 +17,7 @@ use App\Platform\Reporting\PdfRenderer;
 use App\Platform\Settings\PlatformSettings;
 use App\Platform\Settings\Settings;
 use App\Platform\Ui\Table\Column;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
@@ -65,7 +66,7 @@ final readonly class ReceiptPdf
         $lines = $payment->lines->sortBy(fn (FeePaymentLine $line): string => $line->student->fullName().' '.$line->id);
         $studentIds = array_values($lines->map(fn (FeePaymentLine $line): string => $line->student_id)->all());
         $owed = Outstanding::totals(Outstanding::openCharges($studentIds));
-        $classes = self::classesOf($studentIds, $payment);
+        $classes = self::classesOn($studentIds, $payment->received_on);
 
         $students = [];
         foreach ($lines as $line) {
@@ -105,14 +106,15 @@ final readonly class ReceiptPdf
 
     /**
      * Each student's class and section on the bank's date (their newest enrolment not void that started by then, its
-     * placement covering the date, else its latest), or its class alone; read for all the lines at once.
+     * placement covering the date, else its latest), or its class alone; read for all the lines at once. The deposit
+     * receipt (DepositReceiptPdf) asks it too.
      *
      * @param  list<string>  $studentIds
      * @return array<string, string> by student id
      */
-    private static function classesOf(array $studentIds, FeePayment $payment): array
+    public static function classesOn(array $studentIds, CarbonImmutable $bankDate): array
     {
-        $day = $payment->received_on->toDateString();
+        $day = $bankDate->toDateString();
         $enrolments = Enrolment::query()->whereIn('student_id', $studentIds)->where('status', '<>', EnrolmentStatus::Void->value)
             ->whereHas('academicYear', fn (Builder $year) => $year->where('starts_on', '<=', $day))
             ->with(['academicYear', 'schoolClass', 'placements.section.schoolClass'])->get()
