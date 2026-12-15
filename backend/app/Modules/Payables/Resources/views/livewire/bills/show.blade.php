@@ -13,7 +13,8 @@
         @if ($status === \App\Modules\Payables\BillStatus::Draft)
             <p class="ui-note m-0" role="status">{{ __('payables.bill.state.draft') }}</p>
         @elseif ($status === \App\Modules\Payables\BillStatus::Submitted)
-            <p class="ui-note ui-note-warn m-0" role="status">{{ __('payables.bill.state.submitted') }}</p>
+            {{-- Above the principal's limit it waits for a director (pilot plan B1.3). --}}
+            <p class="ui-note ui-note-warn m-0" role="status">{{ $bill->approval_tier === \App\Modules\Payables\BillApprovalTier::High ? __('payables.bill.status.waiting_high') : __('payables.bill.state.submitted') }}</p>
         @elseif ($status === \App\Modules\Payables\BillStatus::Approved)
             <p class="ui-note ui-note-good m-0" role="status">
                 @if ($journal !== null && $journalUrl !== null)

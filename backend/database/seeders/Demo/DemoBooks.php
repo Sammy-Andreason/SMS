@@ -28,6 +28,7 @@ use App\Modules\Payables\Actions\SaveBill;
 use App\Modules\Payables\Actions\SaveSupplier;
 use App\Modules\Payables\Actions\SubmitBill;
 use App\Modules\Payables\Actions\SwitchPayablesOn;
+use App\Modules\Payables\BillApprovalTier;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\Supplier;
@@ -44,14 +45,14 @@ use LogicException;
 /**
  * One demo school's books from its switch-over month to today (accounting plan G6), every row through the real
  * Actions in their own order, as the school's accountant (the principal approves the bills above the limit and the
- * budget). Deterministic: fixed amounts by school and month, dates relative to the seed day, nothing random.
+ * budget; in the pilot, a director those above the principal's limit). Deterministic: fixed amounts by school and month, dates relative to the seed day, nothing random.
  *
  *  - Payables and Banking switched on; five suppliers of the school's own (and, in the pilot, the facilitator).
  *  - The opening figures (every account the old books held, the fee control accounts at what Fees' opening entries
  *    posted, Accumulated surplus balancing) and the opening journal, so the opening check is settled.
  *  - Each month: an electricity and water bill and a stationery bill (below the Nu. 10,000 limit, approved at submit);
  *    a repairs bill every third month, a book order and the audit fee once (above it, approved by the principal; in
- *    the pilot, whose limit is its school's Nu. 50,000, only the book order is); the
+ *    the pilot, whose principal's limit is Nu. 50,000, the book order by its director); the
  *    month's bills paid on the 20th from Bank of Bhutan, the audit fee by cheque with tax deducted at source; two
  *    petty cash vouchers and the float topped up from the bank on the 25th; a transfer to the second bank every third
  *    month; the cash held at switch-over banked in the first month; bank charges and interest on the 28th; and once a
@@ -89,8 +90,9 @@ final class DemoBooks
             'unmatched' => [['1100', 0, 95, 'SMS alert charges'], ['1100', 2_350, 0, 'Cash deposit'], ['1110', 3_450, 0, 'Deposit, depositor not named']],
             'budget' => ['4010' => 2_400_000, '4210' => 14_000, '5220' => 85_000, '5120' => 45_000, '5230' => 120_000, '5110' => 70_000, '5440' => 40_000, '5490' => 9_000, '5240' => 16_000, '5460' => 2_500],
             'accountant' => 'Pema Accounts',
-            // The pilot school's accountant, 15 December 2026: the principal approves bills above Nu. 50,000.
-            'approval_limit' => 50_000, 'transfer_note' => 'Transfer to the enrichment program account',
+            // The pilot school's accountant, 15 December 2026: the principal approves bills up to Nu. 50,000 and a
+            // director those above it (pilot plan B1.3); the approval limit stays the system's Nu. 10,000.
+            'principal_limit' => 50_000, 'transfer_note' => 'Transfer to the enrichment program account',
         ],
         'second-demo-school' => [
             'code' => 'SD',
@@ -107,7 +109,7 @@ final class DemoBooks
             'unmatched' => [['1100', 0, 85, 'SMS alert charges'], ['1100', 1_900, 0, 'Cash deposit'], ['1110', 2_780, 0, 'Deposit, depositor not named']],
             'budget' => ['4210' => 10_000, '5220' => 65_000, '5120' => 35_000, '5230' => 90_000, '5110' => 45_000, '5440' => 32_000, '5490' => 7_500, '5240' => 13_000, '5460' => 2_000],
             'accountant' => 'Tashi Accounts',
-            'approval_limit' => null, 'transfer_note' => 'Transfer to the savings account',
+            'principal_limit' => null, 'transfer_note' => 'Transfer to the savings account',
         ],
     ];
 
@@ -124,7 +126,7 @@ final class DemoBooks
     private const int FLOAT = 10_000;
 
     /**
-     * @var array{code: string, opening: array<string, int>, suppliers: array<string, array{string, string}>, utilities: array{int, int}, stationery: array{int, int}, repairs: int, books: int, audit: array{int, int}, tea: array{int, int}, cleaning: array{int, int}, transfer: int, charges: array{int, int}, interest: array{int, int}, unmatched: list<array{string, int, int, string}>, budget: array<string, int>, accountant: string, approval_limit: int|null, transfer_note: string}
+     * @var array{code: string, opening: array<string, int>, suppliers: array<string, array{string, string}>, utilities: array{int, int}, stationery: array{int, int}, repairs: int, books: int, audit: array{int, int}, tea: array{int, int}, cleaning: array{int, int}, transfer: int, charges: array{int, int}, interest: array{int, int}, unmatched: list<array{string, int, int, string}>, budget: array<string, int>, accountant: string, principal_limit: int|null, transfer_note: string}
      */
     private array $profile;
 
@@ -138,7 +140,8 @@ final class DemoBooks
 
     private int $cash = 0;
 
-    public function __construct(private School $school, private User $accountant, private User $principal, private CarbonImmutable $switchOver, private CarbonImmutable $today)
+    /** $director approves the bills above the principal's limit, in a school that sets one. */
+    public function __construct(private School $school, private User $accountant, private User $principal, private CarbonImmutable $switchOver, private CarbonImmutable $today, private ?User $director = null)
     {
         $this->profile = self::PROFILES[$school->slug] ?? throw new LogicException("No demo books for {$school->slug}.");
     }
@@ -160,7 +163,7 @@ final class DemoBooks
         $this->as($this->school, $this->accountant, function (): void {
             app(SwitchPayablesOn::class)->handle();
             app(SwitchBankingOn::class)->handle();
-            $this->approvalLimit();
+            $this->principalLimit();
             $this->accounts = LedgerAccount::query()->pluck('id', 'code')->all();
             foreach ($this->profile['suppliers'] as $key => [$name, $code]) {
                 $this->suppliers[$key] = app(SaveSupplier::class)->handle(null, ['name' => $name, 'payment_terms_days' => 30, 'default_expense_account_id' => $this->account($code)]);
@@ -300,18 +303,24 @@ final class DemoBooks
             "FT-{$this->profile['code']}-{$ym}-ENR", $this->today, Money::zero());
     }
 
-    /** The school's own approval limit for bills, when it is not the system's Nu. 10,000 (D40): set by the principal. */
-    private function approvalLimit(): void
+    /**
+     * The school's principal's limit for bills, when it sets one (pilot plan B1.3): set for the first time by the
+     * principal, which BillLimitsGuard allows once a live director may approve above it (DemoSeeder made them first).
+     */
+    private function principalLimit(): void
     {
-        $limit = $this->profile['approval_limit'];
+        $limit = $this->profile['principal_limit'];
         if ($limit === null) {
             return;
         }
-        $this->as($this->school, $this->principal, fn () => app(SaveSetting::class)->handle(Bill::APPROVAL_LIMIT_SETTING, Money::ngultrum($limit)->chhetrum));
+        $this->as($this->school, $this->principal, fn () => app(SaveSetting::class)->handle(Bill::PRINCIPAL_LIMIT_SETTING, Money::ngultrum($limit)->chhetrum));
         $this->actAs($this->school, $this->accountant);
     }
 
-    /** A supplier's bill with its photo, submitted; one above the limit waits, and the principal approves it. */
+    /**
+     * A supplier's bill with its photo, submitted; one above the limit waits, and the principal approves it, or the
+     * director when it is above the principal's limit.
+     */
     private function bill(string $supplier, string $number, CarbonImmutable $date, int $ngultrum, string $description): Bill
     {
         [, $code] = $this->profile['suppliers'][$supplier];
@@ -320,7 +329,8 @@ final class DemoBooks
             [['expense_account_id' => $this->account($code), 'description' => $description, 'amount' => Money::ngultrum($ngultrum)]], $photo);
         $bill = app(SubmitBill::class)->handle($draft);
         if ($bill->status === BillStatus::Submitted) {
-            $bill = $this->as($this->school, $this->principal, fn (): Bill => app(ApproveBill::class)->handle($bill));
+            $approver = $bill->approval_tier === BillApprovalTier::High ? ($this->director ?? throw new LogicException('A bill above the principal\'s limit, and no director.')) : $this->principal;
+            $bill = $this->as($this->school, $approver, fn (): Bill => app(ApproveBill::class)->handle($bill));
             $this->actAs($this->school, $this->accountant);
         }
 

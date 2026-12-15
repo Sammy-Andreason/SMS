@@ -34,6 +34,7 @@ use App\Modules\Ledger\Actions\CompleteBooksSetup;
 use App\Modules\Ledger\BudgetStatus;
 use App\Modules\Ledger\Models\Budget;
 use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\Payables\PayablesPermission;
 use App\Modules\People\Actions\EnrolStudent;
 use App\Modules\People\Actions\LinkGuardian;
 use App\Modules\People\Actions\SaveGuardian;
@@ -46,6 +47,7 @@ use App\Modules\School\Actions\SaveAcademicYear;
 use App\Modules\School\Actions\SaveClass;
 use App\Modules\School\Actions\SaveSection;
 use App\Modules\School\Models\AcademicYear;
+use App\Platform\Authorization\Actions\SaveSchoolRole;
 use App\Platform\Identity\Identifier;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\Models\User;
@@ -81,7 +83,8 @@ use LogicException;
  *    section A of each in the current academic year (March to mid-December), a school admin, three facilitators as
  *    the sections' class facilitators, and twenty students enrolled, each with a guardian (two pairs of siblings
  *    share one). One pilot student may sign in (login_enabled). One guardian's phone is on a child in both schools.
- *  - Each school also has an accountant and a principal.
+ *  - Each school also has an accountant and a principal. The pilot also has a "Director" role of its own (approves bills
+ *    above the principal's limit and sees the bills; pilot plan B1.3) and one invented director holding it.
  *  - Demo Pilot School only (the fees side, end to end; task 21 carry 1): Books set up
  *    from 1 January (switched over on 1 March, two bank accounts); fees switched on from March; the default fee
  *    calendar; the schedule published at the pilot school's own prices (PILOT_FEES: tuition Nu. 12,500 a month, no
@@ -106,6 +109,9 @@ class DemoSeeder extends Seeder
     public const string SECOND = 'second-demo-school';
 
     public const string OWNER_EMAIL = 'owner@demo-sms.example';
+
+    /** The pilot's director (pilot plan B1.3): approves the bills above the principal's limit. */
+    public const string DIRECTOR_EMAIL = 'director@demo-pilot-school.example';
 
     /** The guardian whose phone is on a child record in both schools (one login, two schools). */
     public const string SHARED_PHONE = '+97577123456';
@@ -208,7 +214,8 @@ class DemoSeeder extends Seeder
         foreach ([$pilot, $second] as $school) {
             $accountant = self::userFor("accounts@{$school->slug}.example");
             $principal = self::userFor("principal@{$school->slug}.example");
-            app(CurrentSchool::class)->run($school, fn () => (new DemoBooks($school, $accountant, $principal, $switchOver, app(SchoolClock::class)->today()))->seed());
+            $director = $school->is($pilot) ? self::userFor(self::DIRECTOR_EMAIL) : null;
+            app(CurrentSchool::class)->run($school, fn () => (new DemoBooks($school, $accountant, $principal, $switchOver, app(SchoolClock::class)->today(), $director))->seed());
         }
 
         $this->command?->info('Demo seeded: sign in at /s/'.self::PILOT.'/login as admin@demo-pilot-school.example or accounts@demo-pilot-school.example (the code is in storage/logs/laravel.log).');
@@ -261,8 +268,9 @@ class DemoSeeder extends Seeder
     }
 
     /**
-     * The current school's year, classes, sections, staff and students. The pilot also gets an accountant and a
-     * principal, and its student 0 may sign in; the two schools' admission numbers and phones differ.
+     * The current school's year, classes, sections, staff and students. Each school gets an accountant and a principal;
+     * the pilot also its Director role and director (made before Books, so the principal's limit can be set), and its
+     * student 0 may sign in; the two schools' admission numbers and phones differ.
      */
     private function people(School $school, bool $pilot): AcademicYear
     {
@@ -277,6 +285,12 @@ class DemoSeeder extends Seeder
         }
         app(SaveStaff::class)->handle(['name' => $pilot ? 'Pema Accounts' : 'Tashi Accounts', 'email' => "accounts@{$domain}", 'staff_no' => 'A-001', 'roles' => ['accountant']]);
         app(SaveStaff::class)->handle(['name' => $pilot ? 'Dorji Principal' : 'Yangzom Principal', 'email' => "principal@{$domain}", 'staff_no' => 'P-001', 'roles' => ['principal']]);
+        if ($pilot) {
+            // Spec 3.3 (R50): a role of the school's own, not the principal's tier; its approvals inbox is derived.
+            $director = app(SaveSchoolRole::class)->handle(['name' => 'Director', 'description' => 'Approves bills above the principal\'s limit.',
+                'permissions' => [PayablesPermission::BILL_APPROVE_HIGH, PayablesPermission::REPORT_VIEW]]);
+            app(SaveStaff::class)->handle(['name' => 'Ugyen Director', 'email' => self::DIRECTOR_EMAIL, 'staff_no' => 'D-001', 'roles' => [$director->id]]);
+        }
 
         $sections = [];
         foreach (self::CLASSES as $position => $name) {

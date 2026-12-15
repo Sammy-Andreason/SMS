@@ -24,6 +24,7 @@ use App\Modules\Ledger\Contracts\SubledgerCheck;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillPayment;
+use App\Modules\Payables\PayablesPermission;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\Guardian;
@@ -36,6 +37,8 @@ use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\Models\SchoolRole;
+use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
 use App\Platform\Database\DefinerFunctions;
 use App\Platform\Database\SchemaInspector;
@@ -273,6 +276,10 @@ function demoPilotRules(School $pilot, School $second): void
     $unused = fn (): array => LedgerAccount::query()->whereIn('code', ['4040', '4050', '5210', '5300', '5310', '5320'])->whereNull('archived_at')->orderBy('code')->pluck('code')->all();
     $heads = fn (): array => FeeHead::query()->whereIn('code', ['HOS', 'MES'])->whereNull('archived_at')->orderBy('code')->pluck('code')->all();
     $limit = fn (): string => app(Settings::class)->fresh(Bill::APPROVAL_LIMIT_SETTING)->money(Bill::APPROVAL_LIMIT_SETTING)->format();
+    $principalLimit = fn (): ?string => app(Settings::class)->fresh(Bill::PRINCIPAL_LIMIT_SETTING)->moneyOrNull(Bill::PRINCIPAL_LIMIT_SETTING)?->format();
+    // The bills each approver decided, in bill date order: what they came to.
+    $decidedBy = fn (User $user): array => Bill::query()->where('decided_by_user_id', $user->id)->whereColumn('decided_by_user_id', '<>', 'submitted_by_user_id')
+        ->orderBy('bill_date')->get()->map(fn (Bill $bill): string => $bill->total_amount->format())->all();
     $own = demoPilotChart();
     // The live accounts among $codes, as demoPilotChart() writes them.
     $chart = function (array $codes): array {
@@ -286,13 +293,14 @@ function demoPilotRules(School $pilot, School $second): void
     // What the account of $code owes, in chhetrum: its credits less its debits, over every journal line.
     $owed = fn (string $code): mixed => dbRow('select coalesce(sum(l.credit_amount - l.debit_amount), 0)::bigint as owed from journal_lines l join ledger_accounts a on a.id = l.account_id where a.code = ?', [$code])['owed'] ?? null;
 
-    inSchool($pilot, function () use ($banks, $limit, $unused, $heads, $own, $chart, $names, $liveAccounts, $owed): void {
+    inSchool($pilot, function () use ($banks, $limit, $principalLimit, $decidedBy, $unused, $heads, $own, $chart, $names, $liveAccounts, $owed): void {
         $school = LedgerAccount::query()->where('code', '1100')->sole();
         $enrichment = LedgerAccount::query()->where('code', '1110')->sole();
         $charge = FeeCharge::query()->where('source', 'ad_hoc')->sole();
         $paid = FeePayment::query()->where('deposit_account_id', $enrichment->id)->get();
         $payouts = BillPayment::query()->where('paid_from_account_id', $enrichment->id)->with('supplier')->get();
-        $principalApproved = Bill::query()->whereColumn('decided_by_user_id', '<>', 'submitted_by_user_id')->get();
+        $director = SchoolRole::query()->where('name', 'Director')->sole();
+        $directors = Staff::query()->whereIn('id', StaffRole::query()->where('role_id', $director->id)->select('staff_id'))->get();
 
         // Answer 11: two accounts with one bank, the school's own and the enrichment program's.
         expect($banks())->toBe(['BNB School Account', 'BNB Enrichment Program'])
@@ -300,10 +308,21 @@ function demoPilotRules(School $pilot, School $second): void
             // archived. The two income accounts stay: an account a fee head points at, archived or not, cannot be.
             ->and($heads())->toBe([])
             ->and($unused())->toBe(['4040', '4050'])
-            // Answer 12: the principal approves bills above Nu. 50,000; the rest are approved at submit.
-            ->and($limit())->toBe('Nu. 50,000.00')
-            ->and($principalApproved->map(fn (Bill $bill): string => $bill->total_amount->format())->all())->toBe(['Nu. 64,800.00'])
-            ->and(Bill::query()->where('total_amount', '>', 10_000_00)->where('total_amount', '<=', 50_000_00)->count())->toBeGreaterThan(0)
+            // Answer 12 and the pilot plan (spec 3.5, B1.3): bills up to the default Nu. 10,000 are approved at submit,
+            // the principal approves those up to Nu. 50,000 (the three repairs bills and the audit fee), and a director
+            // those above it (the Nu. 64,800 book order).
+            ->and($limit())->toBe('Nu. 10,000.00')
+            ->and($principalLimit())->toBe('Nu. 50,000.00')
+            ->and($decidedBy(DemoSeeder::userFor('principal@demo-pilot-school.example')))->toBe(['Nu. 28,500.00', 'Nu. 28,500.00', 'Nu. 36,000.00', 'Nu. 28,500.00'])
+            ->and($decidedBy(DemoSeeder::userFor(DemoSeeder::DIRECTOR_EMAIL)))->toBe(['Nu. 64,800.00'])
+            ->and(Bill::query()->whereColumn('decided_by_user_id', '<>', 'submitted_by_user_id')->count())->toBe(5)
+            // A Director role of the school's own (spec 3.3, R50): it may approve above the principal's limit and see
+            // the bills, not approve the principal's tier; its approvals inbox is derived. One invented director with
+            // an email holds it.
+            ->and(array_values(array_intersect($director->grantedKeys(), [PayablesPermission::BILL_APPROVE, PayablesPermission::BILL_APPROVE_HIGH, PayablesPermission::REPORT_VIEW, PermissionRegistry::APPROVALS_VIEW])))
+            ->toEqualCanonicalizing([PayablesPermission::BILL_APPROVE_HIGH, PayablesPermission::REPORT_VIEW, PermissionRegistry::APPROVALS_VIEW])
+            ->and($director->built_in)->toBeNull()
+            ->and($directors->map(fn (Staff $staff): array => [$staff->email, $staff->archived_at])->all())->toBe([[DemoSeeder::DIRECTOR_EMAIL, null]])
             // Answer 8: a child who joins the enrichment program mid-month pays for the days left in it: 13 of
             // November's 30 days at Nu. 3,000 a month. The money goes to the program's own account, and only that does.
             ->and($charge->amount->format())->toBe('Nu. 1,300.00')
@@ -335,10 +354,13 @@ function demoPilotRules(School $pilot, School $second): void
             ->and(LedgerAccount::query()->where('type', 'asset')->whereIn('code', array_keys($own))->where('cash_flow_activity', '<>', 'investing')->count())->toBe(0)
             ->and(LedgerAccount::query()->where('type', 'expense')->whereIn('code', array_keys($own))->where('cash_flow_activity', '<>', 'operating')->count())->toBe(0);
     });
-    inSchool($second, function () use ($banks, $limit, $unused, $own, $names, $liveAccounts, $owed): void {
+    inSchool($second, function () use ($banks, $limit, $principalLimit, $unused, $own, $names, $liveAccounts, $owed): void {
         expect($banks())->toBe(['Bank of Bhutan', 'Bhutan National Bank'])
             ->and($unused())->toBe(['4040', '4050', '5210', '5300', '5310', '5320'])
             ->and($limit())->toBe('Nu. 10,000.00')
+            // One tier, as every school has until it sets the principal's limit; no role of its own.
+            ->and($principalLimit())->toBeNull()
+            ->and(SchoolRole::query()->whereNull('built_in')->count())->toBe(0)
             // None of the pilot's own accounts, by code or by name, and the standard names unchanged.
             ->and(LedgerAccount::query()->whereIn('code', array_keys($own))->orWhereIn('name', array_column($own, 0))->count())->toBe(0)
             ->and($names(['2400', '2500', '5020', '5110', '5140', '5220']))->toBe(['2400' => 'Refundable deposits held', '2500' => 'Loans', '5020' => 'Allowances', '5110' => 'Books and learning materials', '5140' => 'Enrichment program costs', '5220' => 'Electricity and water'])
@@ -395,6 +417,15 @@ function demoIsolation(School $pilot, School $second): void
     http()->actingAs($admin)->get('/s/'.DemoSeeder::SECOND)->assertForbidden();
 }
 
+/** The pilot's director signs in to the approvals inbox, where the bills above the principal's limit wait (signs in: last). */
+function demoDirectorInbox(School $pilot): void
+{
+    $director = DemoSeeder::userFor(DemoSeeder::DIRECTOR_EMAIL);
+    http()->actingAs($director)->get('/s/'.DemoSeeder::PILOT.'/approvals')->assertOk()->assertSee("Bills above the principal's limit");
+    http()->actingAs($director)->get('/s/'.DemoSeeder::PILOT.'/payables/approvals/high')->assertOk();
+    http()->actingAs($director)->get('/s/'.DemoSeeder::PILOT.'/payables/approvals')->assertForbidden();
+}
+
 it('the seeded demo: two usable schools, the pilot\'s money side tied and nothing sent, definers and RLS, seeded once, isolation', function (): void {
     // One seed for every check that only reads it (Phase G review M-2). The queue is faked before it, so "nothing
     // sent" sees every job the seed queued; the isolation block signs a user in, so it runs last.
@@ -407,6 +438,7 @@ it('the seeded demo: two usable schools, the pilot\'s money side tied and nothin
     demoDefinersAndRls();
     demoSeedsOnce();
     demoIsolation($pilot, $second);
+    demoDirectorInbox($pilot);
 });
 
 it('seeds a tied pilot on another day of the year: in January, and on the first day of the year (review M4)', function (string $today): void {

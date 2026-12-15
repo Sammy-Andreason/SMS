@@ -8,7 +8,6 @@ use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Route as RouteFacade;
 use Tests\Fixtures\Http\FixtureThingController;
 use Tests\Fixtures\Models\FixtureParent;
-use Tests\Support\ActsInSchool;
 use Tests\Support\Fixtures;
 use Tests\Support\RouteWalker;
 use Tests\Support\ScreenPermissions;
@@ -267,10 +266,11 @@ it('answers 403 or 404 to a user of another school', function (): void {
     // Each route as the role that holds its permission (the school admin, or the accountant for Books setup and
     // fees setup), in A and in B.
     $users = [];
+    // A permission no built-in role grants (payables.bill.approve_high) is held through a role of the school's own.
     $userFor = function (School $school, Route $route) use (&$users): User {
-        $role = ScreenPermissions::roleWith((string) RouteWalker::permissionOf($route));
+        $permission = (string) RouteWalker::permissionOf($route);
 
-        return $users[$school->id.$role->value] ??= ActsInSchool::userWithRole($school, $role);
+        return $users[$school->id.ScreenPermissions::holderKey($permission)] ??= ScreenPermissions::holderOf($school, $permission);
     };
     // What is probed is checked by 'probes every real school route and every fixture route'.
     expect(RouteWalker::probeableRoutes())->not->toBeEmpty();
@@ -304,9 +304,9 @@ it('answers 404 when a model parameter belongs to another school', function (): 
     RouteWalker::switchModulesOn($a);
     $users = [];
     $userFor = function (Route $route) use (&$users, $a): User {
-        $role = ScreenPermissions::roleWith((string) RouteWalker::permissionOf($route));
+        $permission = (string) RouteWalker::permissionOf($route);
 
-        return $users[$role->value] ??= ActsInSchool::userWithRole($a, $role);
+        return $users[ScreenPermissions::holderKey($permission)] ??= ScreenPermissions::holderOf($a, $permission);
     };
 
     $probed = [];

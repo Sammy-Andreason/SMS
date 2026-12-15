@@ -7,9 +7,9 @@ namespace App\Modules\Payables\Livewire\Approvals;
 use App\Modules\Payables\Actions\ApproveBill;
 use App\Modules\Payables\Actions\ConfirmOpeningBill;
 use App\Modules\Payables\Actions\RejectBill;
+use App\Modules\Payables\BillApprovalTier;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillLine;
-use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Queries\BillApprovals;
 use App\Modules\Payables\Support\SupplierAccounts;
 use App\Platform\Ui\Forms\OpensFiles;
@@ -20,6 +20,7 @@ use App\Platform\Ui\Table\WithDataTable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 /**
@@ -31,19 +32,44 @@ use Livewire\Component;
  * (ConfirmOpeningBill). The principal holds no payables.bill.manage, so the bill is shown here in full. As the other
  * approvals screens: the route holds payables.bill.approve, each row action asks it again, and the list is empty
  * without it.
+ *
+ * `/payables/approvals/high` (pilot plan B1.3; spec 3.4) is the same page for the bills above the principal's limit,
+ * told its tier by the route's default: there the route, the list and every row action are
+ * payables.bill.approve_high's, the director's. Each page lists its own tier only, so a user who may decide both sees
+ * each bill once.
  */
 #[Layout('ui::layouts.school')]
 class Bills extends Component
 {
     use OpensFiles, RequiresPermission, WithDataTable;
 
+    /** The tier this page lists and decides (BillApprovalTier's value): from the route's default, kept across requests. */
+    #[Locked]
+    public string $tier = 'standard';
+
     /** @var array<string, string>|null the accounts the lines shown name, archived ones too, by id, read as rows need them */
     private ?array $accounts = null;
+
+    public function mount(string $tier = 'standard'): void
+    {
+        $this->tier = (BillApprovalTier::tryFrom($tier) ?? abort(404))->value;
+    }
+
+    private function approvalTier(): BillApprovalTier
+    {
+        return BillApprovalTier::from($this->tier);
+    }
+
+    /** The permission that decides this page's tier: its route's, its list's and each row action's. */
+    private function permission(): string
+    {
+        return $this->approvalTier()->permission();
+    }
 
     /** @return Builder<Bill> */
     protected function query(): Builder
     {
-        return BillApprovals::waiting()->with(['supplier', 'lines', 'maker', 'author']);
+        return BillApprovals::waiting($this->approvalTier())->with(['supplier', 'lines', 'maker', 'author']);
     }
 
     /** @return list<Column> */
@@ -67,19 +93,19 @@ class Bills extends Component
     protected function rowActions(): array
     {
         return [
-            RowAction::make('photo_bill', 'payables.bill.open_photo')->permission(PayablesPermission::BILL_APPROVE)
+            RowAction::make('photo_bill', 'payables.bill.open_photo')->permission($this->permission())
                 ->visible(fn (Bill $row): bool => $row->photo_file_id !== null)
                 ->handle(fn (Bill $row) => $this->openFileInTab($row->photo()->firstOrFail())),
-            RowAction::make('approve_bill', 'payables.approvals.approve')->permission(PayablesPermission::BILL_APPROVE)
+            RowAction::make('approve_bill', 'payables.approvals.approve')->permission($this->permission())
                 ->visible(fn (Bill $row): bool => ! $row->is_opening)
                 ->confirm('payables.approvals.approve_confirm')
                 ->handle(fn (Bill $row) => app(ApproveBill::class)->handle($row))->done('ui.table.approved'),
-            RowAction::make('reject_bill', 'payables.approvals.reject')->permission(PayablesPermission::BILL_APPROVE)
+            RowAction::make('reject_bill', 'payables.approvals.reject')->permission($this->permission())
                 ->visible(fn (Bill $row): bool => ! $row->is_opening)
                 ->confirm('payables.approvals.reject_confirm', reason: true)->tone('danger')
                 ->handle(fn (Bill $row, ?string $reason) => app(RejectBill::class)->handle($row, $reason))->done('ui.table.rejected'),
             // An opening bill above the limit (review I1): confirmed, not decided; it is voided from its own page.
-            RowAction::make('confirm_opening_bill', 'payables.approvals.confirm')->permission(PayablesPermission::BILL_APPROVE)
+            RowAction::make('confirm_opening_bill', 'payables.approvals.confirm')->permission($this->permission())
                 ->visible(fn (Bill $row): bool => $row->is_opening)
                 ->confirm('payables.approvals.confirm_opening')
                 ->handle(fn (Bill $row) => app(ConfirmOpeningBill::class)->handle($row))->done('payables.approvals.confirmed_done'),
@@ -118,11 +144,14 @@ class Bills extends Component
 
     public function render(): View
     {
+        $high = $this->approvalTier() === BillApprovalTier::High;
+        $title = $high ? 'payables.nav.approvals_high' : 'payables.approvals.title';
+
         return view('ui::livewire.table-screen', [
             'eyebrow' => 'payables.eyebrow',
-            'title' => 'payables.approvals.title',
-            'subtitle' => 'payables.approvals.intro',
+            'title' => $title,
+            'subtitle' => $high ? 'payables.approvals.intro_high' : 'payables.approvals.intro',
             'table' => $this->table(),
-        ])->title(__('payables.approvals.title'));
+        ])->title(__($title));
     }
 }

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Payables\Approvals\BillsQueue;
+use App\Modules\Payables\Approvals\HighBillsQueue;
 use App\Modules\Payables\PayablesServiceProvider;
 use App\Modules\Payables\Reports\DueThisWeek;
 use App\Modules\Payables\Reports\ExpensesByAccount;
@@ -49,6 +50,8 @@ return [
         ['group' => 'payables', 'route' => 'payables.start', 'labelKey' => 'payables.nav.payables', 'icon' => 'list', 'permission' => 'payables.supplier.manage', 'active' => ['payables.start', 'payables.suppliers', 'payables.suppliers.*', 'payables.bills', 'payables.bills.*', 'payables.opening', 'payables.pay', 'payables.payments', 'payables.payments.*', 'payables.petty_cash', 'payables.petty_cash.*']],
         // The principal's: the bills above the approval limit waiting for them (D40). E5's approvals inbox lists it too.
         ['group' => 'home', 'route' => 'payables.approvals', 'labelKey' => 'payables.nav.approvals', 'icon' => 'list', 'permission' => 'payables.bill.approve'],
+        // A director's (pilot plan B1.3): the bills above the principal's limit waiting for them.
+        ['group' => 'home', 'route' => 'payables.approvals.high', 'labelKey' => 'payables.nav.approvals_high', 'icon' => 'list', 'permission' => 'payables.bill.approve_high'],
         // The payables reports (design 8.1; E5): whoever sees the payables books (payables.report.view).
         ['group' => 'payables', 'route' => 'payables.reports', 'labelKey' => 'payables.nav.reports', 'icon' => 'list', 'permission' => 'payables.report.view'],
     ],
@@ -82,8 +85,9 @@ return [
     'partyLabels' => [PayablesPartyLabels::class],
     // A bill's, a payment's and a petty cash voucher's journal links to its page (Ui\SourceLinks).
     'sourceLinks' => [PayablesSourceLink::class],
-    // The approvals inbox lists the bills waiting for the principal (plan M5).
-    'approvals' => [BillsQueue::class],
+    // The approvals inbox lists the bills waiting for the principal (plan M5), and those above the principal's limit
+    // waiting for a director (pilot plan B1.3): one bill is in exactly one of them, by its tier.
+    'approvals' => [BillsQueue::class, HighBillsQueue::class],
     // Banking's Reconcile screen offers Pay bills on a money-out bank line, filled from it (plan M4, F3b).
     'bankLineLinks' => [
         ['route' => 'payables.pay', 'labelKey' => 'payables.bank_line.pay_bills', 'permission' => 'payables.bill.pay', 'direction' => 'out'],

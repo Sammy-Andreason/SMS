@@ -114,6 +114,21 @@ function screenUser(School $school, Role $role): User
     return $users[$school->id.$role->value] ??= ActsInSchool::userWithRole($school, $role);
 }
 
+/** A user of $school holding $permission (ScreenPermissions::holderOf), made once per role or permission. */
+function screenHolder(School $school, string $permission): User
+{
+    /** @var array<string, User> $users */
+    static $users = [];
+
+    $role = ScreenPermissions::roleWithOrNull($permission);
+    if ($role !== null) {
+        return screenUser($school, $role);
+    }
+    ActsInSchool::none();
+
+    return $users[$school->id.$permission] ??= ScreenPermissions::holderOf($school, $permission);
+}
+
 /** The number of audit events $school has: every write a screen can make is audited. */
 function auditCount(School $school): int
 {
@@ -182,13 +197,15 @@ it('refuses every row action of every kit table to a role that may only view the
                 }
                 foreach (ScreenPermissions::routesOf($table) as $route) {
                     $path = RouteWalker::pathFor($route, $a);
-                    foreach ($viewers as $role) {
+                    // Each route by its own permission: a screen pinned in MULTI_ROUTE_SCREENS has routes of several.
+                    $routeNeeds = (string) RouteWalker::permissionOf($route);
+                    foreach (ScreenPermissions::rolesWithout($routeNeeds) as $role) {
                         $status = RouteWalker::callAs(screenUser($a, $role), $route, $path)->getStatusCode();
                         if ($status !== 403) {
-                            $problems[] = "{$name}: /{$route->uri()} answered {$status} to a {$role->value}, who lacks [{$needs}]";
+                            $problems[] = "{$name}: /{$route->uri()} answered {$status} to a {$role->value}, who lacks [{$routeNeeds}]";
                         }
                     }
-                    $status = RouteWalker::callAs(screenUser($a, ScreenPermissions::roleWith($needs)), $route, $path)->getStatusCode();
+                    $status = RouteWalker::callAs(screenHolder($a, $routeNeeds), $route, $path)->getStatusCode();
                     if ($status !== 200) {
                         $problems[] = "{$name}: /{$route->uri()} answered {$status} to its holder";
                     }
