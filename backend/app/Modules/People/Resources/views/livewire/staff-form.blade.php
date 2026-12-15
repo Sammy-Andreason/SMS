@@ -11,6 +11,13 @@
             <x-ui::field.text name="staffNo" :label="__('people.staff.staff_no')" />
             <x-ui::field.email name="email" :label="__('people.staff.email')" />
             <x-ui::field.phone name="phone" :label="__('people.staff.phone')" :hint="__('people.staff.phone_hint')" />
+            @if ($showCid)
+                <x-ui::field.text name="cid" :label="__('people.staff.cid')" autocomplete="off" />
+            @endif
+            <x-ui::field.select name="employmentType" :label="__('people.staff.employment_type_label')" :options="$employmentTypes" :placeholder="__('people.staff.employment_type_none')" />
+            <x-ui::field.date name="contractEndsOn" :label="__('people.staff.contract_ends_on')" />
+            <x-ui::field.date name="probationEndsOn" :label="__('people.staff.probation_ends_on')" />
+            <x-ui::field.textarea name="qualifications" :label="__('people.staff.qualifications')" :hint="__('people.staff.qualifications_hint')" class="resize-y" />
             <x-ui::field.checkboxes name="roles" :label="__('people.staff.roles')" :options="$roleOptions" />
         </x-ui::form>
     </div>

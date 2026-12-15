@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\People\Livewire\Staff;
 
 use App\Modules\People\Actions\SaveStaff;
+use App\Modules\People\EmploymentType;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Platform\Authorization\Models\SchoolRole;
@@ -20,8 +21,12 @@ use Livewire\Component;
 
 /**
  * `/staff/create` and `/staff/{staff}/edit`: a staff member's name, number, contacts and roles (SaveStaff; the
- * last-admin rule shows under roles; removing your own admin role asks first, O19). Whatever the contacts match
- * elsewhere, this screen answers the same way: it never says whether the person already has a login.
+ * last-admin rule shows under roles; removing your own admin role asks first, O19), and their profile (P2): the
+ * employment type (optional, T6), the contract and probation end dates and the qualifications. Whatever the contacts
+ * match elsewhere, this screen answers the same way: it never says whether the person already has a login.
+ *
+ * The CID is shown and sent only for people.staff.private holders (T5): for anyone else it is never component state
+ * and never sent, so their save leaves it as it is.
  */
 #[Layout('ui::layouts.school')]
 class Form extends Component
@@ -38,6 +43,17 @@ class Form extends Component
     public string $email = '';
 
     public string $phone = '';
+
+    /** Filled and sent only for people.staff.private holders. */
+    public string $cid = '';
+
+    public string $employmentType = '';
+
+    public string $contractEndsOn = '';
+
+    public string $probationEndsOn = '';
+
+    public string $qualifications = '';
 
     /** @var list<string> the ids of the school's roles held (checked by the Action), so a custom role survives a save */
     public array $roles = [];
@@ -56,6 +72,11 @@ class Form extends Component
             $this->staffNo = $staff->staff_no ?? '';
             $this->email = $staff->email ?? '';
             $this->phone = $staff->phone ?? '';
+            $this->cid = $this->may('people.staff.private') ? ($staff->cid ?? '') : '';
+            $this->employmentType = $staff->employment_type->value ?? '';
+            $this->contractEndsOn = $staff->contract_ends_on?->toDateString() ?? '';
+            $this->probationEndsOn = $staff->probation_ends_on?->toDateString() ?? '';
+            $this->qualifications = $staff->qualifications ?? '';
             // Read fresh, by id: a custom role the form sends back is kept by the save.
             /** @var list<string> $held */
             $held = $staff->roles()->pluck('role_id')->all();
@@ -98,13 +119,22 @@ class Form extends Component
         $staff = $this->recordId === null ? null : Staff::query()->whereKey($this->recordId)->firstOrFail();
         $leaving = $this->removesOwnAdminRole();
 
-        $saved = $this->handleFieldErrors(fn (): Staff => app(SaveStaff::class)->handle([
+        $data = [
             'name' => $this->name,
             'staff_no' => $this->staffNo,
             'email' => $this->email,
             'phone' => $this->phone,
+            'employment_type' => $this->employmentType,
+            'contract_ends_on' => $this->contractEndsOn,
+            'probation_ends_on' => $this->probationEndsOn,
+            'qualifications' => $this->qualifications,
             'roles' => $this->roles,
-        ], $staff));
+        ];
+        if ($this->may('people.staff.private')) {
+            $data['cid'] = $this->cid;
+        }
+
+        $saved = $this->handleFieldErrors(fn (): Staff => app(SaveStaff::class)->handle($data, $staff));
 
         if ($saved === null) {
             return;
@@ -134,11 +164,18 @@ class Form extends Component
         // The school's roles by their current names, which are the school's own text (escaped by the view).
         $roles = app(SchoolRoles::class)->all()->mapWithKeys(fn (SchoolRole $role): array => [$role->id => $role->name])->all();
 
+        $types = [];
+        foreach (EmploymentType::cases() as $type) {
+            $types[$type->value] = $type->label();
+        }
+
         $title = $this->recordId === null ? __('people.staff.add') : __('people.staff.edit', ['name' => $this->name]);
 
         return view('people::livewire.staff-form', [
             'title' => $title,
             'roleOptions' => $roles,
+            'employmentTypes' => $types,
+            'showCid' => $this->may('people.staff.private'),
             'backUrl' => route('people.staff', ['school' => app(CurrentSchool::class)->require()]),
         ])->title($title);
     }

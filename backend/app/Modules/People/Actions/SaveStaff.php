@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Actions;
 
+use App\Modules\People\EmploymentType;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
+use App\Modules\People\Support\CidHasher;
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolRoles;
@@ -29,7 +32,13 @@ use Illuminate\Support\Str;
  *  - email: stored lowercase and trimmed; blank means none;
  *  - phone: stored as +975XXXXXXXX (Phone::normalize); blank means none; anything unparseable is refused;
  *  - staff_no: unique within the school; blank means none;
- *  - joined_on: Y-m-d or blank;
+ *  - joined_on, contract_ends_on, probation_ends_on: Y-m-d or blank;
+ *  - cid: free text as a student's (CidHasher::parse), stored encrypted with its blind index and never logged; unique
+ *    among the school's staff; blank clears it. Changing it needs people.staff.private (T5), checked before it is
+ *    looked up, so the refusal never says whether another staff member holds it. With no access bound (console,
+ *    seeders) the check is skipped, as WithinOwnRoles is (T62). The stored CID given again is no change;
+ *  - employment_type: an EmploymentType or its value, or blank (T6);
+ *  - qualifications: free text of at most 2,000 characters, or blank;
  *  - roles: list of the school's roles, each given as its school_roles id, a built-in Role or its key; synced
  *    exactly. A role of another school is not found and refused as invalid. Removing the built-in school admin
  *    role from the school's last active admin is refused (LastSchoolAdmin). A role deleted by a request that
@@ -63,10 +72,15 @@ final readonly class SaveStaff
         try {
             return $this->save($staff, $attributes, $roles);
         } catch (UniqueConstraintViolationException $e) {
-            // Two saves checked the staff number at the same moment and the other one won. The transaction has
-            // rolled back; answer as the check would have.
-            if (str_contains($e->getMessage(), 'staff_no')) {
+            // Two saves checked the staff number or the CID at the same moment and the other one won. The transaction
+            // has rolled back; answer as the check would have. Decided on the index the database named: an insert's
+            // statement lists staff_no and cid_hash both, whichever index refused it (N6).
+            if (Violation::is($e, 'staff_school_id_staff_no_unique')) {
                 throw new FieldError('staff_no', 'people.staff.staff_no_taken');
+            }
+
+            if (Violation::is($e, 'staff_school_id_cid_hash_unique')) {
+                throw new FieldError('cid', 'people.staff.cid_taken');
             }
 
             throw $e;
@@ -82,7 +96,7 @@ final readonly class SaveStaff
     }
 
     /**
-     * @param  array<string, string|null>  $attributes
+     * @param  array<string, mixed>  $attributes
      * @param  list<SchoolRole>|null  $roles
      */
     private function save(Staff $staff, array $attributes, ?array $roles): Staff
@@ -94,6 +108,8 @@ final readonly class SaveStaff
             if ($staff->exists && $roles !== null && ! self::holdsAdmin($roles)) {
                 $this->lastAdmin->assertNotLast($staff);
             }
+
+            $attributes = self::checkCid($staff, $attributes);
 
             $staffNo = $attributes['staff_no'] ?? null;
             if (is_string($staffNo) && Staff::query()->where('staff_no', $staffNo)->whereKeyNot($staff->getKey())->exists()) {
@@ -119,7 +135,7 @@ final readonly class SaveStaff
      * The roles given or taken must be within the actor's own; so must every role of an existing record whose email
      * or phone changes, so nobody is bound to a stronger record by IdentityBinder::contactChanged.
      *
-     * @param  array<string, string|null>  $attributes
+     * @param  array<string, mixed>  $attributes
      * @param  list<SchoolRole>|null  $roles
      */
     private function assertWithinOwnRoles(Staff $staff, array $attributes, ?array $roles): void
@@ -141,6 +157,39 @@ final readonly class SaveStaff
         if ($contactChanges) {
             $this->withinOwnRoles->assertMayChangeContact($staff, $roles ?? []);
         }
+    }
+
+    /**
+     * The attributes with the CID left out when it is no change (the stored one again, re-encrypted, would audit a
+     * change; blank when there is none). A change needs people.staff.private, refused before the CID is looked up; then
+     * a CID another staff member of the school holds is refused.
+     *
+     * @param  array<string, mixed>  $attributes
+     * @return array<string, mixed>
+     */
+    private static function checkCid(Staff $staff, array $attributes): array
+    {
+        if (! array_key_exists('cid', $attributes)) {
+            return $attributes;
+        }
+
+        $cid = $attributes['cid'];
+        if (is_string($cid) ? $staff->cidIs($cid) : $staff->cid_hash === null) {
+            unset($attributes['cid']);
+
+            return $attributes;
+        }
+
+        $access = AccessContext::current();
+        if ($access !== null && ! $access->can('people.staff.private')) {
+            throw new FieldError('cid', 'people.staff.cid_not_allowed');
+        }
+
+        if (is_string($cid) && $staff->cidTakenByAnother($cid)) {
+            throw new FieldError('cid', 'people.staff.cid_taken');
+        }
+
+        return $attributes;
     }
 
     /**
@@ -188,7 +237,7 @@ final readonly class SaveStaff
 
     /**
      * @param  array<string, mixed>  $data
-     * @return array<string, string|null>
+     * @return array<string, mixed>
      */
     private static function attributes(array $data, bool $exists): array
     {
@@ -213,6 +262,29 @@ final readonly class SaveStaff
 
         if (array_key_exists('joined_on', $data)) {
             $attributes['joined_on'] = FieldInput::date($data['joined_on'], new FieldError('joined_on', 'people.staff.joined_on_invalid'));
+        }
+
+        if (array_key_exists('cid', $data)) {
+            $attributes['cid'] = CidHasher::parse($data['cid'], new FieldError('cid', 'people.staff.cid_invalid'));
+        }
+
+        if (array_key_exists('employment_type', $data)) {
+            $type = $data['employment_type'];
+            $attributes['employment_type'] = $type === null || $type === ''
+                ? null
+                : FieldInput::enum($type, EmploymentType::class, new FieldError('employment_type', 'people.staff.employment_type_invalid'));
+        }
+
+        if (array_key_exists('contract_ends_on', $data)) {
+            $attributes['contract_ends_on'] = FieldInput::date($data['contract_ends_on'], new FieldError('contract_ends_on', 'people.staff.contract_ends_on_invalid'));
+        }
+
+        if (array_key_exists('probation_ends_on', $data)) {
+            $attributes['probation_ends_on'] = FieldInput::date($data['probation_ends_on'], new FieldError('probation_ends_on', 'people.staff.probation_ends_on_invalid'));
+        }
+
+        if (array_key_exists('qualifications', $data)) {
+            $attributes['qualifications'] = FieldInput::text($data['qualifications'], new FieldError('qualifications', 'people.staff.qualifications_invalid'), FieldInput::MAX_LONG_TEXT);
         }
 
         return $attributes;

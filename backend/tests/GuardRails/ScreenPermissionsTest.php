@@ -45,6 +45,7 @@ use App\Modules\Payables\Livewire\Suppliers\Form as SupplierForm;
 use App\Modules\People\Livewire\GuardiansWithoutEmail;
 use App\Modules\People\Livewire\Staff\Form as StaffForm;
 use App\Modules\People\Livewire\Staff\Index as StaffIndex;
+use App\Modules\People\Livewire\Staff\Show as StaffShow;
 use App\Modules\People\Livewire\Students\ChangeSection as ChangeSectionForm;
 use App\Modules\People\Livewire\Students\Create as StudentCreate;
 use App\Modules\People\Livewire\Students\Edit as StudentEdit;
@@ -53,6 +54,7 @@ use App\Modules\People\Livewire\Students\Index as StudentIndex;
 use App\Modules\People\Livewire\Students\MarkLeft as MarkLeftForm;
 use App\Modules\People\Livewire\Students\Promote as PromoteForm;
 use App\Modules\People\Livewire\Students\Readmit as ReadmitForm;
+use App\Modules\People\Models\Staff as StaffRecord;
 use App\Modules\School\Livewire\AcademicYears\Form as YearForm;
 use App\Modules\School\Livewire\AcademicYears\Index as YearIndex;
 use App\Modules\School\Livewire\Calendar\Index as SchoolCalendarIndex;
@@ -428,6 +430,29 @@ it('refuses the parents with no email list, route and mount, to every role witho
         $mounted = Livewire::test(GuardiansWithoutEmail::class)->assertOk();
         ActsInSchool::signedIn($a, $outsider);
         $mounted->call('nextPage')->assertForbidden();
+        ActsInSchool::none();
+    }
+});
+
+it('refuses the staff page, route and mount, to every role without people.staff.view', function (): void {
+    // A read-only page in its own view (P2), neither a kit table nor a form: pinned here. Refused on mount, and on a
+    // later request too (the access is resolved per request).
+    [$a] = twoSchools();
+    $admin = screenUser($a, Role::SchoolAdmin);
+    $staff = RouteWalker::makeIn($a, StaffRecord::class);
+    $outsiders = array_map(fn (Role $role): User => screenUser($a, $role), ScreenPermissions::rolesWithout('people.staff.view'));
+
+    expect(ScreenPermissions::routePermission(StaffShow::class))->toBe('people.staff.view')
+        ->and($outsiders)->not->toBeEmpty();
+
+    foreach ($outsiders as $outsider) {
+        ActsInSchool::signedIn($a, $outsider);
+        Livewire::test(StaffShow::class, ['staff' => $staff])->assertForbidden();
+
+        ActsInSchool::signedIn($a, $admin);
+        $mounted = Livewire::test(StaffShow::class, ['staff' => $staff])->assertOk();
+        ActsInSchool::signedIn($a, $outsider);
+        $mounted->call('$refresh')->assertForbidden();
         ActsInSchool::none();
     }
 });

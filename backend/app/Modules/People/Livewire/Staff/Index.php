@@ -45,13 +45,13 @@ class Index extends Component
     protected function columns(): array
     {
         $school = app(CurrentSchool::class)->require();
-        $canEdit = $this->may('people.staff.manage');
         // Where each role comes in the form's order, so every row lists its roles the same way.
         $position = $this->schoolRoles()->values()->mapWithKeys(fn (SchoolRole $role, int $at): array => [$role->id => $at])->all();
 
         return [
             Column::make('name', 'people.staff.name')->sortable()->searchable()
-                ->link(fn (Staff $row): ?string => $canEdit ? route('people.staff.edit', ['school' => $school, 'staff' => $row]) : null),
+                // The staff page, for every viewer; it carries Edit for a manager (P2).
+                ->link(fn (Staff $row): string => route('people.staff.show', ['school' => $school, 'staff' => $row])),
             // staff_no, email and phone are nullable: searchable, not sortable (cursor paging needs NOT NULL).
             Column::make('staff_no', 'people.staff.staff_no')->searchable(),
             Column::make('email', 'people.staff.email')->searchable(),

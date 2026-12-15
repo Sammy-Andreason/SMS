@@ -12,6 +12,8 @@ use Illuminate\Support\Facades\Route;
 
 Route::livewire('/staff', Staff\Index::class)->middleware('can:people.staff.view')->name('people.staff');
 Route::livewire('/staff/create', Staff\Form::class)->middleware('can:people.staff.manage')->name('people.staff.create');
+// After /staff/create, which it would otherwise take for a staff member.
+Route::livewire('/staff/{staff}', Staff\Show::class)->middleware('can:people.staff.view')->name('people.staff.show');
 Route::livewire('/staff/{staff}/edit', Staff\Form::class)->middleware('can:people.staff.manage')->name('people.staff.edit');
 
 Route::livewire('/students', Students\Index::class)->middleware('can:people.student.view')->name('people.students');

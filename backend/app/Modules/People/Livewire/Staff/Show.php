@@ -1,0 +1,145 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\People\Livewire\Staff;
+
+use App\Modules\People\Models\Staff;
+use App\Modules\People\Models\StaffRole;
+use App\Platform\Authorization\Models\SchoolRole;
+use App\Platform\Authorization\SchoolRoles;
+use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\SchoolClock;
+use App\Platform\Ui\Forms\RequiresPermission;
+use Carbon\CarbonImmutable;
+use Illuminate\Contracts\View\View;
+use Illuminate\Support\Carbon;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Component;
+
+/**
+ * `/staff/{staff}`: a staff member's record to read, for anyone who may view staff (a manager also gets Edit).
+ * Details (staff number, contacts, roles, employment type, joined, the contract and probation end with "in N days"
+ * within 30 days of it, ruling T64) and Qualifications. The CID shows in full only to people.staff.private holders;
+ * others see the mask and its last four characters (T5), or the mask alone for a CID of four or fewer (T63). Nothing
+ * private is component state: each render reads the record.
+ *
+ * People is core and names no feature module's route, so there is no link to Leave here (T54).
+ */
+#[Layout('ui::layouts.school')]
+class Show extends Component
+{
+    use RequiresPermission;
+
+    /** The mask shown before a CID's last four characters. */
+    public const string MASK = '•••••••';
+
+    /** An end date this many days away or fewer shows how many days are left. */
+    public const int SOON_DAYS = 30;
+
+    #[Locked]
+    public string $recordId = '';
+
+    /** This request's staff row (not state: private). */
+    private ?Staff $loaded = null;
+
+    public function boot(): void
+    {
+        // Every request, not only the first: the access is resolved per request.
+        $this->requirePermission('people.staff.view');
+    }
+
+    public function mount(Staff $staff): void
+    {
+        $this->recordId = $staff->id;
+        $this->loaded = $staff;
+    }
+
+    /**
+     * The CID as the viewer may see it: in full to a people.staff.private holder, else masked; null when none.
+     */
+    public static function shownCid(?string $cid, bool $private): ?string
+    {
+        if ($cid === null || $cid === '') {
+            return null;
+        }
+
+        if ($private) {
+            return $cid;
+        }
+
+        return mb_strlen($cid) > 4 ? self::MASK.mb_substr($cid, -4) : self::MASK;
+    }
+
+    /**
+     * An end date as shown: the date, and how far away it is when that is today or within SOON_DAYS days.
+     */
+    public static function shownEnd(Carbon $endsOn, CarbonImmutable $today): string
+    {
+        $date = $endsOn->toDateString();
+        // From the two dates as written, each at midnight UTC: whole days, whatever the zones.
+        $days = (int) CarbonImmutable::parse($today->toDateString(), 'UTC')->diffInDays(CarbonImmutable::parse($date, 'UTC'), false);
+
+        if ($days < 0 || $days > self::SOON_DAYS) {
+            return $date;
+        }
+
+        return (string) __('people.staff.ends_on_soon', ['date' => $date, 'when' => trans_choice('people.staff.ends_in', $days, ['days' => $days])]);
+    }
+
+    /**
+     * The Details rows with a value, by label.
+     *
+     * @return list<array{label: string, value: string}>
+     */
+    private function details(Staff $staff): array
+    {
+        $today = app(SchoolClock::class)->today();
+        // Where each role comes in the school's order, as the staff list shows them.
+        $position = app(SchoolRoles::class)->all()->values()->mapWithKeys(fn (SchoolRole $role, int $at): array => [$role->id => $at])->all();
+        $roles = $staff->roles()->with('schoolRole')->get()
+            ->sortBy(fn (StaffRole $held): int => $position[$held->role_id] ?? PHP_INT_MAX)
+            ->map(fn (StaffRole $held): string => $held->schoolRole->name ?? '')
+            ->implode(', ');
+
+        $rows = [
+            'people.staff.staff_no' => $staff->staff_no,
+            'people.staff.cid' => self::shownCid($staff->cid, $this->may('people.staff.private')),
+            'people.staff.email' => $staff->email,
+            'people.staff.phone' => $staff->phone,
+            'people.staff.roles' => $roles,
+            'people.staff.employment_type_label' => $staff->employment_type?->label(),
+            'people.staff.joined_on' => $staff->joined_on?->toDateString(),
+            'people.staff.contract_ends_on' => $staff->contract_ends_on === null ? null : self::shownEnd($staff->contract_ends_on, $today),
+            'people.staff.probation_ends_on' => $staff->probation_ends_on === null ? null : self::shownEnd($staff->probation_ends_on, $today),
+        ];
+
+        $shown = [];
+        foreach ($rows as $label => $value) {
+            if ($value !== null && $value !== '') {
+                $shown[] = ['label' => (string) __($label), 'value' => $value];
+            }
+        }
+
+        return $shown;
+    }
+
+    private function record(): Staff
+    {
+        return $this->loaded ??= Staff::query()->whereKey($this->recordId)->firstOrFail();
+    }
+
+    public function render(): View
+    {
+        $staff = $this->record();
+        $school = app(CurrentSchool::class)->require();
+
+        return view('people::livewire.staff-show', [
+            'staff' => $staff,
+            'details' => $this->details($staff),
+            'editUrl' => $this->may('people.staff.manage') ? route('people.staff.edit', ['school' => $school, 'staff' => $staff]) : null,
+            'backUrl' => route('people.staff', ['school' => $school]),
+        ])->title($staff->name);
+    }
+}
