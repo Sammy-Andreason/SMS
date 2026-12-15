@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\ApplyChartTemplate;
+use App\Modules\Ledger\Actions\PostOpeningJournal;
+use App\Modules\Ledger\Actions\SaveOpeningFigures;
 use App\Modules\Ledger\Actions\SetMapping;
 use App\Modules\Ledger\Actions\SubmitJournalDraft;
 use App\Modules\Ledger\Contracts\AccountType;
@@ -13,10 +15,13 @@ use App\Modules\Ledger\Contracts\PostingKind;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Livewire\Mappings;
 use App\Modules\Ledger\Models\AccountMapping;
+use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\Ledger\Queries\OpeningReads;
 use App\Modules\Ledger\Support\SecurityDepositsAccount;
 use App\Modules\People\Models\Student;
 use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Money\Money;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
@@ -305,6 +310,85 @@ it('gives a school whose 2400 has lines its own account 2410 through ledger:secu
         ->and(inSchool($b, fn (): int => LedgerAccount::query()->where('code', '2410')->count()))->toBe(0);
 });
 
+it('leaves alone a 2400 another mapping points at, and the command gives that school an account of its own', function (): void {
+    [$a] = twoSchools();
+    sdOldBooks($a);
+    // Tax withheld re-pointed at 2400 before any line: converting it would make every bill with tax fail (review F1).
+    AccountMapping::query()->where('mapping_key', 'payables.tax_withheld')->sole()->forceFill(['account_id' => LedgerChart::account('2400')->id])->save();
+    $before = sdChart();
+
+    expect(sdConvert())->toBe(SecurityDepositsAccount::MAPPED_ELSEWHERE)
+        ->and(sdChart())->toBe($before);
+    ActsInSchool::none();
+
+    sdCommand($a)
+        ->expectsOutputToContain(__('ledger.security_deposits.separate', ['school' => $a->slug, 'account' => '2410 Security deposits held']))
+        ->assertExitCode(0);
+    inSchool($a, function (): void {
+        expect(sdMapped('fees.deposit'))->toBe('2410')
+            ->and(sdMapped('payables.tax_withheld'))->toBe('2400')
+            ->and(LedgerChart::account('2400')->is_control)->toBeFalse();
+    });
+});
+
+it('does not take a fees.deposit that shares its account with another key as done, and the command says so', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    // Written past SetMapping (which refuses it): fees.advance on the deposits account.
+    AccountMapping::query()->where('mapping_key', 'fees.advance')->sole()->forceFill(['account_id' => LedgerChart::account('2400')->id])->save();
+    $before = sdChart();
+
+    expect(sdConvert())->toBe(SecurityDepositsAccount::HELD_SHARED)
+        ->and(sdChart())->toBe($before);
+    ActsInSchool::none();
+
+    sdCommand($a)
+        ->expectsOutputToContain(__('ledger.security_deposits.left_alone', ['school' => $a->slug, 'reason' => SecurityDepositsAccount::HELD_SHARED]))
+        ->assertExitCode(1);
+    expect(inSchool($a, fn (): array => sdChart()))->toBe($before);
+});
+
+it('gives a school with no 2400, or a 2400 that is no plain liability, an account of its own through the command', function (): void {
+    [$a, $b] = twoSchools();
+
+    sdOldBooks($a);
+    LedgerChart::account('2400')->forceFill(['code' => '2401'])->save();
+    expect(sdConvert())->toBe(SecurityDepositsAccount::NO_2400);
+    ActsInSchool::none();
+    sdCommand($a)
+        ->expectsOutputToContain(__('ledger.security_deposits.separate', ['school' => $a->slug, 'account' => '2410 Security deposits held']))
+        ->assertExitCode(0);
+    expect(inSchool($a, fn (): ?string => sdMapped('fees.deposit')))->toBe('2410');
+
+    sdOldBooks($b);
+    LedgerChart::account('2400')->forceFill(['archived_at' => now()])->save();
+    expect(sdConvert())->toBe(SecurityDepositsAccount::NOT_A_PLAIN_LIABILITY);
+    ActsInSchool::none();
+    sdCommand($b)
+        ->expectsOutputToContain(__('ledger.security_deposits.separate', ['school' => $b->slug, 'account' => '2410 Security deposits held']))
+        ->assertExitCode(0);
+    expect(inSchool($b, fn (): ?string => sdMapped('fees.deposit')))->toBe('2410');
+});
+
+it('converts a 2400 with an opening figure typed but not posted; the opening journal then leaves 2400 out and still balances (R81)', function (): void {
+    [$a] = twoSchools();
+    sdOldBooks($a);
+    app(SaveOpeningFigures::class)->handle([
+        ['account_id' => LedgerChart::account('1100')->id, 'side' => Side::Debit, 'amount' => Money::ngultrum(5_000)],
+        ['account_id' => LedgerChart::account('2400')->id, 'side' => Side::Credit, 'amount' => Money::ngultrum(5_000)],
+    ]);
+
+    expect(sdConvert())->toBeNull()
+        ->and(LedgerChart::account('2400')->is_control)->toBeTrue();
+
+    $journal = app(PostOpeningJournal::class)->handle();
+    $lines = JournalLine::query()->where('journal_id', $journal->id)->with('account:id,code')->get();
+    expect($lines->sum(fn (JournalLine $line): int => $line->debit_amount->chhetrum))->toBe($lines->sum(fn (JournalLine $line): int => $line->credit_amount->chhetrum))
+        ->and($lines->map(fn (JournalLine $line): string => $line->account->code ?? '')->sort()->values()->all())->toBe(['1100', '3900'])
+        // 2400 is only compared now, and the per-student deposits are still to come: the opening is not settled.
+        ->and(OpeningReads::settled())->toBeFalse();
+});
+
 it('still answers has_lines after the lines on 2400 are reversed: a reversal adds lines', function (): void {
     [$a] = twoSchools();
     sdOldBooks($a);
@@ -347,13 +431,44 @@ it('offers both keys on the Mappings screen, each only with accounts of its kind
     $screen = Livewire::test(Mappings::class);
     $screen->assertSeeInOrder([__('ledger.mapping_key.fees.deposit'), '2400 Security deposits held', __('ledger.mapping_key.fees.deposit_kept'), '4295 Deposits kept for damages']);
 
-    // A student liability with no system key: 2100 Fees received in advance fits too (by kind; ruling R79).
+    // A student liability with no system key that no other per-party key points at: 2100 Fees received in advance fits
+    // by kind, but fees.advance holds it, so it is not offered (R79, the controller's C-6; ruling R85).
     $screen->call('change', 'fees.deposit')->assertSet('changing', 'fees.deposit');
-    expect($codes($screen->viewData('options')))->toBe(['2100', '2400']);
+    expect($codes($screen->viewData('options')))->toBe(['2400']);
+    $screen->call('change', 'fees.advance')->assertSet('changing', 'fees.advance');
+    expect($codes($screen->viewData('options')))->toBe(['2100']);
 
     // An income account with no system key: never a fee head's income account or the concessions account.
     $screen->call('change', 'fees.deposit_kept')->assertSet('changing', 'fees.deposit_kept');
     expect($codes($screen->viewData('options')))->toBe(['4210', '4220', '4290', '4295']);
+});
+
+it('never points two per-student mappings at one account: deposits onto the advance account, advance onto the deposits account', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    $advance = LedgerChart::account('2100')->id;
+    $held = LedgerChart::account('2400')->id;
+
+    // Each would mix two per-student balances in one control account and break both ties (R79, C-6).
+    expect(refusedWith(fn () => app(SetMapping::class)->handle('fees.deposit', $advance)))->toBe('account|ledger.mapping.account_shared')
+        ->and(refusedWith(fn () => app(SetMapping::class)->handle('fees.advance', $held)))->toBe('account|ledger.mapping.account_shared')
+        ->and(__('ledger.mapping.account_shared', ['key' => __('ledger.mapping_key.fees.advance')]))->toContain('Fees paid in advance')
+        ->and(sdMapped('fees.deposit'))->toBe('2400')
+        ->and(sdMapped('fees.advance'))->toBe('2100');
+
+    // Saving a mapping unchanged still works, and so does a move onto an account no other per-student key holds.
+    expect(app(SetMapping::class)->handle('fees.deposit', $held)->account_id)->toBe($held)
+        ->and(app(SetMapping::class)->handle('fees.advance', $advance)->account_id)->toBe($advance);
+    $spare = LedgerAccount::query()->create(['code' => '2410', 'name' => 'Security deposits, second account', 'type' => AccountType::Liability, 'is_postable' => true, 'is_control' => true, 'party_kind' => PartyKind::Student, 'cash_flow_activity' => CashFlowActivity::Operating]);
+    expect(app(SetMapping::class)->handle('fees.deposit', $spare->id)->account_id)->toBe($spare->id)
+        // Its old account free again, the advance may now go there.
+        ->and(app(SetMapping::class)->handle('fees.advance', $held)->account_id)->toBe($held);
+
+    // The screen says it on the account field.
+    $screen = Livewire::test(Mappings::class)->call('change', 'fees.deposit')->set('account', $held);
+    $screen->call('save');
+    $screen->assertHasErrors('account');
+    $screen->assertSee(__('ledger.mapping.account_shared', ['key' => __('ledger.mapping_key.fees.advance')]));
 });
 
 it('never lets a manual journal post to 2400 without a student once it is a control account', function (): void {

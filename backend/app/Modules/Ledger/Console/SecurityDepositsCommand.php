@@ -10,9 +10,10 @@ use App\Platform\Tenancy\Models\School;
 
 /**
  * `ledger:security-deposits --school=<slug>`: gives a school its account for the students' security deposits (pilot
- * plan B2.1). Converts its 2400 as the migration does (SecurityDepositsAccount::convert()); where 2400 already has
- * entries, which the migration leaves alone, adds an account of the school's own instead (addSeparate()). Prints
- * what it did; a school left alone for any other reason exits non-zero. Safe to run again.
+ * plan B2.1). Converts its 2400 as the migration does (SecurityDepositsAccount::convert()); where it cannot (no 2400,
+ * a 2400 that is no plain liability or another mapping key's, or one with entries: SEPARATE_WHEN), adds an account of
+ * the school's own instead (addSeparate()). Prints what it did; a school left alone for any other reason (no chart, a
+ * fees.deposit sharing its account with another key) exits non-zero. Safe to run again.
  */
 final class SecurityDepositsCommand extends SchoolCommand
 {
@@ -25,7 +26,7 @@ final class SecurityDepositsCommand extends SchoolCommand
         $deposits = app(SecurityDepositsAccount::class);
         $reason = $deposits->convert();
 
-        if ($reason === SecurityDepositsAccount::HAS_LINES) {
+        if (in_array($reason, SecurityDepositsAccount::SEPARATE_WHEN, true)) {
             $this->components->info(__('ledger.security_deposits.separate', ['school' => $school->slug, 'account' => $deposits->addSeparate()->label()]));
         } elseif ($reason !== null) {
             $this->components->error(__('ledger.security_deposits.left_alone', ['school' => $school->slug, 'reason' => $reason]));

@@ -40,6 +40,15 @@ final readonly class SecurityDepositsAccount
 
     public const string HAS_LINES = 'has_lines';
 
+    /** 2400 is what another mapping key points at already (review F1): made a student control account, it would break that key's postings. */
+    public const string MAPPED_ELSEWHERE = 'mapped_elsewhere';
+
+    /** The school's `fees.deposit` shares its account with another mapping key (review F2 b): not done, and left for the accountant to correct. */
+    public const string HELD_SHARED = 'held_shared';
+
+    /** The reasons convert() answers for which the school gets an account of its own instead (addSeparate(), review F2 c). */
+    public const array SEPARATE_WHEN = [self::NO_2400, self::NOT_A_PLAIN_LIABILITY, self::MAPPED_ELSEWHERE, self::HAS_LINES];
+
     /** Why ensureKeptAccount() added no account. */
     public const string NO_KEPT_GROUP = 'no_4200_group';
 
@@ -61,9 +70,11 @@ final readonly class SecurityDepositsAccount
     /**
      * Makes the school's 2400 the students' security deposits: a student control account (named "Security deposits
      * held" while it still has the template's old name), `fees.deposit` on it, and the kept account. Null when done,
-     * or done already; otherwise why it left the school alone, changing nothing: no chart, no 2400, a 2400 that is
-     * not a plain postable liability (archived, a group, another type, or carrying a party or system key already),
-     * or a 2400 with journal lines (the account trigger refuses the change, and a reversal adds lines, R24).
+     * or done already (a `fees.deposit` on an account no other mapping key points at); otherwise why it left the school
+     * alone, changing nothing: its `fees.deposit` shares its account with another key, no chart, no 2400, a 2400 that
+     * is not a plain postable liability (archived, a group, another type, or carrying a party or system key already),
+     * a 2400 another mapping key points at, or a 2400 with journal lines (the account trigger refuses the change, and a
+     * reversal adds lines, R24).
      */
     public function convert(): ?string
     {
@@ -72,7 +83,11 @@ final readonly class SecurityDepositsAccount
         return Transactions::run(function (): ?string {
             $account = LedgerAccount::query()->where('code', self::CODE)->lockForUpdate()->first();
 
-            if ($this->held() !== null) {
+            $held = $this->held();
+            if ($held !== null) {
+                if (self::mappedByAnotherKey($held->id)) {
+                    return self::HELD_SHARED;
+                }
                 $this->ensureKeptAccount();
 
                 return null;
@@ -85,6 +100,10 @@ final readonly class SecurityDepositsAccount
             if ($account->archived_at !== null || ! $account->is_postable || $account->type !== AccountType::Liability
                 || $account->is_control || $account->party_kind !== null || $account->system_key !== null || $account->money_kind !== null) {
                 return self::NOT_A_PLAIN_LIABILITY;
+            }
+
+            if (self::mappedByAnotherKey($account->id)) {
+                return self::MAPPED_ELSEWHERE;
             }
 
             if ($this->lines->usesAccount($account->id)) {
@@ -106,7 +125,8 @@ final readonly class SecurityDepositsAccount
     }
 
     /**
-     * For a school whose 2400 has lines (convert() answered has_lines): an account of its own, "Security deposits
+     * For a school convert() cannot convert but that has a chart (SEPARATE_WHEN: no 2400, one that is no plain liability
+     * or another key's, or one with lines): an account of its own, "Security deposits
      * held", a postable student control liability at the first free code of 2410 to 2499, with `fees.deposit` on it
      * and the kept account. 2400 and its figure are not touched. A school that has `fees.deposit` already gets the
      * account it points at, unchanged. None of the codes free: `account`, `ledger.security_deposits.no_free_code`.
@@ -200,6 +220,12 @@ final readonly class SecurityDepositsAccount
         Log::warning('ledger.security_deposits.no_kept_account', ['school' => $this->current->require()->slug, 'reason' => $reason]);
 
         return null;
+    }
+
+    /** Whether a mapping key other than `fees.deposit` points at $accountId. */
+    private static function mappedByAnotherKey(string $accountId): bool
+    {
+        return AccountMapping::query()->where('account_id', $accountId)->where('mapping_key', '<>', self::HELD)->exists();
     }
 
     /** The first code from $from to $to that no account of the school has, archived or not. */

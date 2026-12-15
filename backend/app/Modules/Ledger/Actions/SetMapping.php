@@ -28,11 +28,16 @@ use Illuminate\Support\Str;
  *   `banking.interest` at a fee head's income account).
  * - Refused once the account it points at now has journal lines (`account`, `ledger.mapping.in_use`), checked here
  *   before the database's own guard (ledger_account_mappings_posted).
+ * - A key whose account carries a party kind (a control account kept per student or per supplier: `fees.receivable`,
+ *   `fees.advance`, `fees.deposit`, `payables.payable`) never points at an account another such key points at,
+ *   whether or not that account has lines (`account`, `ledger.mapping.account_shared`, naming the other key): two
+ *   per-party balances in one control account would break both ties (pilot plan R79, C-6; ruling R85).
  *
  * The mapping row is locked FOR UPDATE; then the two accounts in id order (so two re-mappings that swap accounts
  * cannot deadlock): the current one FOR UPDATE, before its lines are looked for (a posting in flight holds it FOR
- * SHARE, so its lines are seen), and the new one FOR SHARE, so an archive cannot cross the change. Setting a key to
- * the account it has already changes nothing.
+ * SHARE, so its lines are seen), and the new one FOR SHARE, so an archive cannot cross the change; FOR UPDATE for a
+ * per-party key, so two such keys moved onto one account at once queue there and the second sees the first. Setting
+ * a key to the account it has already changes nothing.
  */
 final class SetMapping
 {
@@ -62,6 +67,8 @@ final class SetMapping
             foreach ($ids as $id) {
                 if ($id === $current) {
                     LedgerAccount::query()->lockForUpdate()->findOrFail($id);
+                } elseif ($partyKind !== null) {
+                    $account = LedgerAccount::query()->lockForUpdate()->find($id);
                 } else {
                     $account = LedgerAccount::query()->sharedLock()->find($id);
                 }
@@ -73,6 +80,11 @@ final class SetMapping
 
             if ($account === null || ! self::fits($account, $type, $partyKind, $systemKey)) {
                 throw new FieldError('account', 'ledger.mapping.account_invalid');
+            }
+
+            $other = $partyKind === null ? null : self::sharedWith($mappingKey, $account->id);
+            if ($other !== null) {
+                throw new FieldError('account', 'ledger.mapping.account_shared', ['key' => __('ledger.mapping_key.'.$other)]);
             }
 
             $mapping ??= new AccountMapping(['mapping_key' => $mappingKey]);
@@ -91,6 +103,19 @@ final class SetMapping
     {
         return $account->archived_at === null && $account->is_postable && $account->type === $type && $account->party_kind === $partyKind
             && ($account->system_key === null || $account->system_key === $systemKey);
+    }
+
+    /**
+     * The other per-party key (one whose template account has a party kind) that points at $accountId in the current
+     * school, or null: what a per-party key $mappingKey may not share (handle(); Mappings leaves such accounts out).
+     */
+    public static function sharedWith(string $mappingKey, string $accountId): ?string
+    {
+        $perParty = array_keys(array_filter(self::keys(), fn (array $key): bool => $key[1] !== null));
+        $other = AccountMapping::query()->where('account_id', $accountId)->where('mapping_key', '<>', $mappingKey)
+            ->whereIn('mapping_key', $perParty)->orderBy('mapping_key')->value('mapping_key');
+
+        return is_string($other) ? $other : null;
     }
 
     /**
