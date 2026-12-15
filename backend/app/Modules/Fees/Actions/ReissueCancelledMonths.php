@@ -101,8 +101,8 @@ final readonly class ReissueCancelledMonths
             foreach (FeeCharge::query()->whereIn('id', $marks->pluck('fee_charge_id'))->with('head')->orderBy('covers_from')->orderBy('id')->get() as $charge) {
                 $first = $marks->where('fee_charge_id', $charge->id)->map(fn (FeeChargeAdjustment $mark): CarbonImmutable => CalendarDay::of($mark->leaving_from ?? $back))->min();
                 $awayFrom = $first instanceof CarbonImmutable && $first->lessThan($back) ? $first : null;
-                $steps = LeaverSettlement::reissue(ChargeFactsReader::facts($charge), ChargeFactsReader::issuedConcessions($charge), $awayFrom, $back);
                 $reversed = Money::sum($marks->where('fee_charge_id', $charge->id)->map(fn (FeeChargeAdjustment $mark): Money => $mark->amount)->values()->all());
+                $steps = LeaverSettlement::reissue(ChargeFactsReader::facts($charge), ChargeFactsReader::issuedConcessions($charge), $awayFrom, $back, $reversed);
                 $this->cancel->rework($charge, $steps, $reason, $userId, $awayFrom === null ? null : [$awayFrom, $back->subMonth()], $reversed);
                 $away += $awayFrom === null ? 0 : 1;
             }

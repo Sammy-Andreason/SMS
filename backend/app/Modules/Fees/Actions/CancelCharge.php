@@ -207,7 +207,8 @@ final readonly class CancelCharge
      * locks and $on's month: the concessions reversed, the months away cancelled again (P4, marked $leaving: from the
      * first month away to the last), the concessions written again. Nothing is released. fees.charge.adjust or
      * fees.cancellation.approve, as apply(). The months away cancelled again are never more than what the re-issue
-     * reversed of the charge, $reversed (re-review concern b: so it needs no request of its own): a LogicException.
+     * reversed of the charge, $reversed (re-review concern b: so it needs no request of its own; LeaverSettlement::reissue()
+     * keeps within it, seed 252): a LogicException.
      *
      * @param  list<CancellationStep>  $steps
      * @param  array{0: CarbonImmutable, 1?: CarbonImmutable}|null  $leaving

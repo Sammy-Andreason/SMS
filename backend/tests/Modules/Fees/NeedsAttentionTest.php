@@ -14,6 +14,7 @@ use App\Modules\Fees\Actions\ReleaseAllocation;
 use App\Modules\Fees\Actions\SetFeePlan;
 use App\Modules\Fees\Actions\SettleAwayMonths;
 use App\Modules\Fees\Actions\SettleLeaver;
+use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Actions\VoidRefund;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\Calculation\CancellationStep;
@@ -410,6 +411,41 @@ it('re-issues no more than it reversed when the month at the settlement\'s mark 
         ->and($away->amount->compare($reversed))->toBeLessThanOrEqual(0)
         ->and(Outstanding::ofCharge($half)->format())->toBe('Nu. 0.00');
 });
+
+it('re-issues no more than the settlement took after the money paid then was taken back before the return (money property seed 252)', function (string $how): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
+    // As above: Nu. 30,000 cancelled by hand, Nu. 35,000 paid, left on 10 April; the settlement takes what is owed, Nu.
+    // 19,000, and the principal approves it. Before she comes back the payment is voided, or its allocation released
+    // to advance: nothing is paid on the half-year now.
+    app(SetFeePlan::class)->handle($pema, FeePlan::HalfYearly, CarbonImmutable::parse('2026-03-01'));
+    $half = FeeCancellations::chargeFor($pema, '2026-03-01');
+    app(CancelCharge::class)->handle($half, Money::ngultrum(30_000), null, 'Overcharged');
+    $payment = FeePayments::record([[$pema->student_id, 35_000]]);
+    $fe = FeeEnrolment::query()->where('enrolment_id', $pema->id)->sole();
+    $student = Student::query()->findOrFail($pema->student_id);
+    app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-04-10'], $student);
+    app(SettleLeaver::class)->handle($fe, 'Left');
+    foreach (FeeAdjustmentRequest::query()->where('status', 'submitted')->get() as $request) {
+        FeeCancellations::approve($school, $request, $principal, $accountant);
+    }
+    $reversed = FeeChargeAdjustment::query()->where('fee_charge_id', $half->id)->whereNotNull('leaving_from')->sole()->amount;
+    if ($how === 'void') {
+        app(VoidPayment::class)->handle($payment, 'The transfer was reversed');
+    } else {
+        app(ReleaseAllocation::class)->handle(FeeAllocation::query()->where('fee_charge_id', $half->id)->sole(), 'Moved to advance');
+    }
+    app(ReadmitStudent::class)->handle($student->refresh(), naSection($pema), CarbonImmutable::parse('2026-07-06'));
+
+    // Back in July: May and June would price at Nu. 26,000 now nothing is paid, but the re-issue reversed only the Nu.
+    // 19,000 the principal approved, and cancels no more than that (the second half-year's mark is reversed too). The
+    // half-year owes the rest: Nu. 35,000.
+    expect(app(ReissueCancelledMonths::class)->handle($fe, CarbonImmutable::parse('2026-07-01'), 'Back from 6 July'))->toBe(2);
+    $away = FeeChargeAdjustment::query()->whereNotNull('leaving_to')->where('fee_charge_id', $half->id)->sole();
+    expect($reversed->format())->toBe('Nu. 19,000.00')
+        ->and([$away->amount->format(), $away->leaving_from?->toDateString(), $away->leaving_to?->toDateString()])->toBe(['Nu. 19,000.00', '2026-05-01', '2026-06-01'])
+        ->and(Outstanding::ofCharge($half)->format())->toBe('Nu. 35,000.00')
+        ->and(naReadmitted())->toBe([]);
+})->with(['void', 'release']);
 
 it('answers a second re-issue with nothing to re-issue after the student left and came back twice (L3 fix round 3, money property seed 24)', function (): void {
     ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
