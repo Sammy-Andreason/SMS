@@ -95,7 +95,7 @@ class Index extends Component
 
     public function mount(): void
     {
-        $this->tab = in_array($this->tab, self::TABS, true) ? $this->tab : 'waiting';
+        $this->keepKnownTab();
         $accounts = app(ClaimAccounts::class);
         $this->mbobAccount = $accounts->defaultFor(PaymentMethod::Mbob) ?? '';
         $this->mpayAccount = $accounts->defaultFor(PaymentMethod::Mpay) ?? '';
@@ -103,9 +103,8 @@ class Index extends Component
 
     public function updatedTab(): void
     {
-        $this->tab = in_array($this->tab, self::TABS, true) ? $this->tab : 'waiting';
-        $this->close();
-        $this->confirmedPaymentId = null;
+        $this->keepKnownTab();
+        $this->closeAndForgetReceipt();
     }
 
     /** Opens waiting claim $claimId in the panel: its account preset, no reason, nothing offered yet. */
@@ -114,8 +113,7 @@ class Index extends Component
         $claim = Str::isUuid($claimId) ? FeePaymentClaim::query()->where('status', ClaimStatus::Waiting)->find($claimId) : null;
         abort_if($claim === null, 404);
 
-        $this->close();
-        $this->confirmedPaymentId = null;
+        $this->closeAndForgetReceipt();
         $this->openId = $claim->id;
         $options = app(DepositAccounts::class)->forMethod($claim->method);
         $this->account = app(ClaimAccounts::class)->defaultFor($claim->method) ?? (count($options) === 1 ? (string) array_key_first($options) : '');
@@ -168,8 +166,7 @@ class Index extends Component
         }
 
         if ($this->attempt(fn () => app(RejectPaymentClaim::class)->handle($claim, $this->reason))) {
-            $this->close();
-            $this->confirmedPaymentId = null;
+            $this->closeAndForgetReceipt();
             $this->showSaved(__('fees.claims.rejected'));
         }
     }
@@ -223,6 +220,18 @@ class Index extends Component
         ])->title(__('fees.claims.title'));
     }
 
+    private function keepKnownTab(): void
+    {
+        $this->tab = in_array($this->tab, self::TABS, true) ? $this->tab : 'waiting';
+    }
+
+    /** The panel closed, and Print receipt for the last confirm gone with it (P92). */
+    private function closeAndForgetReceipt(): void
+    {
+        $this->close();
+        $this->confirmedPaymentId = null;
+    }
+
     /** The claim open in the panel, while it is still there to check. */
     private function opened(): ?FeePaymentClaim
     {
@@ -271,8 +280,7 @@ class Index extends Component
             $finding = DuplicateReference::lookup($this->account, $claim->method, $claim->journal_number);
             $refusal = $finding->refusal?->message();
             $warnings = array_map(fn (DuplicateWarning $warning): string => $warning->message(), $finding->warnings);
-            $first = ClaimJournal::standingElsewhere($claim->journal_key, $this->account);
-            $elsewhere = $first === null ? null : (string) __('fees.claim.journal_used_elsewhere', ['receipt' => $first->receipt_no, 'date' => $first->received_on->format('j M Y')]);
+            $elsewhere = ClaimJournal::usedElsewhere($claim->journal_key, $this->account)?->message();
         }
 
         return [

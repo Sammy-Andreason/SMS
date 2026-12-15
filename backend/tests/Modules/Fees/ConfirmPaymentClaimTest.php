@@ -43,6 +43,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
+use Tests\Support\FeeClaims;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
@@ -88,16 +89,8 @@ function cpcSchool(): array
     return [
         'school' => $school, 'accountant' => $accountant, 'pema' => $pema,
         'dawa' => Student::query()->findOrFail($dawaEnrolment->student_id),
-        'deki' => cpcGuardian('Deki Dorji', $pema, 'deki@example.com'),
+        'deki' => FeeClaims::guardian('Deki Dorji', $pema, 'deki@example.com'),
     ];
-}
-
-function cpcGuardian(string $name, Student $child, ?string $email = null): Guardian
-{
-    $guardian = Guardian::factory()->create(['name' => $name, 'email' => $email]);
-    GuardianStudent::factory()->create(['guardian_id' => $guardian->id, 'student_id' => $child->id, 'is_primary' => ! GuardianStudent::query()->where('student_id', $child->id)->exists()]);
-
-    return $guardian;
 }
 
 /**
@@ -443,10 +436,10 @@ it('refuses a holder of fees.claim.verify without fees.payment.record', function
 
 it('tells every current guardian, and not the student, in the inbox, by push and by email', function (): void {
     ['pema' => $pema, 'deki' => $deki, 'dawa' => $dawa] = cpcSchool();
-    $sonam = cpcGuardian('Sonam Dorji', $pema, 'sonam@example.com');
-    $gone = cpcGuardian('Ugyen Dorji', $pema, 'ugyen@example.com');
+    $sonam = FeeClaims::guardian('Sonam Dorji', $pema, 'sonam@example.com');
+    $gone = FeeClaims::guardian('Ugyen Dorji', $pema, 'ugyen@example.com');
     GuardianStudent::query()->where('guardian_id', $gone->id)->firstOrFail()->forceFill(['ended_at' => now(), 'ended_by_user_id' => User::factory()->create()->id, 'end_reason' => 'Moved away'])->save();
-    cpcGuardian('Kinley Wangmo', $dawa, 'kinley@example.com');
+    FeeClaims::guardian('Kinley Wangmo', $dawa, 'kinley@example.com');
     // Deki and Pema herself sign in to the app on a phone each.
     $dekiUser = bindLogin(SubjectKind::Guardian, $deki->id);
     DeviceToken::factory()->create(['user_id' => $dekiUser->id, 'token' => 'deki-phone']);
@@ -470,7 +463,7 @@ it('tells every current guardian, and not the student, in the inbox, by push and
 
 it('writes only an inbox row for a guardian with no email and no login', function (): void {
     ['pema' => $pema] = cpcSchool();
-    $tashi = cpcGuardian('Tashi Dorji', $pema);
+    $tashi = FeeClaims::guardian('Tashi Dorji', $pema);
 
     $payment = cpcConfirm(cpcClaim($pema, $tashi));
 

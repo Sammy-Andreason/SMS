@@ -11,7 +11,6 @@ use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\ClaimJournal;
 use App\Modules\Ledger\Actions\AddBankAccount;
 use App\Modules\People\Models\Guardian;
-use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\AccessContext;
@@ -31,6 +30,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
+use Tests\Support\FeeClaims;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
 use Tests\Support\FeeRace;
@@ -68,16 +68,8 @@ function pcSchool(): array
 
     return [
         'school' => $school, 'accountant' => $accountant, 'pema' => $pema, 'dawa' => $dawa,
-        'deki' => pcGuardian('Deki Dorji', $pema), 'kinley' => pcGuardian('Kinley Wangmo', $dawa),
+        'deki' => FeeClaims::guardian('Deki Dorji', $pema), 'kinley' => FeeClaims::guardian('Kinley Wangmo', $dawa),
     ];
-}
-
-function pcGuardian(string $name, Student $child): Guardian
-{
-    $guardian = Guardian::factory()->create(['name' => $name]);
-    GuardianStudent::factory()->create(['guardian_id' => $guardian->id, 'student_id' => $child->id, 'is_primary' => ! GuardianStudent::query()->where('student_id', $child->id)->exists()]);
-
-    return $guardian;
 }
 
 /** Signs in a parent bound to $guardians, as the app's request would (the tenant middleware's access). */
@@ -132,7 +124,7 @@ function pcRefusal(Closure $send): ?string
 it('stores a waiting claim with the screenshot re-encoded and the sender recorded', function (): void {
     ['pema' => $pema, 'deki' => $deki] = pcSchool();
     // The same person is two guardian records of Pema (entered twice): the first by id is the sender.
-    $again = pcGuardian('Deki Dorji', $pema);
+    $again = FeeClaims::guardian('Deki Dorji', $pema);
     $first = min($deki->id, $again->id);
     pcAs($deki, $again);
     $shot = pcShot();
@@ -314,8 +306,8 @@ it('refuses a second waiting claim with the same number sent at the same moment'
         FeeRace::run(function (FeeRace $r) use (&$parent): void {
             $pema = Student::query()->findOrFail($r->enrolment('Pema')->student_id);
             $karma = Student::query()->findOrFail($r->enrolment('Karma')->student_id);
-            $deki = pcGuardian('Deki Dorji', $pema);
-            $kinley = pcGuardian('Kinley Wangmo', $karma);
+            $deki = FeeClaims::guardian('Deki Dorji', $pema);
+            $kinley = FeeClaims::guardian('Kinley Wangmo', $karma);
             $shot = StoredFile::factory()->create();
 
             // Another phone's claim for Karma with the same number, sent and not yet committed.

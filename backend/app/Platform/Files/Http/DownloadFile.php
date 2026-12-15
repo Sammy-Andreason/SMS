@@ -25,6 +25,15 @@ final class DownloadFile
     /** $school is bound only so $file binds by name: the tenant middleware has already made it the current school. */
     public function __invoke(Request $request, School $school, StoredFile $file): StreamedResponse
     {
+        return self::respond($file, $request->query('inline') === '1');
+    }
+
+    /**
+     * $file with its stored type, nosniff and no caching: shown inline when $inline and it is a PDF or a picture
+     * (SHOWN), else an attachment. AppDownloadFile answers the app's signed link with it too.
+     */
+    public static function respond(StoredFile $file, bool $inline): StreamedResponse
+    {
         $headers = [
             'Content-Type' => $file->mime,
             'X-Content-Type-Options' => 'nosniff',
@@ -32,7 +41,7 @@ final class DownloadFile
         ];
         $disk = Storage::disk($file->disk);
 
-        return $request->query('inline') === '1' && in_array($file->mime, self::SHOWN, true)
+        return $inline && in_array($file->mime, self::SHOWN, true)
             ? $disk->response($file->path, $file->original_name, $headers, 'inline')
             : $disk->download($file->path, $file->original_name, $headers);
     }

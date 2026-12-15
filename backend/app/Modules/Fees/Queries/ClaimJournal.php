@@ -8,8 +8,11 @@ use App\Modules\Fees\ClaimStatus;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\PaymentMethod;
+use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Str;
 
 /**
  * The parent side's journal number rule (F4; P13, P14): a number is taken school-wide, in any account, by a standing
@@ -28,11 +31,7 @@ final class ClaimJournal
      */
     public static function firstUse(string $key): ?CarbonImmutable
     {
-        $paid = FeePayment::query()
-            ->whereNull('voided_at')
-            ->where('bank_ref_key', $key)
-            ->whereIn('method', self::METHODS)
-            ->min('received_on');
+        $paid = self::standing($key)->min('received_on');
 
         $sent = FeePaymentClaim::query()
             ->where('status', ClaimStatus::Waiting)
@@ -59,12 +58,37 @@ final class ClaimJournal
      */
     public static function standingElsewhere(string $key, string $accountId): ?FeePayment
     {
-        return FeePayment::query()
-            ->whereNull('voided_at')
-            ->where('bank_ref_key', $key)
-            ->whereIn('method', self::METHODS)
+        return self::standing($key)
             ->where('deposit_account_id', '<>', $accountId)
             ->orderBy('received_on')->orderBy('id')
             ->first();
+    }
+
+    /**
+     * standingElsewhere() as the refusal the clerk is shown (`bank_ref|fees.claim.journal_used_elsewhere`), naming
+     * that payment's receipt and bank date (N5: the clerk's side may), or null. An account that is no id finds
+     * nothing: RecordPayment refuses it on its own field.
+     */
+    public static function usedElsewhere(string $key, string $accountId): ?FieldError
+    {
+        $first = Str::isUuid($accountId) ? self::standingElsewhere($key, $accountId) : null;
+
+        return $first === null ? null : new FieldError('bank_ref', 'fees.claim.journal_used_elsewhere', [
+            'receipt' => $first->receipt_no,
+            'date' => $first->received_on->format('j M Y'),
+        ]);
+    }
+
+    /**
+     * The standing (not voided) mBoB, MPay and bank-transfer payments that hold $key, in any account.
+     *
+     * @return Builder<FeePayment>
+     */
+    private static function standing(string $key): Builder
+    {
+        return FeePayment::query()
+            ->whereNull('voided_at')
+            ->where('bank_ref_key', $key)
+            ->whereIn('method', self::METHODS);
     }
 }

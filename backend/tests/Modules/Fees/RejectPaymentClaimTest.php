@@ -8,7 +8,6 @@ use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\Queries\ClaimJournal;
 use App\Modules\People\Models\Guardian;
-use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\AccessContext;
@@ -25,6 +24,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Tests\Support\ActsInSchool;
+use Tests\Support\FeeClaims;
 use Tests\Support\FeePayments;
 
 /*
@@ -52,19 +52,11 @@ function rpcSchool(): array
 {
     ['school' => $school, 'accountant' => $accountant, 'pema' => $enrolment] = FeePayments::school();
     $pema = Student::query()->findOrFail($enrolment->student_id);
-    $deki = rpcGuardian('Deki Dorji', $pema, 'deki@example.com');
-    $tashi = rpcGuardian('Tashi Dorji', $pema, null);
+    $deki = FeeClaims::guardian('Deki Dorji', $pema, 'deki@example.com');
+    $tashi = FeeClaims::guardian('Tashi Dorji', $pema, null);
     DeviceToken::factory()->create(['user_id' => bindLogin(SubjectKind::Guardian, $deki->id)->id, 'token' => 'deki-phone']);
 
     return ['school' => $school, 'accountant' => $accountant, 'pema' => $pema, 'deki' => $deki, 'tashi' => $tashi];
-}
-
-function rpcGuardian(string $name, Student $child, ?string $email): Guardian
-{
-    $guardian = Guardian::factory()->create(['name' => $name, 'email' => $email]);
-    GuardianStudent::factory()->create(['guardian_id' => $guardian->id, 'student_id' => $child->id, 'is_primary' => ! GuardianStudent::query()->where('student_id', $child->id)->exists()]);
-
-    return $guardian;
 }
 
 /** A waiting claim for $student sent by $sender: Nu. 14,000 by mBoB, journal 7729 0415. */

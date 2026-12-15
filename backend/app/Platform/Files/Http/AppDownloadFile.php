@@ -6,7 +6,6 @@ namespace App\Platform\Files\Http;
 
 use App\Platform\Files\Models\StoredFile;
 use Dedoc\Scramble\Attributes\ExcludeRouteFromDocs;
-use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -21,15 +20,6 @@ final class AppDownloadFile
     #[ExcludeRouteFromDocs]
     public function __invoke(StoredFile $file): StreamedResponse
     {
-        $headers = [
-            'Content-Type' => $file->mime,
-            'X-Content-Type-Options' => 'nosniff',
-            'Cache-Control' => 'private, no-store',
-        ];
-        $disk = Storage::disk($file->disk);
-
-        return in_array($file->mime, DownloadFile::SHOWN, true)
-            ? $disk->response($file->path, $file->original_name, $headers, 'inline')
-            : $disk->download($file->path, $file->original_name, $headers);
+        return DownloadFile::respond($file, inline: true);
     }
 }

@@ -13,7 +13,6 @@ use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\Queries\ClaimJournal;
 use App\Modules\Fees\Support\ClaimCheck;
 use App\Platform\Database\Transactions;
-use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use Illuminate\Support\Str;
@@ -54,7 +53,11 @@ final readonly class ConfirmPaymentClaim
 
         return Transactions::run(function () use ($claim, $depositAccountId, $postOnToday, $userId): FeePayment {
             $row = $this->check->lockWaiting($claim);
-            self::refuseUsedElsewhere($row, $depositAccountId);
+            // Asked under the claim's lock. An account that is no id is left for RecordPayment to refuse.
+            $usedElsewhere = ClaimJournal::usedElsewhere($row->journal_key, $depositAccountId);
+            if ($usedElsewhere !== null) {
+                throw $usedElsewhere;
+            }
 
             $payment = $this->record->handle(new RecordPaymentInput(
                 id: (string) Str::uuid7(),
@@ -82,21 +85,5 @@ final readonly class ConfirmPaymentClaim
 
             return $payment;
         });
-    }
-
-    /**
-     * Refuses $claim's journal number while a standing payment into another account than $accountId holds it
-     * (ClaimJournal::standingElsewhere), naming that payment's receipt and bank date to the clerk (N5: the clerk's side
-     * may). Asked under the claim's lock. An account that is no id is left for RecordPayment to refuse.
-     */
-    private static function refuseUsedElsewhere(FeePaymentClaim $claim, string $accountId): void
-    {
-        $first = Str::isUuid($accountId) ? ClaimJournal::standingElsewhere($claim->journal_key, $accountId) : null;
-        if ($first !== null) {
-            throw new FieldError('bank_ref', 'fees.claim.journal_used_elsewhere', [
-                'receipt' => $first->receipt_no,
-                'date' => $first->received_on->format('j M Y'),
-            ]);
-        }
     }
 }
