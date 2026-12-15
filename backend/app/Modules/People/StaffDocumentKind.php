@@ -17,4 +17,19 @@ enum StaffDocumentKind: string
     {
         return __('people.staff.document.kind.'.$this->value);
     }
+
+    /**
+     * Every case, labelled, as a form's select offers them.
+     *
+     * @return array<string, string> value => label
+     */
+    public static function options(): array
+    {
+        $options = [];
+        foreach (self::cases() as $kind) {
+            $options[$kind->value] = $kind->label();
+        }
+
+        return $options;
+    }
 }

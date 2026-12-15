@@ -81,14 +81,9 @@ class BankAccountForm extends Component
         $staff = $this->record();
         $title = __('people.staff.bank.change_for', ['name' => $staff->name]);
 
-        $banks = [];
-        foreach (StaffBank::cases() as $bank) {
-            $banks[$bank->value] = $bank->label();
-        }
-
         return view('people::livewire.staff-bank-form', [
             'heading' => $title,
-            'banks' => $banks,
+            'banks' => StaffBank::options(),
             'backUrl' => route('people.staff.show', ['school' => app(CurrentSchool::class)->require(), 'staff' => $staff]),
         ])->title($title);
     }

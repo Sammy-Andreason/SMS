@@ -16,4 +16,19 @@ enum EmploymentType: string
     {
         return __('people.staff.employment_type.'.$this->value);
     }
+
+    /**
+     * Every case, labelled, as a form's select offers them.
+     *
+     * @return array<string, string> value => label
+     */
+    public static function options(): array
+    {
+        $options = [];
+        foreach (self::cases() as $type) {
+            $options[$type->value] = $type->label();
+        }
+
+        return $options;
+    }
 }

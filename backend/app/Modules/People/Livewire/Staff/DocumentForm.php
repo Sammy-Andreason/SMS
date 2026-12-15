@@ -85,14 +85,9 @@ class DocumentForm extends Component
         $staff = $this->record();
         $title = __('people.staff.document.add_for', ['name' => $staff->name]);
 
-        $kinds = [];
-        foreach (StaffDocumentKind::cases() as $kind) {
-            $kinds[$kind->value] = $kind->label();
-        }
-
         return view('people::livewire.staff-document-form', [
             'heading' => $title,
-            'kinds' => $kinds,
+            'kinds' => StaffDocumentKind::options(),
             'backUrl' => route('people.staff.show', ['school' => app(CurrentSchool::class)->require(), 'staff' => $staff]),
         ])->title($title);
     }

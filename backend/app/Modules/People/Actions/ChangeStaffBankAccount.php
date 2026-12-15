@@ -13,7 +13,6 @@ use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
-use Illuminate\Auth\Access\AuthorizationException;
 use SensitiveParameter;
 
 /**
@@ -37,9 +36,8 @@ final readonly class ChangeStaffBankAccount
     public function handle(Staff $staff, #[SensitiveParameter] array $input): StaffBankAccount
     {
         $this->current->require();
-        if (! AccessContext::require('people.staff.manage')->can('people.staff.private')) {
-            throw new AuthorizationException;
-        }
+        AccessContext::require('people.staff.manage');
+        AccessContext::require('people.staff.private');
 
         $bank = FieldInput::enum($input['bank'] ?? null, StaffBank::class, new FieldError('bank', 'people.staff.bank.bank_invalid'));
         $number = self::accountNo($input['account_no'] ?? null);

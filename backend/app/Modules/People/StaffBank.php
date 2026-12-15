@@ -18,4 +18,19 @@ enum StaffBank: string
     {
         return __('people.staff.bank.name.'.$this->value);
     }
+
+    /**
+     * Every case, labelled, as a form's select offers them.
+     *
+     * @return array<string, string> value => label
+     */
+    public static function options(): array
+    {
+        $options = [];
+        foreach (self::cases() as $bank) {
+            $options[$bank->value] = $bank->label();
+        }
+
+        return $options;
+    }
 }

@@ -164,17 +164,12 @@ class Form extends Component
         // The school's roles by their current names, which are the school's own text (escaped by the view).
         $roles = app(SchoolRoles::class)->all()->mapWithKeys(fn (SchoolRole $role): array => [$role->id => $role->name])->all();
 
-        $types = [];
-        foreach (EmploymentType::cases() as $type) {
-            $types[$type->value] = $type->label();
-        }
-
         $title = $this->recordId === null ? __('people.staff.add') : __('people.staff.edit', ['name' => $this->name]);
 
         return view('people::livewire.staff-form', [
             'title' => $title,
             'roleOptions' => $roles,
-            'employmentTypes' => $types,
+            'employmentTypes' => EmploymentType::options(),
             'showCid' => $this->may('people.staff.private'),
             'backUrl' => route('people.staff', ['school' => app(CurrentSchool::class)->require()]),
         ])->title($title);
