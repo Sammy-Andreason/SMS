@@ -21,8 +21,9 @@ use Livewire\Component;
 /**
  * `/fees/reminders/log` (design 7.1; C13): every overdue reminder, newest day first, a page at a time (the kit's
  * cursor paging): the day, the student, the step, what was overdue and since when, the guardian, and how it came
- * out, with the SMS's own status beside a sent one (its delivery: queued, sent or failed by the gateway); filtered by
- * outcome. Never the phone or the text (carry 11). fees.reminder.manage (the route).
+ * out, with the SMS's own status beside a sent one (its delivery: queued, sent or failed by the gateway), or, by the
+ * app, told in the app or no current guardian (Stage 2 part 3, F7); filtered by outcome. Never the phone or the text
+ * (carry 11). fees.reminder.manage (the route).
  */
 #[Layout('ui::layouts.school')]
 class RemindersLog extends Component
@@ -56,7 +57,7 @@ class RemindersLog extends Component
             Column::make('outcome', 'fees.reminders.outcome_label')->format(fn (FeeReminder $row): string => $this->outcome($row))
                 ->badge(fn (FeeReminder $row): string => match (true) {
                     $row->failedToSend() => 'warn',
-                    $row->outcome === ReminderOutcome::Sent => 'good',
+                    $row->outcome === ReminderOutcome::Sent, $row->outcome === ReminderOutcome::Notified => 'good',
                     default => 'mute',
                 }),
         ];

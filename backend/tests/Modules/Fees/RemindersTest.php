@@ -78,7 +78,7 @@ afterEach(function (): void {
 /**
  * FeePayments::school() (fees from March 2026, tuition at Nu. 14,000 a month, the accountant signed in) with Pema
  * Dorji's March tuition charged (due 10 March 2026), her father as her primary guardian on +97517000001, and an SMS
- * cap of 100 a month.
+ * cap of 100 a month, reminding by SMS.
  *
  * @return array{school: School, section: Section, pema: Enrolment}
  */
@@ -87,8 +87,15 @@ function rmSchool(): array
     ['school' => $school, 'section' => $section, 'pema' => $pema] = FeePayments::school();
     $school->forceFill(['sms_monthly_cap' => 100])->save();
     rmGuardian($pema, GuardianRole::Father, '+97517000001', primary: true);
+    rmBySms();
 
     return ['school' => $school, 'section' => $section, 'pema' => $pema];
+}
+
+/** The school sends its reminders by SMS (`fees.reminders.channel`, P24): these tests are of the SMS path. */
+function rmBySms(): void
+{
+    SchoolSetting::factory()->create(['key' => 'fees.reminders.channel', 'value' => 'sms']);
 }
 
 /** A guardian in $role's slot of $enrolment's student, on $phone (null: none). */
@@ -278,7 +285,7 @@ it('running the job twice sends nothing twice', function (): void {
     // Switched off: never due.
     rmAt('2026-03-20');
     expect(SendFeeRemindersJob::isDue())->toBeTrue();
-    app(SaveReminderSettings::class)->handle(false, '3, 10, 20', 30, '10:00', ReminderText::DEFAULT);
+    app(SaveReminderSettings::class)->handle(false, '3, 10, 20', 30, '10:00', ReminderText::DEFAULT, 'sms');
     expect(SendFeeRemindersJob::isDue())->toBeFalse()
         ->and(app(SendFeeReminders::class)->handle(app(SchoolClock::class)->today()))->toMatchArray(['enabled' => false, 'sent' => 0]);
 });
@@ -353,7 +360,7 @@ it('keeps the default text to one SMS for a first name of 11 letters and a short
 
 it('saves the reminder settings for the accountant or the money settings, and checks them', function (): void {
     ['school' => $school] = rmSchool();
-    $save = fn (string $days = '5, 12', int $repeat = 14, string $at = '09:00', string $template = 'Fees of Nu. {amount} for {first_name} are due. {school_short_name}') => app(SaveReminderSettings::class)->handle(true, $days, $repeat, $at, $template);
+    $save = fn (string $days = '5, 12', int $repeat = 14, string $at = '09:00', string $template = 'Fees of Nu. {amount} for {first_name} are due. {school_short_name}') => app(SaveReminderSettings::class)->handle(true, $days, $repeat, $at, $template, 'sms');
 
     // The principal holds settings.money.manage (design 6.1): either permission will do.
     ActsInSchool::signedIn($school, FeeConcessions::userWith($school, Role::Principal));
@@ -442,7 +449,7 @@ it('keeps the steps taken when the school changes its days (review M4)', functio
     foreach (['2026-03-13', '2026-03-20', '2026-03-30', '2026-04-29'] as $day) {
         rmRun($day);
     }
-    app(SaveReminderSettings::class)->handle(true, '7, 14', 30, '10:00', ReminderText::DEFAULT);
+    app(SaveReminderSettings::class)->handle(true, '7, 14', 30, '10:00', ReminderText::DEFAULT, 'sms');
 
     // Day 60 (9 May): the latest step of 7, 14 then every 30 is day 44, taken by 29 April's. Day 74 (23 May) is next.
     rmRun('2026-05-09');
@@ -466,7 +473,7 @@ it('never sends a family two reminders within seven days (review M3)', function 
 
 it('runs from the school\'s whole hour, late in the evening too (review I1)', function (): void {
     rmSchool();
-    app(SaveReminderSettings::class)->handle(true, '3, 10, 20', 30, '23:00', ReminderText::DEFAULT);
+    app(SaveReminderSettings::class)->handle(true, '3, 10, 20', 30, '23:00', ReminderText::DEFAULT, 'sms');
 
     rmAt('2026-03-13', '22:59');
     expect(SendFeeRemindersJob::isDue())->toBeFalse();
@@ -478,6 +485,7 @@ it('sends no reminder to a leaver waiting to be settled, and reminds a settled o
     ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
     $school->forceFill(['sms_monthly_cap' => 100])->save();
     rmGuardian($pema, GuardianRole::Father, '+97517000001', primary: true);
+    rmBySms();
     // March to June charged (Nu. 14,000 each); she leaves on 10 April: May and June are to be settled.
     FeeDues::generate($pema, '2026-06-01');
     app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-04-10'], Student::query()->findOrFail($pema->student_id));

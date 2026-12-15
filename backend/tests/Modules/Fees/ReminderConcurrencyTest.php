@@ -10,6 +10,7 @@ use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\GuardianStudent;
 use App\Platform\Notifications\Models\NotificationDelivery;
 use App\Platform\Notifications\SmsUsage;
+use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
@@ -40,6 +41,7 @@ it('two runs at once send nothing twice', function (): void {
         $mother = Guardian::factory()->create(['phone' => '+97517000001']);
         GuardianStudent::factory()->create(['guardian_id' => $mother->id, 'student_id' => $pema->student_id, 'role' => GuardianRole::Mother, 'is_primary' => true]);
         $r->school->forceFill(['sms_monthly_cap' => 100])->save();
+        SchoolSetting::query()->create(['key' => 'fees.reminders.channel', 'value' => 'sms']);
         app()->forgetInstance(SmsUsage::class);
         $today = app(SchoolClock::class)->today();
 

@@ -42,7 +42,8 @@ final class ReminderText
         return array_values(array_unique(array_diff($found[0], self::PLACEHOLDERS)));
     }
 
-    private static function day(CarbonImmutable $since, CarbonImmutable $today): string
+    /** The overdue day as a reminder says it, by SMS or by the app: `10 Mar`, or `10 Dec 2025` in another year. */
+    public static function day(CarbonImmutable $since, CarbonImmutable $today): string
     {
         return $since->format($since->year === $today->year ? 'j M' : 'j M Y');
     }

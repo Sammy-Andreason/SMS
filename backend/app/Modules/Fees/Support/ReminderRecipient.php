@@ -21,16 +21,21 @@ use App\Modules\People\Models\GuardianStudent;
  * the reminder goes to the first other parent with a phone by slot, whom the family did not nominate. The links
  * are read in id order, so every pick is stable (C13 review N3); two guardians marked primary cannot both
  * be: People keeps one primary per student (`guardian_students_school_id_student_id_primary_unique`, pinned).
+ *
+ * By the app (Stage 2 part 3, P25) the phone is not needed: the same order, and the first of it is taken, phone or
+ * not (the marked primary, else the first by slot). The inbox reaches every guardian; push and email only those
+ * who have them.
  */
 final class ReminderRecipient
 {
     /**
-     * Each of $studentIds' guardian to remind, in one read; those with none left out.
+     * Each of $studentIds' guardian to remind, in one read; those with none left out. With $needsPhone (the SMS, and
+     * the defaulters report) only a guardian with a phone; without it (the app), the first of the order.
      *
      * @param  list<string>  $studentIds
-     * @return array<string, Guardian> student id => guardian, with a phone
+     * @return array<string, Guardian> student id => guardian (with a phone, when $needsPhone)
      */
-    public static function forStudents(array $studentIds): array
+    public static function forStudents(array $studentIds, bool $needsPhone = true): array
     {
         $links = GuardianStudent::query()->current()->whereIn('student_id', $studentIds)->with('guardian')->orderBy('id')->get()->groupBy('student_id');
 
@@ -39,7 +44,7 @@ final class ReminderRecipient
             $primary = $theirs->first(fn (GuardianStudent $link): bool => $link->is_primary);
             $candidates = $primary !== null ? [$primary] : $theirs->sortBy(fn (GuardianStudent $link): string => self::slot($link->role).$link->id)->all();
             foreach ($candidates as $link) {
-                if ($link->guardian?->phone !== null) {
+                if ($link->guardian !== null && (! $needsPhone || $link->guardian->phone !== null)) {
                     $chosen[(string) $studentId] = $link->guardian;
 
                     break;

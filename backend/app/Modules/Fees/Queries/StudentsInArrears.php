@@ -51,7 +51,8 @@ final class StudentsInArrears
     /**
      * on(), each with what its reminders so far say (the sender's and the preview's one read, review M7: the reminders
      * are read only for these students, by the unique index): the day of the last reminder that took a step for
-     * this oldest due day, the day of the last SMS sent for any charge, and whether a reminder was written today.
+     * this oldest due day, the day of the last reminder that told the family (an SMS sent, or a notice by the app:
+     * ReminderOutcome::told()) for any charge, and whether a reminder was written today.
      * $waiting is who waits to be settled (NeedsAttention::awaitingSettlement()), when the caller read it already: a
      * run reads it once and passes it to each student's re-read (C13 review N2); null reads it here.
      *
@@ -61,14 +62,14 @@ final class StudentsInArrears
      */
     public static function withReminders(CarbonImmutable $today, ?array $studentIds = null, ?array $waiting = null): array
     {
-        $taking = array_map(fn (ReminderOutcome $outcome): string => $outcome->value, ReminderOutcome::taking());
-        $marks = implode(', ', array_fill(0, count($taking), '?'));
+        [$takingIn, $taking] = self::outcomesIn(ReminderOutcome::taking());
+        [$toldIn, $told] = self::outcomesIn(ReminderOutcome::told());
         $day = $today->toDateString();
 
         $rows = DB::query()->fromSub(self::arrears($today, $studentIds), 'a')
             ->selectRaw('a.student_id, a.amount, a.since')
-            ->selectRaw("(select max(r.reminder_date)::text from fee_reminders r where r.student_id = a.student_id and r.oldest_due_on = a.since::date and r.outcome in ({$marks})) as last_taken", $taking)
-            ->selectRaw('(select max(r.reminder_date)::text from fee_reminders r where r.student_id = a.student_id and r.outcome = ?) as last_sent', [ReminderOutcome::Sent->value])
+            ->selectRaw("(select max(r.reminder_date)::text from fee_reminders r where r.student_id = a.student_id and r.oldest_due_on = a.since::date and r.outcome in ({$takingIn})) as last_taken", $taking)
+            ->selectRaw("(select max(r.reminder_date)::text from fee_reminders r where r.student_id = a.student_id and r.outcome in ({$toldIn})) as last_sent", $told)
             ->selectRaw('exists (select 1 from fee_reminders r where r.student_id = a.student_id and r.reminder_date = ?) as done_today', [$day])
             ->orderBy('a.student_id')->get();
 
@@ -89,6 +90,17 @@ final class StudentsInArrears
         }
 
         return $arrears;
+    }
+
+    /**
+     * The placeholders of an `in (...)` of $outcomes, and their values to bind.
+     *
+     * @param  list<ReminderOutcome>  $outcomes
+     * @return array{literal-string, list<string>}
+     */
+    private static function outcomesIn(array $outcomes): array
+    {
+        return [implode(', ', array_fill(0, count($outcomes), '?')), array_map(fn (ReminderOutcome $outcome): string => $outcome->value, $outcomes)];
     }
 
     /**

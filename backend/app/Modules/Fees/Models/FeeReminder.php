@@ -24,8 +24,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * One student's overdue reminder on one day (design 9.2, D30; C13): the step, what was overdue and since when, the
- * guardian it went to and how it came out (ReminderOutcome), with its notification delivery's id (no foreign key:
- * the delivery log is a log table). Insert-only (a Fact), so not Auditable: the run's `fees.reminder.run` audit event
+ * guardian it went to and how it came out (ReminderOutcome), with its SMS delivery's id (no foreign key: the
+ * delivery log is a log table). A reminder by the app (`notified`, Stage 2 part 3) names its guardian and no delivery:
+ * its inbox row, pushes and email are the Notifier's records. Insert-only (a Fact), so not Auditable: the run's `fees.reminder.run` audit event
  * and the delivery are its record. Written by SendFeeReminders only, one a student a day. It keeps neither the text
  * nor the phone.
  *

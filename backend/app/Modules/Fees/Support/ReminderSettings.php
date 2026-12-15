@@ -26,6 +26,16 @@ final readonly class ReminderSettings
 
     public const string OPENING_ARREARS = 'fees.opening_arrears_reminders';
 
+    /** How reminders go (Stage 2 part 3, P24): CHANNEL_APP (inbox, push and email; the default) or CHANNEL_SMS. */
+    public const string CHANNEL = 'fees.reminders.channel';
+
+    public const string CHANNEL_APP = 'app';
+
+    public const string CHANNEL_SMS = 'sms';
+
+    /** @var list<string> the channels a school may choose, in the screen's order */
+    public const array CHANNELS = [self::CHANNEL_APP, self::CHANNEL_SMS];
+
     /** The most reminder days a school may list (the setting's rule, and SaveReminderSettings'). */
     public const int MAX_DAYS = 10;
 
@@ -80,6 +90,18 @@ final readonly class ReminderSettings
     public function template(): string
     {
         return $this->settings->string(self::TEMPLATE);
+    }
+
+    /** `app` or `sms` (CHANNELS). */
+    public function channel(): string
+    {
+        return $this->settings->string(self::CHANNEL);
+    }
+
+    /** Whether reminders go by the app (inbox, push and email) rather than by SMS. */
+    public function byApp(): bool
+    {
+        return $this->channel() === self::CHANNEL_APP;
     }
 
     public function openingArrears(): bool

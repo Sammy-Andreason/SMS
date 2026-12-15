@@ -19,6 +19,7 @@ use App\Platform\Authorization\Role;
 use App\Platform\Identity\Sms\SmsSender;
 use App\Platform\Notifications\DeliveryStatus;
 use App\Platform\Notifications\SmsUsage;
+use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Tenancy\SchoolClock;
@@ -56,6 +57,8 @@ function rsSchool(): array
     GuardianStudent::factory()->create(['guardian_id' => $mother->id, 'student_id' => $pema->student_id, 'role' => GuardianRole::Mother, 'is_primary' => true]);
     $karma = FeeEnrolments::enrol($section, 'Karma', '2026-04-01');
     FeeDues::generate($karma, '2026-04-01');
+    // The SMS path (`fees.reminders.channel`, P24): AppRemindersTest has the app's.
+    SchoolSetting::factory()->create(['key' => 'fees.reminders.channel', 'value' => 'sms']);
     Carbon::setTestNow(CarbonImmutable::parse('2026-03-13 10:30', 'Asia/Thimphu')->utc());
     app()->forgetInstance(SmsUsage::class);
 
@@ -114,7 +117,7 @@ it('shows only a page of the preview and of the log (review M11)', function (): 
 
 it('says nothing will be sent while reminders are off (review M8)', function (): void {
     rsSchool();
-    app(SaveReminderSettings::class)->handle(false, '3, 10, 20', 30, '10:00', ReminderText::DEFAULT);
+    app(SaveReminderSettings::class)->handle(false, '3, 10, 20', 30, '10:00', ReminderText::DEFAULT, 'sms');
 
     Livewire::test(Reminders::class)->assertOk()
         ->assertSeeText(__('fees.reminders.preview_off'))
