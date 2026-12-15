@@ -14,7 +14,9 @@ use Carbon\CarbonImmutable;
 use Illuminate\Console\Scheduling\CallbackEvent;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Tests\Support\ActsInSchool;
@@ -99,7 +101,7 @@ it('reminds every principal once, 30 days before a contract end, in the inbox an
     endRemindersOn('2027-01-12');
     remindStaffEnds($a);
 
-    $body = "Karma Wangchuk's contract ends on 11 Feb 2027, in 30 days. Renew it or record the change on the staff page.";
+    $body = "Karma Wangchuk's contract ends on 11 Feb 2027, in 30 days. Ask the office to renew it or record the change.";
     expect(endReminderInbox($a))->toBe([
         "people.staff_contract_ending {$ugyen}: Contract ends soon: Karma Wangchuk / {$body}",
         "people.staff_contract_ending {$choki}: Contract ends soon: Karma Wangchuk / {$body}",
@@ -148,7 +150,7 @@ it('reminds on the next run when the scheduler missed the day 30 days before', f
     remindStaffEnds($a);
 
     expect(endReminderInbox($a))->toBe([
-        "people.staff_contract_ending {$ugyen}: Contract ends soon: Karma Wangchuk / Karma Wangchuk's contract ends on 11 Feb 2027, in 28 days. Renew it or record the change on the staff page.",
+        "people.staff_contract_ending {$ugyen}: Contract ends soon: Karma Wangchuk / Karma Wangchuk's contract ends on 11 Feb 2027, in 28 days. Ask the office to renew it or record the change.",
     ]);
 });
 
@@ -163,7 +165,7 @@ it('reminds at once for an end date set 10 days ahead, and never for a past date
     remindStaffEnds($a);
 
     expect(endReminderInbox($a))->toBe([
-        "people.staff_contract_ending {$ugyen}: Contract ends soon: Karma Wangchuk / Karma Wangchuk's contract ends on 22 Jan 2027, in 10 days. Renew it or record the change on the staff page.",
+        "people.staff_contract_ending {$ugyen}: Contract ends soon: Karma Wangchuk / Karma Wangchuk's contract ends on 22 Jan 2027, in 10 days. Ask the office to renew it or record the change.",
     ])->and(inSchool($a, fn (): int => StaffEndReminder::query()->count()))->toBe(1);
 
     // A date ending today is still within the window: the run that day reminds.
@@ -209,7 +211,7 @@ it('does the same for probation, and skips an archived staff member', function (
     remindStaffEnds($a);
 
     expect(endReminderInbox($a))->toBe([
-        "people.staff_contract_ending {$ugyen}: Contract ends soon: Karma Wangchuk / Karma Wangchuk's contract ends on 11 Feb 2027, in 30 days. Renew it or record the change on the staff page.",
+        "people.staff_contract_ending {$ugyen}: Contract ends soon: Karma Wangchuk / Karma Wangchuk's contract ends on 11 Feb 2027, in 30 days. Ask the office to renew it or record the change.",
         "people.staff_probation_ending {$ugyen}: Probation ends soon: Karma Wangchuk / Karma Wangchuk's probation ends on 13 Jan 2027, in 1 day.",
     ]);
     $kinds = inSchool($a, fn (): array => StaffEndReminder::query()->orderBy('kind')->get()
@@ -247,7 +249,7 @@ it('puts no name in the push', function (): void {
         ->and(str_contains($payload, '20 Jan'))->toBeFalse();
 });
 
-it('schedules the reminders every hour, queued for each active school at 07:00 in its own time zone', function (): void {
+it('schedules the reminders every hour, queued for each active school from 07:00 in its own time zone', function (): void {
     [$a, $b] = twoSchools();
     Queue::fake();
 
@@ -255,15 +257,71 @@ it('schedules the reminders every hour, queued for each active school at 07:00 i
     expect($event)->toBeInstanceOf(CallbackEvent::class)
         ->and($event?->expression)->toBe('0 * * * *');
 
-    // 06:00 in Thimphu (00:00 UTC): none; 08:00: none; 07:00 (01:00 UTC, ruling T86): every active school, once.
-    foreach (['2027-01-12 06:00', '2027-01-12 08:00'] as $at) {
+    // 06:00 in Thimphu (00:00 UTC): none. From 07:00 (01:00 UTC, ruling T86) to the day's last hour (ruling T93): every
+    // active school, once each hour; the job itself tells each end date once.
+    Carbon::setTestNow(CarbonImmutable::parse('2027-01-12 06:00', 'Asia/Thimphu'));
+    $event?->run(app());
+    expect(Queue::pushed(RemindStaffEndDates::class))->toHaveCount(0);
+    foreach (['2027-01-12 07:00', '2027-01-12 08:00', '2027-01-12 23:00'] as $at) {
         Carbon::setTestNow(CarbonImmutable::parse($at, 'Asia/Thimphu'));
         $event?->run(app());
-        expect(Queue::pushed(RemindStaffEndDates::class))->toHaveCount(0);
     }
-    Carbon::setTestNow(CarbonImmutable::parse('2027-01-12 07:00', 'Asia/Thimphu'));
-    $event?->run(app());
     $schools = Queue::pushed(RemindStaffEndDates::class)->map(fn (mixed $job): string => $job instanceof RemindStaffEndDates ? $job->schoolId : '')->all();
-    expect($schools)->toContain($a->id, $b->id)
-        ->and($schools)->toHaveCount(count(array_unique($schools)));
+    expect(array_count_values($schools))->toMatchArray([$a->id => 3, $b->id => 3]);
+});
+
+it('is due from 07:00 in the school\'s own zone, whatever its offset from UTC', function (): void {
+    [$a, $b] = twoSchools();
+    // A half-hour zone: 07:00 there is 01:30 UTC, half an hour after Thimphu's.
+    $b->update(['timezone' => 'Asia/Kolkata']);
+    $due = fn (School $school, string $utc): bool => inSchool($school, function () use ($utc): bool {
+        Carbon::setTestNow(CarbonImmutable::parse($utc, 'UTC'));
+
+        return RemindStaffEndDates::isDue();
+    });
+
+    expect([$due($a, '2027-01-12 00:59'), $due($a, '2027-01-12 01:00'), $due($a, '2027-01-12 17:59')])->toBe([false, true, true])
+        // 18:00 UTC is midnight in Thimphu: a new day, not yet 07:00.
+        ->and($due($a, '2027-01-12 18:00'))->toBeFalse()
+        ->and([$due($b, '2027-01-12 01:00'), $due($b, '2027-01-12 01:29'), $due($b, '2027-01-12 01:30'), $due($b, '2027-01-12 18:29')])->toBe([false, false, true, true])
+        ->and($due($b, '2027-01-12 18:30'))->toBeFalse();
+});
+
+it('reminds of an end date set to today after the morning run, on a later run that day', function (): void {
+    [$a] = twoSchools();
+    $ugyen = endRemindersPrincipal($a, 'ugyen@example.com', 'ugyen-phone');
+    Carbon::setTestNow(CarbonImmutable::parse('2027-01-12 07:00', 'Asia/Thimphu'));
+    remindStaffEnds($a);
+    // At 10:00 the office records a contract that ends today; the 11:00 run tells the principal.
+    $karma = endingStaff($a, ['contract_ends_on' => '2027-01-12']);
+    Carbon::setTestNow(CarbonImmutable::parse('2027-01-12 11:00', 'Asia/Thimphu'));
+    remindStaffEnds($a);
+
+    expect(endReminderInbox($a))->toBe([
+        "people.staff_contract_ending {$ugyen}: Contract ends soon: Karma Wangchuk / Karma Wangchuk's contract ends on 12 Jan 2027, today. Ask the office to renew it or record the change.",
+    ])->and(inSchool($a, fn (): array => StaffEndReminder::query()->pluck('staff_id')->all()))->toBe([$karma->id]);
+});
+
+it('keeps no reminder when its notice fails, so the next run tells it', function (): void {
+    [$a] = twoSchools();
+    $ugyen = endRemindersPrincipal($a, 'ugyen@example.com', 'ugyen-phone');
+    endingStaff($a, ['contract_ends_on' => '2027-02-11']);
+    endRemindersOn('2027-01-12');
+
+    // The inbox write fails once, after the reminder's row was inserted in the same transaction.
+    $broken = true;
+    DB::listen(function (QueryExecuted $query) use (&$broken): void {
+        if ($broken && str_starts_with($query->sql, 'insert into "notifications"')) {
+            $broken = false;
+            throw new RuntimeException('The inbox is down.');
+        }
+    });
+    expect(fn () => remindStaffEnds($a))->toThrow(RuntimeException::class, 'The inbox is down.')
+        ->and(inSchool($a, fn (): int => StaffEndReminder::query()->count()))->toBe(0)
+        ->and(endReminderInbox($a))->toBe([]);
+
+    remindStaffEnds($a);
+    expect(endReminderInbox($a))->toHaveCount(1)
+        ->and(inSchool($a, fn (): int => StaffEndReminder::query()->count()))->toBe(1)
+        ->and($ugyen)->not->toBe('');
 });

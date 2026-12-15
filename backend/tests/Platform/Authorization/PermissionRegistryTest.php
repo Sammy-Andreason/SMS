@@ -56,9 +56,9 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
         'support' => array_values(array_diff($admin, ['platform.support.manage', 'people.student.readmit', 'school.year.reopen', 'school.section.edit_closed', 'people.student.health.view', 'people.student.partnership.view', 'settings.modules.manage', 'settings.money.manage', 'settings.school.manage', 'fees.reminder.schedule', 'school.roles.manage', 'website.manage',
             // The part 1 table grants support none of attendance (S79).
             'attendance.reports.view', 'attendance.reports.view_all', 'attendance.reports.view_own', 'attendance.review.decide', 'attendance.roll_call.any', 'attendance.settings.manage',
-            // Part 2 (T36): support sees staff days, leave types and balances, and staff private details; it checks in,
-            // asks for, decides and adjusts no leave, and marks no day.
-            'staff.attendance.check_in', 'staff.attendance.mark', 'leave.request.create', 'leave.request.decide', 'leave.balance.adjust'])),
+            // Part 2 (T36): support sees staff days, leave types and balances; it checks in, asks for, decides and
+            // adjusts no leave, and marks no day. Staff private details are the school admin's alone (ruling T91).
+            'staff.attendance.check_in', 'staff.attendance.mark', 'leave.request.create', 'leave.request.decide', 'leave.balance.adjust', 'people.staff.private'])),
     ]);
 
     expect(array_keys(registry()->permissions()))->toEqualCanonicalizing([

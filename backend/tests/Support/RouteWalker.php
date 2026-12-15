@@ -258,6 +258,24 @@ final class RouteWalker
         return null;
     }
 
+    /**
+     * Every permission the route's `can:` middleware names, in order: a route needing two (the staff bank account and
+     * documents forms) lets in only a holder of both.
+     *
+     * @return list<string>
+     */
+    public static function permissionsOf(Route $route): array
+    {
+        $permissions = [];
+        foreach ($route->gatherMiddleware() as $middleware) {
+            if (is_string($middleware) && str_starts_with($middleware, 'can:') && strlen($middleware) > 4) {
+                $permissions[] = explode(',', substr($middleware, 4))[0];
+            }
+        }
+
+        return $permissions;
+    }
+
     public static function runsTenantMiddleware(Route $route): bool
     {
         foreach ($route->gatherMiddleware() as $middleware) {

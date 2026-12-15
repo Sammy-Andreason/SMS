@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\People\Actions\AddStaffDocument;
+use App\Modules\People\Actions\DownloadStaffDocument;
 use App\Modules\People\Actions\SaveStaff;
 use App\Modules\People\Actions\VoidStaffDocument;
 use App\Modules\People\Livewire\Staff\DocumentForm;
@@ -11,10 +12,14 @@ use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffDocument;
 use App\Modules\People\StaffDocumentKind;
 use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\Models\SchoolRolePermission;
 use App\Platform\Authorization\Role;
+use App\Platform\Authorization\SchoolRoles;
 use App\Platform\Files\FileStore;
 use App\Platform\Files\Models\StoredFile;
 use App\Platform\Http\FieldError;
+use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\MissingSchoolContext;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
@@ -255,7 +260,12 @@ it('voids a document with a reason, hides it and keeps the row and the file', fu
 
     // Voided once; then not offered, not voidable again, and nothing else of it may change.
     expect($void($row, 'Again'))->toBe('document|people.staff.document.already_voided');
-    Livewire::test(Show::class, ['staff' => $staff])->call('askVoidOf', $wrong->id)->assertNotFound();
+    // A page drawn before the void still offers it: the Action answers in words (M3), and nothing changes.
+    $stale = Livewire::test(Show::class, ['staff' => $staff])->call('askVoidOf', $wrong->id)->assertSet('asking', 'void')
+        ->set('reason', 'Again')->call('void');
+    $stale->assertSet('asking', '')->assertHasErrors(['formError']);
+    $stale->assertSee(__('people.staff.document.already_voided'));
+    expect(inSchool($a, fn (): string => (string) StaffDocument::query()->findOrFail($wrong->id)->void_reason))->toBe('Not this staff member\'s');
     inSchool($a, fn () => expectViolation(fn () => StaffDocument::query()->whereKey($kept->id)->update(['title' => 'Changed']), 'staff_documents_freeze'));
     expect(fn () => inSchool($a, fn () => DB::transaction(fn () => StaffDocument::query()->whereKey($kept->id)->delete())))->toThrow(QueryException::class, 'permission denied');
 
@@ -341,9 +351,95 @@ it('mints a download link only after the permission check', function (): void {
     expect($response->headers->get('Content-Disposition'))->toStartWith('attachment')
         ->and($response->streamedContent())->toBe($bytes);
 
-    // Not another staff member's, a voided one, another school's, or an id that is not one.
-    foreach ([$elsewhere->id, $voided->id, $foreign->id, 'not-an-id'] as $id) {
+    // Not another staff member's, another school's, or an id that is not one.
+    foreach ([$elsewhere->id, $foreign->id, 'not-an-id'] as $id) {
         ActsInSchool::setupAdmin($a);
         Livewire::test(Show::class, ['staff' => $staff])->call('download', $id)->assertNotFound();
     }
+
+    // A voided one, from a page drawn before the void, is refused in words (M3): no link.
+    ActsInSchool::setupAdmin($a);
+    $refused = Livewire::test(Show::class, ['staff' => $staff])->call('download', $voided->id);
+    $refused->assertHasErrors(['formError']);
+    $refused->assertSee(__('people.staff.document.already_voided'))->assertNoRedirect();
+});
+
+it('audits each download of a document, by whom, and not a refused one', function (): void {
+    [$a] = twoSchools();
+    $staff = docStaff($a);
+    $admin = ActsInSchool::setupAdmin($a);
+    $doc = addDoc($a, $staff, docPdf(), ['kind' => 'cid_copy', 'title' => 'CID card']);
+    $voided = addDoc($a, $staff, docPdf('Old.pdf', 'old'), ['kind' => 'other', 'title' => 'Old']);
+    $page = Livewire::test(Show::class, ['staff' => $staff]);
+    inSchool($a, fn () => app(VoidStaffDocument::class)->handle($voided, 'Old'));
+    $downloads = fn (): array => inSchool($a, fn (): array => dbRows(
+        'select subject_type, subject_id, actor_user_id, before, after from audit_events where action = ? order by created_at, id',
+        [DownloadStaffDocument::AUDIT],
+    ));
+
+    expect(DownloadStaffDocument::AUDIT)->toBe('people.staff_document.downloaded');
+    $page->call('download', $doc->id)->assertRedirectContains('/files/'.$doc->file_id);
+    $page->call('download', $doc->id);
+    $page->call('download', $voided->id);
+
+    // Twice for the one downloaded, as the document, by the admin; nothing of its content.
+    expect($downloads())->toBe(array_fill(0, 2, [
+        'subject_type' => 'people.staff_document', 'subject_id' => $doc->id, 'actor_user_id' => $admin->id, 'before' => null, 'after' => null,
+    ]));
+
+    // The Action alone: people.staff.private from a signed-in request only, in a school.
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    ActsInSchool::signedIn($a, $principal);
+    expect(fn () => inSchool($a, fn () => app(DownloadStaffDocument::class)->handle($doc)))->toThrow(AuthorizationException::class);
+    app()->forgetInstance(AccessContext::class);
+    expect(fn () => inSchool($a, fn () => app(DownloadStaffDocument::class)->handle($doc)))->toThrow(AuthorizationException::class);
+    // With no school it refuses for that first, even a voided document (refused only after).
+    ActsInSchool::setupAdmin($a);
+    $voidedNow = inSchool($a, fn (): StaffDocument => StaffDocument::query()->findOrFail($voided->id));
+    app(CurrentSchool::class)->clear();
+    expect(fn () => app(DownloadStaffDocument::class)->handle($voidedNow))->toThrow(MissingSchoolContext::class)
+        ->and(fn () => app(DownloadStaffDocument::class)->handle($doc))->toThrow(MissingSchoolContext::class)
+        ->and($downloads())->toHaveCount(2);
+
+    // And it hands back the document's own file.
+    expect(inSchool($a, fn (): string => app(DownloadStaffDocument::class)->handle($doc)->id))->toBe($doc->file_id)
+        ->and($downloads())->toHaveCount(3);
+});
+
+it('refuses the add-document form to a role with private details but not the staff list (ruling T94)', function (): void {
+    [$a] = twoSchools();
+    $staff = docStaff($a);
+    // An accountant's role given private details, not people.staff.view.
+    $clerk = ActsInSchool::userWithRole($a, Role::Accountant);
+    inSchool($a, function (): void {
+        SchoolRolePermission::factory()->create(['role_id' => app(SchoolRoles::class)->builtIn(Role::Accountant)->id, 'permission' => 'people.staff.private']);
+    });
+    $access = ActsInSchool::signedIn($a, $clerk);
+    expect([$access->can('people.staff.private'), $access->can('people.staff.view')])->toBe([true, false]);
+
+    // The route, the mount, and a save after an admin's mount.
+    http()->actingAs($clerk, 'web')->get("/s/{$a->slug}/staff/{$staff->id}/documents/new")->assertForbidden();
+    ActsInSchool::signedIn($a, $clerk);
+    Livewire::test(DocumentForm::class, ['staff' => $staff])->assertForbidden();
+    ActsInSchool::setupAdmin($a);
+    $form = Livewire::test(DocumentForm::class, ['staff' => $staff])->set('kind', 'contract')->set('title', 'Mine')->set('file', docPdf());
+    ActsInSchool::signedIn($a, $clerk);
+    $form->call('save')->assertForbidden();
+
+    expect(inSchool($a, fn (): int => StaffDocument::query()->count()))->toBe(0);
+});
+
+it('keeps private staff details from a support grant (ruling T91)', function (): void {
+    [$a] = twoSchools();
+    $staff = docStaff($a);
+    ActsInSchool::setupAdmin($a);
+    $doc = addDoc($a, $staff, docPdf(), ['kind' => 'cid_copy', 'title' => 'CID card']);
+
+    // An existing school: support's permissions come from the registry at each request, not from stored rows.
+    $support = ActsInSchool::asSupport($a);
+    expect(AccessContext::current()?->can('people.staff.private'))->toBeFalse()
+        ->and(AccessContext::current()?->can('people.staff.view'))->toBeTrue();
+    Livewire::test(Show::class, ['staff' => $staff])->assertOk()->assertDontSee('CID card')->call('download', $doc->id)->assertForbidden();
+    Livewire::test(DocumentForm::class, ['staff' => $staff])->assertForbidden();
+    http()->actingAs($support, 'web')->get("/s/{$a->slug}/staff/{$staff->id}/documents/new")->assertForbidden();
 });

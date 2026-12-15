@@ -361,7 +361,8 @@ it('refuses mount and save on every form screen without its permission', functio
         // A staff member's bank account (P3): the route also needs people.staff.private, and the screen checks both on
         // every request (StaffBankAccountTest walks a manager without it, which no built-in role is).
         StaffBankAccountForm::class => 'people.staff.manage',
-        // A staff member's documents (P4): people.staff.private alone, checked on every request.
+        // A staff member's documents (P4): people.staff.private, and the route and the screen also need people.staff.view
+        // (ruling T94), both checked on every request (StaffDocumentsTest walks a role with private and without view).
         StaffDocumentForm::class => 'people.staff.private',
         StaffForm::class => 'people.staff.manage',
         StaffPositionForm::class => 'people.staff.manage',

@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 use App\Modules\People\Actions\SaveStaff;
 use App\Modules\People\EmploymentType;
+use App\Modules\People\Livewire\Staff\Form;
 use App\Modules\People\Models\Staff;
+use App\Platform\Authorization\Models\SchoolRolePermission;
 use App\Platform\Authorization\Role;
+use App\Platform\Authorization\SchoolRoles;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Support\Facades\DB;
+use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 
 /**
@@ -153,8 +157,10 @@ it('refuses changing the CID without people.staff.private', function (): void {
     }
     expect(storedProfile($a, $staff)->cid)->toBe('11501001234');
 
-    // The stored CID given again is no change, and a save that leaves the CID out keeps it.
-    saveProfile($a, ['cid' => '1150 1001 234', 'qualifications' => 'B.Ed'], $staff);
+    // The stored CID given again is refused the same (M6): the answer never tells a right guess from a wrong one. A
+    // save that leaves the CID out keeps it.
+    expect(profileError($a, ['cid' => '1150 1001 234', 'qualifications' => 'B.Ed'], $staff)?->messageKey)->toBe('people.staff.cid_not_allowed');
+    saveProfile($a, ['qualifications' => 'B.Ed'], $staff);
     saveProfile($a, ['name' => 'Karma D.'], $staff);
     expect(storedProfile($a, $staff)->cid)->toBe('11501001234')
         ->and(storedProfile($a, $staff)->qualifications)->toBe('B.Ed')
@@ -212,4 +218,31 @@ it('refuses an employment type that is not one of the four', function (): void {
     // The database refuses it too.
     $staff = saveProfile($a, ['name' => 'Karma', 'roles' => []]);
     inSchool($a, fn () => expectViolation(fn () => DB::update("update staff set employment_type = 'temporary' where id = ?", [$staff->id]), 'staff_employment_type_check'));
+});
+
+it('keeps the CID when private details are granted while the staff form is open (M9)', function (): void {
+    [$a] = twoSchools();
+    $staff = saveProfile($a, ['name' => 'Karma', 'cid' => '11501001234', 'roles' => []]);
+    // A principal who may manage staff, not see private details, opens the form: the CID is not loaded.
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    $grant = fn (string $permission) => inSchool($a, fn () => SchoolRolePermission::factory()->create([
+        'role_id' => app(SchoolRoles::class)->builtIn(Role::Principal)->id, 'permission' => $permission,
+    ]));
+    $grant('people.staff.manage');
+    ActsInSchool::signedIn($a, $principal);
+    $form = Livewire::test(Form::class, ['staff' => $staff]);
+    $form->assertSet('cid', '')->assertViewHas('showCid', false);
+
+    // Then their role is given private details, and they save: the blank CID they never saw is not sent.
+    $grant('people.staff.private');
+    ActsInSchool::signedIn($a, $principal);
+    $form->set('qualifications', 'B.Ed')->call('save');
+    $form->assertHasNoErrors();
+    expect(storedProfile($a, $staff)->cid)->toBe('11501001234')
+        ->and(storedProfile($a, $staff)->qualifications)->toBe('B.Ed');
+
+    // A form opened now loads it, and sends it.
+    $form = Livewire::test(Form::class, ['staff' => $staff])->assertSet('cid', '11501001234')->set('cid', '11505556667')->call('save');
+    $form->assertHasNoErrors();
+    expect(storedProfile($a, $staff)->cid)->toBe('11505556667');
 });

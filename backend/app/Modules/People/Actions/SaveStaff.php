@@ -116,8 +116,10 @@ final readonly class SaveStaff
                 throw new FieldError('staff_no', 'people.staff.staff_no_taken');
             }
 
-            $oldEmail = $staff->exists ? $staff->email : null;
-            $oldPhone = $staff->exists ? $staff->phone : null;
+            // IdentityBinder::contactChanged keeps the old values in its signature but works from the stored record, so
+            // they change nothing it does (its own docblock): their ternaries are ignored by the mutation run.
+            $oldEmail = $staff->exists ? $staff->email : null; // @pest-mutate-ignore: TernaryNegated
+            $oldPhone = $staff->exists ? $staff->phone : null; // @pest-mutate-ignore: TernaryNegated
 
             $staff->fill($attributes)->save();
 
@@ -154,15 +156,18 @@ final readonly class SaveStaff
             || (array_key_exists('phone', $attributes) && $attributes['phone'] !== $staff->phone)
         );
 
+        // The roles the record holds now; a role given here that it does not hold was checked just above, with the
+        // same refusal.
         if ($contactChanges) {
-            $this->withinOwnRoles->assertMayChangeContact($staff, $roles ?? []);
+            $this->withinOwnRoles->assertMayChangeContact($staff, []);
         }
     }
 
     /**
      * The attributes with the CID left out when it is no change (the stored one again, re-encrypted, would audit a
-     * change; blank when there is none). A change needs people.staff.private, refused before the CID is looked up; then
-     * a CID another staff member of the school holds is refused.
+     * change; blank when there is none). A CID sent by a bound access without people.staff.private is refused first,
+     * before it is compared or looked up, so the answer never tells a right guess from a wrong one (phase review M6).
+     * Then a CID another staff member of the school holds is refused.
      *
      * @param  array<string, mixed>  $attributes
      * @return array<string, mixed>
@@ -173,19 +178,15 @@ final readonly class SaveStaff
             return $attributes;
         }
 
-        $cid = $attributes['cid'];
-        if (is_string($cid) ? $staff->cidIs($cid) : $staff->cid_hash === null) {
-            unset($attributes['cid']);
-
-            return $attributes;
-        }
-
         $access = AccessContext::current();
         if ($access !== null && ! $access->can('people.staff.private')) {
             throw new FieldError('cid', 'people.staff.cid_not_allowed');
         }
 
-        if (is_string($cid) && $staff->cidTakenByAnother($cid)) {
+        $cid = $attributes['cid'];
+        if (is_string($cid) ? $staff->cidIs($cid) : $staff->cid_hash === null) {
+            unset($attributes['cid']);
+        } elseif (is_string($cid) && $staff->cidTakenByAnother($cid)) {
             throw new FieldError('cid', 'people.staff.cid_taken');
         }
 
@@ -226,13 +227,13 @@ final readonly class SaveStaff
      *
      * @param  list<SchoolRole>  $roles
      * @param  list<SchoolRole>  $others
-     * @return list<SchoolRole>
+     * @return array<int, SchoolRole> spread into a list by its caller
      */
     private static function without(array $roles, array $others): array
     {
         $otherIds = array_map(fn (SchoolRole $role): string => $role->id, $others);
 
-        return array_values(array_filter($roles, fn (SchoolRole $role): bool => ! in_array($role->id, $otherIds, true)));
+        return array_filter($roles, fn (SchoolRole $role): bool => ! in_array($role->id, $otherIds, true));
     }
 
     /**
@@ -308,7 +309,9 @@ final readonly class SaveStaff
             $roles[$role->id] = $role;
         }
 
-        return array_values($roles);
+        // Keyed by id only to drop a role given twice. Every reader iterates the list or spreads it, so the keys are
+        // never read: the unwrapped mutant is ignored.
+        return array_values($roles); // @pest-mutate-ignore: UnwrapArrayValues
     }
 
     private function role(mixed $item): ?SchoolRole

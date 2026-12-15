@@ -17,12 +17,14 @@ use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 
 /**
- * Daily at SEND_HOUR in the school's own time zone (routes/console.php, every active school): reminds the principals of each contract and
- * probation end of a not-archived staff member from the school's today to DAYS_AHEAD days ahead (P5, T13).
+ * Hourly from SEND_HOUR to the end of the school's own day (routes/console.php, every active school; ruling T93):
+ * reminds the principals of each contract and probation end of a not-archived staff member from the school's today to
+ * DAYS_AHEAD days ahead (P5, T13).
  *
  * Once per staff member, kind and end date: the first run within the window writes its staff_end_reminders row
- * (on conflict do nothing) and only the run whose row is new tells anyone, so a missed day or a date set at short
- * notice reminds on the next run, a changed date reminds again, and a past date never does. Each reminder's row and
+ * (on conflict do nothing) and only the run whose row is new tells anyone, so the day's later runs tell nobody again, a
+ * missed run or a date set at short notice (even to today, after the morning's run) reminds on the next run, a
+ * changed date reminds again, and a past date never does. Each reminder's row and
  * notices are one transaction: a failure leaves neither, and the next run tries again.
  *
  * Every principal gets an inbox notice and a push (the type names no email). The push carries only the type, the
@@ -36,21 +38,22 @@ final class RemindStaffEndDates extends SchoolJob
 
     public const int DAYS_AHEAD = 30;
 
-    /** The hour of the school's own day the reminders go out: the principals' morning (ruling T86). */
+    /** The hour of the school's own day the reminders start: the principals' morning (ruling T86). */
     public const int SEND_HOUR = 7;
 
     /** The inbox notice's target: the app opens the staff member. */
     public const string TARGET_KIND = 'people.staff';
 
     /**
-     * Whether this hour is SEND_HOUR in the current school's time zone: the hourly schedule queues the job once a day,
-     * in the school's morning, whatever its zone. A missed hour is caught the next day (see above).
+     * Whether it is SEND_HOUR or later in the current school's own day (ruling T93): the hourly schedule queues the job
+     * from the school's morning to its midnight, whatever its zone, so a missed hour is caught within the day. Each
+     * run after the first finds its reminders written and tells nobody.
      */
     public static function isDue(): bool
     {
         $clock = app(SchoolClock::class);
 
-        return $clock->local($clock->now())->hour === self::SEND_HOUR;
+        return $clock->local($clock->now())->hour >= self::SEND_HOUR;
     }
 
     public function handle(SchoolClock $clock, Notifier $notifier, Audiences $audiences): void
@@ -92,7 +95,8 @@ final class RemindStaffEndDates extends SchoolJob
         }
 
         // From the two dates as written, each at midnight UTC: whole days, as the staff page counts them (T64).
-        $days = (int) CarbonImmutable::parse($today, 'UTC')->diffInDays(CarbonImmutable::parse($date, 'UTC'));
+        // A whole number of days as a float (Carbon 3): trans_choice() and the replacement read it as that number.
+        $days = CarbonImmutable::parse($today, 'UTC')->diffInDays(CarbonImmutable::parse($date, 'UTC'));
         $values = [
             'name' => $member->name,
             'date' => CarbonImmutable::parse($date, 'UTC')->translatedFormat('j M Y'),

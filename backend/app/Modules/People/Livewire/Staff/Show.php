@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Livewire\Staff;
 
+use App\Modules\People\Actions\DownloadStaffDocument;
 use App\Modules\People\Actions\VoidStaffDocument;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffBankAccount;
@@ -12,6 +13,7 @@ use App\Modules\People\Models\StaffPosition;
 use App\Modules\People\Models\StaffRole;
 use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\SchoolRoles;
+use App\Platform\Files\Models\StoredFile;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
@@ -36,8 +38,8 @@ use Livewire\Component;
  * there at all. Documents, too, are people.staff.private's alone: the standing ones, newest first, each with its
  * kind, title, expiry (marked once past the school's today) and the day it was uploaded; Download mints the file's
  * short-lived link only when it is pressed, after the permission check (nothing is minted as the page is drawn), and
- * Void asks a reason (the kit's void dialog) and hides it (VoidStaffDocument, T12). Nothing private is component
- * state: each render reads the record.
+ * the download is audited (T92); Void asks a reason (the kit's void dialog) and hides it (VoidStaffDocument, T12).
+ * Nothing private is component state: each render reads the record.
  *
  * People is core and names no feature module's route, so there is no link to Leave here (T54).
  */
@@ -73,11 +75,19 @@ class Show extends Component
         $this->loaded = $staff;
     }
 
-    /** Downloads one of this staff member's standing documents: its link is minted now, for people.staff.private only. */
+    /**
+     * Downloads one of this staff member's documents: its link is minted now, for people.staff.private only, and the
+     * download audited (DownloadStaffDocument, T92). A voided one is refused in words above the page (M3).
+     */
     public function download(string $id): void
     {
         $this->requirePermission('people.staff.private');
-        $this->openFile($this->standingDocument($id)->file);
+        $document = $this->document($id);
+
+        $file = $this->handleFieldErrors(fn (): StoredFile => app(DownloadStaffDocument::class)->handle($document), fields: $this->voidFields());
+        if ($file !== null) {
+            $this->openFile($file);
+        }
     }
 
     protected function requireVoidPage(): void
@@ -93,14 +103,14 @@ class Show extends Component
 
     protected function mayAskVoidOf(string $about): bool
     {
-        $this->standingDocument($about);
+        $this->document($about);
 
         return true;
     }
 
     protected function voidWith(string $reason): string
     {
-        $document = $this->standingDocument((string) $this->asked('void'));
+        $document = $this->document((string) $this->asked('void'));
         app(VoidStaffDocument::class)->handle($document, $reason);
 
         return (string) __('people.staff.document.voided', ['title' => $document->title]);
@@ -116,10 +126,13 @@ class Show extends Component
         return ['document' => 'formError'];
     }
 
-    /** This staff member's document $id that stands; a 404 for any other (another's, a voided one, not an id). */
-    private function standingDocument(string $id): StaffDocument
+    /**
+     * This staff member's document $id, voided or not; a 404 for any other (another's, not an id). A voided one is the
+     * Actions' to refuse in words, for a page drawn before the void (phase review M3).
+     */
+    private function document(string $id): StaffDocument
     {
-        return (Str::isUuid($id) ? StaffDocument::query()->whereKey($id)->where('staff_id', $this->recordId)->whereNull('voided_at')->first() : null)
+        return (Str::isUuid($id) ? StaffDocument::query()->whereKey($id)->where('staff_id', $this->recordId)->first() : null)
             ?? abort(404);
     }
 

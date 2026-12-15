@@ -58,6 +58,13 @@ class Form extends Component
     /** @var list<string> the ids of the school's roles held (checked by the Action), so a custom role survives a save */
     public array $roles = [];
 
+    /**
+     * Whether the CID was read into the form at mount (people.staff.private then). Only then is it shown and sent, and
+     * only while the permission still holds: a form opened without it never clears the stored CID (phase review M9).
+     */
+    #[Locked]
+    public bool $cidLoaded = false;
+
     /** The "you are removing your own admin role" question is open (owner decision O19). Set only by save(). */
     #[Locked]
     public bool $confirmingOwnRole = false;
@@ -65,6 +72,7 @@ class Form extends Component
     public function mount(?Staff $staff = null): void
     {
         $this->requirePermission('people.staff.manage');
+        $this->cidLoaded = $this->may('people.staff.private');
 
         if ($staff?->exists) {
             $this->recordId = $staff->id;
@@ -72,7 +80,7 @@ class Form extends Component
             $this->staffNo = $staff->staff_no ?? '';
             $this->email = $staff->email ?? '';
             $this->phone = $staff->phone ?? '';
-            $this->cid = $this->may('people.staff.private') ? ($staff->cid ?? '') : '';
+            $this->cid = $this->cidLoaded ? ($staff->cid ?? '') : '';
             $this->employmentType = $staff->employment_type->value ?? '';
             $this->contractEndsOn = $staff->contract_ends_on?->toDateString() ?? '';
             $this->probationEndsOn = $staff->probation_ends_on?->toDateString() ?? '';
@@ -114,6 +122,12 @@ class Form extends Component
         $this->confirmingOwnRole = false;
     }
 
+    /** Whether the CID field is the form's to show and send now: loaded at mount, and the permission still held. */
+    private function sendsCid(): bool
+    {
+        return $this->cidLoaded && $this->may('people.staff.private');
+    }
+
     private function persist(): void
     {
         $staff = $this->recordId === null ? null : Staff::query()->whereKey($this->recordId)->firstOrFail();
@@ -130,7 +144,7 @@ class Form extends Component
             'qualifications' => $this->qualifications,
             'roles' => $this->roles,
         ];
-        if ($this->may('people.staff.private')) {
+        if ($this->sendsCid()) {
             $data['cid'] = $this->cid;
         }
 
@@ -170,7 +184,7 @@ class Form extends Component
             'title' => $title,
             'roleOptions' => $roles,
             'employmentTypes' => EmploymentType::options(),
-            'showCid' => $this->may('people.staff.private'),
+            'showCid' => $this->sendsCid(),
             'backUrl' => route('people.staff', ['school' => app(CurrentSchool::class)->require()]),
         ])->title($title);
     }

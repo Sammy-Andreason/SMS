@@ -28,7 +28,8 @@ return [
         'people.student.health.view' => 'permission.people.student.health.view',
         // Owner decision O21: the questionnaire's partnership part (communication, expectations, feedback).
         'people.student.partnership.view' => 'permission.people.student.partnership.view',
-        // Stage 2 part 2 (T36): a staff member's private details (CID, bank account, documents).
+        // Stage 2 part 2 (T36): a staff member's private details (CID, bank account, documents). The school admin's
+        // by default; not support's (ruling T91).
         'people.staff.private' => 'permission.people.staff.private',
         // The parent and student apps: their own children, their own record.
         'app.children.view' => 'permission.app.children.view',
@@ -36,8 +37,10 @@ return [
     ],
     'roleGrants' => [
         'school_admin' => [...$manage, 'people.student.readmit', 'people.student.health.view', 'people.student.partnership.view', 'people.staff.private'],
-        // Support acts for the school admin, except granting support access itself (a Platform permission).
-        'support' => [...$manage, 'people.staff.private'],
+        // Support acts for the school admin, except granting support access itself (a Platform permission), and
+        // without staff private details (ruling T91: CIDs, bank accounts and CID copies stay the school's own, as O14
+        // kept re-admission). Support's permissions come from here at each request, so no stored row changes.
+        'support' => $manage,
         'principal' => ['people.staff.view', 'people.student.view', 'people.student.health.view', 'people.student.partnership.view'],
         'facilitator' => ['people.student.view'],
         // The accountant finds a student and their fees from the student page (ruling, fees C4 review); the

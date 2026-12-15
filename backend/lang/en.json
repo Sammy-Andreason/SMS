@@ -56,7 +56,7 @@
     "people.staff.beyond_own": "Ask a school admin to archive or restore this person: their role can do more than yours.",
     "people.staff.cid_invalid": "Enter the CID or identity document number, at most 32 characters.",
     "people.staff.cid_taken": "Another staff member already has this CID.",
-    "people.staff.cid_not_allowed": "Only a school admin can change a staff member's CID.",
+    "people.staff.cid_not_allowed": "You do not have permission to change a staff member's CID.",
     "people.staff.employment_type_invalid": "Choose an employment type from the list.",
     "people.staff.contract_ends_on_invalid": "Enter the contract end as a valid date.",
     "people.staff.probation_ends_on_invalid": "Enter the probation end as a valid date.",
@@ -4687,7 +4687,7 @@
     "leave.notice.request_decided.note": " Note: :note",
     "leave.notice.request_decided.subject": "Your leave request was decided",
     "people.notice.staff_contract_ending.title": "Contract ends soon: :name",
-    "people.notice.staff_contract_ending.body": ":name's contract ends on :date, :when. Renew it or record the change on the staff page.",
+    "people.notice.staff_contract_ending.body": ":name's contract ends on :date, :when. Ask the office to renew it or record the change.",
     "people.notice.staff_probation_ending.title": "Probation ends soon: :name",
     "people.notice.staff_probation_ending.body": ":name's probation ends on :date, :when."
 }

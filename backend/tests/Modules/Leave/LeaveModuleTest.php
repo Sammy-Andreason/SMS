@@ -33,7 +33,8 @@ const PART_2_GRANTS = [
     'leave.types.manage' => ['principal', 'school_admin', 'support'],
     'leave.balance.view_all' => ['principal', 'school_admin', 'support'],
     'leave.balance.adjust' => ['school_admin'],
-    'people.staff.private' => ['school_admin', 'support'],
+    // Ruling T91: the school admin's alone; a support grant does not read private staff details.
+    'people.staff.private' => ['school_admin'],
 ];
 
 /** @return array<array-key, mixed> lang/en.json */
@@ -163,7 +164,7 @@ it('labels every new permission, problem code, type and setting in lang/en.json'
         'leave.notice.request_decided.note' => ' Note: :note',
         'leave.notice.request_decided.subject' => 'Your leave request was decided',
         'people.notice.staff_contract_ending.title' => 'Contract ends soon: :name',
-        'people.notice.staff_contract_ending.body' => ":name's contract ends on :date, :when. Renew it or record the change on the staff page.",
+        'people.notice.staff_contract_ending.body' => ":name's contract ends on :date, :when. Ask the office to renew it or record the change.",
         'people.notice.staff_probation_ending.title' => 'Probation ends soon: :name',
         'people.notice.staff_probation_ending.body' => ":name's probation ends on :date, :when.",
     ];

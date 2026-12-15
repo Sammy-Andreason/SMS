@@ -21,8 +21,8 @@ use Livewire\WithFileUploads;
 
 /**
  * `/staff/{staff}/documents/new`: adds a document to a staff member's record (AddStaffDocument, P4): its kind, a title,
- * an optional expiry and the file (a PDF or a picture; FileStore sniffs it). people.staff.private, checked on every
- * request. Back to the staff page on save.
+ * an optional expiry and the file (a PDF or a picture; FileStore sniffs it). people.staff.view and people.staff.private
+ * (ruling T94: the form is reached from the staff page, and goes back to it on save), checked on every request.
  */
 #[Layout('ui::layouts.school')]
 class DocumentForm extends Component
@@ -50,6 +50,7 @@ class DocumentForm extends Component
     public function boot(): void
     {
         // Every request, not only the first: the access is resolved per request.
+        $this->requirePermission('people.staff.view');
         $this->requirePermission('people.staff.private');
     }
 
