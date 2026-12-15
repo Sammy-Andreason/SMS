@@ -255,11 +255,14 @@ it('schedules the reminders every hour, queued for each active school at 07:00 i
     expect($event)->toBeInstanceOf(CallbackEvent::class)
         ->and($event?->expression)->toBe('0 * * * *');
 
-    // 06:00 in Thimphu (00:00 UTC): none; 08:00: none; 07:00 (01:00 UTC, ruling T86): every active school.
-    foreach (['2027-01-12 06:00', '2027-01-12 08:00', '2027-01-12 07:00'] as $at) {
+    // 06:00 in Thimphu (00:00 UTC): none; 08:00: none; 07:00 (01:00 UTC, ruling T86): every active school, once.
+    foreach (['2027-01-12 06:00', '2027-01-12 08:00'] as $at) {
         Carbon::setTestNow(CarbonImmutable::parse($at, 'Asia/Thimphu'));
         $event?->run(app());
+        expect(Queue::pushed(RemindStaffEndDates::class))->toHaveCount(0);
     }
+    Carbon::setTestNow(CarbonImmutable::parse('2027-01-12 07:00', 'Asia/Thimphu'));
+    $event?->run(app());
     $schools = Queue::pushed(RemindStaffEndDates::class)->map(fn (mixed $job): string => $job instanceof RemindStaffEndDates ? $job->schoolId : '')->all();
     expect($schools)->toContain($a->id, $b->id)
         ->and($schools)->toHaveCount(count(array_unique($schools)));

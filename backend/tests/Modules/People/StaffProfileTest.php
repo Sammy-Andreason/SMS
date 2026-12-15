@@ -201,7 +201,8 @@ it('refuses an employment type that is not one of the four', function (): void {
     [$a] = twoSchools();
 
     expect(array_map(fn (EmploymentType $type): string => $type->value, EmploymentType::cases()))
-        ->toBe(['permanent', 'contract', 'part_time', 'visiting']);
+        ->toBe(['permanent', 'contract', 'part_time', 'visiting'])
+        ->and(EmploymentType::options())->toBe(['permanent' => 'Permanent', 'contract' => 'Contract', 'part_time' => 'Part-time', 'visiting' => 'Visiting']);
 
     $error = profileError($a, ['name' => 'Karma', 'employment_type' => 'temporary', 'roles' => []]);
     expect($error?->field)->toBe('employment_type')

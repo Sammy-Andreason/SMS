@@ -70,12 +70,8 @@ function grantPrincipal(School $school, string ...$permissions): void
 }
 
 it('names the six banks', function (): void {
-    $labels = [];
-    foreach (StaffBank::cases() as $bank) {
-        $labels[$bank->value] = $bank->label();
-    }
-
-    expect($labels)->toBe([
+    // Each bank's label, as the form's select offers them.
+    expect(StaffBank::options())->toBe([
         'bob' => 'Bank of Bhutan',
         'bnb' => 'Bhutan National Bank',
         'dpnb' => 'Druk PNB Bank',

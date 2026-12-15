@@ -145,12 +145,8 @@ it('uploads a PDF and an image as staff documents, the image re-encoded', functi
     expect(inSchool($a, fn (): array => StaffDocument::query()->where('staff_id', $staff->id)->orderBy('title')->pluck('title')->all()))
         ->toBe(['Appointment letter 2027', 'B.Ed. certificate', 'CID card']);
 
-    // The kinds, by their words.
-    $labels = [];
-    foreach (StaffDocumentKind::cases() as $kind) {
-        $labels[$kind->value] = $kind->label();
-    }
-    expect($labels)->toBe([
+    // The kinds, by their words, as the form's select offers them.
+    expect(StaffDocumentKind::options())->toBe([
         'cid_copy' => 'CID copy',
         'appointment_letter' => 'Appointment letter',
         'contract' => 'Contract',
