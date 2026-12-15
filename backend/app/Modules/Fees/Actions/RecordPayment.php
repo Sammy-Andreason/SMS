@@ -56,8 +56,9 @@ use Illuminate\Database\QueryException;
  * payment (design 5.3). Opened from a bank statement line ($fromLine), that line's bank row next (Banking's lock order
  * step 5, through the Platform's BankLines): a line matched or set aside already is refused (`form|ui.bank_line.done`),
  * and so is another account than its bank (`deposit_account_id|fees.payment.line_bank_fixed`); the payment is matched
- * to the line before the transaction ends (live re-test N9). Then the month locked open, then the receipt number,
- * before the journal's (Counter order).
+ * to the line before the transaction ends (live re-test N9). For a number that is not a cheque's, the number's lock
+ * next (FeeEnrolmentLocks::bankReference(), step 6a: a deposit of another student with the same number waits here,
+ * B2.2a review F1). Then the month locked open, then the receipt number, before the journal's (Counter order).
  * The new payment's own row is locked by the allocations' line check (its own, seen by nobody else).
  *
  * The duplicate index is the real check of a reference: one saved at the same moment by another clerk makes the
@@ -135,6 +136,11 @@ final readonly class RecordPayment
         if ($lineBank !== null && $payment->depositAccountId !== $lineBank) {
             throw new FieldError('deposit_account_id', 'fees.payment.line_bank_fixed');
         }
+        // Step 6a (B2.2a review F1): the number's lock before any read of where it stands, so a deposit of another
+        // student with the same number, saved at the same moment, is seen once it commits.
+        if ($payment->bankRefKey !== null && $payment->method !== PaymentMethod::Cheque) {
+            FeeEnrolmentLocks::bankReference($this->current->require()->id, $payment->depositAccountId, $payment->bankRefKey);
+        }
         $this->checkFacts($payment);
 
         $allocations = [];
@@ -175,6 +181,8 @@ final readonly class RecordPayment
         $this->audit->record(self::AUDIT, $record, after: [
             'receipt_no' => $receiptNo, 'amount' => $record->amount->chhetrum, 'method' => $payment->method->value, 'received_on' => $payment->receivedOn->toDateString(), 'entry_date' => $entryDate->toDateString(),
             'students' => count($payment->lines), 'advance' => Money::sum(array_map(fn (AllocationResult $result): Money => $result->advance, $allocations))->chhetrum,
+            // The clerk's "the same transfer" (R22): the payment has no column for it (R91), so its audit keeps it.
+            'same_transfer' => $payment->sameTransfer,
         ]);
         $this->bankLines->match($fromLine, PaymentRecorded::SOURCE_TYPE, $record->id, $entryDate, $record->amount);
 

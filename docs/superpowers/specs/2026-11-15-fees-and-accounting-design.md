@@ -721,6 +721,10 @@ Every Action takes its locks in this order. Because the order is one, two Action
 6. fee_payment       (FOR UPDATE)      a new payment's own row, and, for an Action that adds allocations to payments that already exist
                                         (advance applied, a release), those payment rows in id order, before step 7: the line-usage trigger
                                         locks the line's payment at each allocation (amended at C7a); bills, bank account row
+6a. bank reference    (transaction advisory lock on the school, the money account and the journal number's key; RecordPayment and
+                       RecordDeposit, for a number that is not a cheque's, before they read where the number stands: a payment and a
+                       deposit, or two deposits, of different students share no fee_enrolment, so this is what serialises them;
+                       amended at the pilot plan's B2.2a review, F1)
 7. fiscal_period      (FOR SHARE; taken explicitly by Poster before numbering, and again by the journals trigger)
 8. document_counters  (FOR UPDATE)      held shortest
 9. ledger_account     (FOR SHARE; taken by the journal_lines trigger on each line's account, after the counter)
@@ -733,6 +737,7 @@ Two rules keep step 9 out of any cycle:
 | Race | What happens |
 |------|--------------|
 | Two clerks record the same transfer | Different form ids, same number: the unique index lets one in; the other gets the duplicate message with the first receipt (§5.2). |
+| A payment and a deposit, or two deposits, of different students carry one journal number | Each takes the number's lock (step 6a) before it reads; the second waits, then sees the first and is refused unless "the same transfer" is ticked (pilot plan B2.2a review F1). |
 | One clerk double-submits | Same form id: the stored payment is returned (§5.3). |
 | Two payments allocate to the same charge | Both lock the student's fee enrolments (step 4) in id order; the second waits, re-reads outstanding and allocates what is left, the rest to advance. The over-settlement trigger is the backstop. |
 | Dues generation races `ChangeClass`, `VoidEnrolment`, leaving or re-admission | People's Action holds the enrolment `FOR UPDATE`; generation asks `FOR SHARE` and waits, then reads the new state. In the other order, People waits and then `EnrolmentChangeGate` sees the new charges. |

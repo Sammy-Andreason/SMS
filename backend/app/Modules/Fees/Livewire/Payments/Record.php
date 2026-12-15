@@ -332,6 +332,13 @@ class Record extends Component
         $this->checkReference();
     }
 
+    /** Another number typed: the tick goes at once, so it is never carried to a number not yet checked (B2.2a review F3). */
+    public function updatedBankRef(): void
+    {
+        $this->offerSameTransfer = false;
+        $this->sameTransfer = false;
+    }
+
     public function updatedReceivedOn(): void
     {
         $this->clearPostOnToday();

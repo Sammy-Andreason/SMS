@@ -2,11 +2,16 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\Input\RecordDepositInput;
+use App\Modules\Fees\Actions\Input\RecordPaymentInput;
 use App\Modules\Fees\Actions\RecordDeposit;
+use App\Modules\Fees\Actions\RecordPayment;
 use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeeEnrolment;
+use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\PaymentMethod;
+use App\Modules\Fees\Queries\FeeEnrolmentLocks;
 use App\Modules\Fees\Support\DepositNumbers;
 use App\Modules\People\Models\Enrolment;
 use App\Platform\Http\FieldError;
@@ -112,4 +117,64 @@ it('serialises a fee payment and a deposit of one student carrying one journal n
         $ticked = new RecordDepositInput($in->id, $in->studentId, $in->amount, $in->receivedOn, $in->method, $in->depositAccountId, $in->bankRef, sameTransfer: true);
         expect(app(RecordDeposit::class)->handle($ticked)->receipt_no)->toBe('DEP-2026-000001');
     }, ['Pema']);
+});
+
+/**
+ * The other clerk's side of a cross-student race (B2.2a review F1): Karma's deposit of BT-7001, recorded as
+ * RecordDeposit does it, taking the journal number's lock (step 6a) before it reads and inserts, and not yet committed.
+ *
+ * @return array{RaceHolder, string} the holder and the deposit's id
+ */
+function drKarmaHolds(FeeRace $r, string $name): array
+{
+    $karma = $r->enrolment('Karma');
+    $account = LedgerChart::account('1100')->id;
+    $vars = [
+        'school' => $r->school->id, 'deposit' => (string) Str::uuid7(), 'student' => $karma->student_id, 'account' => $account, 'user' => $r->user->id,
+        'lock' => FeeEnrolmentLocks::bankReferenceKey($r->school->id, $account, 'BT7001'),
+    ];
+    $holder = RaceHolder::start($name, <<<'PHP'
+        $pdo->prepare('select pg_advisory_xact_lock(hashtext(?))')->execute([$c['lock']]);
+        $pdo->prepare("insert into fee_deposits (id, school_id, student_id, kind, amount, received_on, entry_date, method, deposit_account_id, bank_ref, bank_ref_key, receipt_no, recorded_by_user_id, recorded_at, payload_hash, created_at, updated_at) values (?, ?, ?, 'received', 1250000, '2026-03-11', '2026-03-11', 'bank_transfer', ?, 'BT-7001', 'BT7001', 'DEP-2026-000901', ?, now(), 'other', now(), now())")
+            ->execute([$c['deposit'], $c['school'], $c['student'], $c['account'], $c['user']]);
+        echo 'saving';
+        PHP, $vars);
+
+    return [$holder, $vars['deposit']];
+}
+
+it('serialises two students\' deposits carrying one journal number: the second waits for the first and is refused without the tick', function (): void {
+    FeeRace::run(function (FeeRace $r): void {
+        $pema = $r->enrolment('Pema');
+        [$holder, $karmaDeposit] = drKarmaHolds($r, 'fees_sibling_deposits_holder');
+
+        $started = microtime(true);
+        $refusal = drRefusal(fn () => app(RecordDeposit::class)->handle(drInput($pema, 'bt 7001')));
+        $waited = microtime(true) - $started;
+
+        // Pema's deposit waited at the number's lock (the two students share no fee enrolment), then saw Karma's.
+        expect($holder->output())->toBe('saving')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and([$refusal?->field, $refusal?->messageKey])->toBe(['bank_ref', 'fees.deposit.reference_on_deposit'])
+            ->and($refusal?->replace['receipt'] ?? null)->toBe('DEP-2026-000901')
+            ->and(FeeDeposit::query()->pluck('id')->all())->toBe([$karmaDeposit]);
+    }, ['Pema', 'Karma']);
+});
+
+it('serialises a deposit of one student and a fee payment of another carrying one journal number: the payment waits and is refused without the tick', function (): void {
+    FeeRace::run(function (FeeRace $r): void {
+        $pema = $r->enrolment('Pema');
+        [$holder] = drKarmaHolds($r, 'fees_deposit_then_payment_holder');
+
+        $in = new RecordPaymentInput((string) Str::uuid7(), CarbonImmutable::parse('2026-03-12'), PaymentMethod::BankTransfer, LedgerChart::account('1100')->id, 'BT-7001', null, null, [new PaymentLineInput($pema->student_id, Money::ngultrum(14_000))]);
+        $started = microtime(true);
+        $refusal = drRefusal(fn () => app(RecordPayment::class)->handle($in));
+        $waited = microtime(true) - $started;
+
+        expect($holder->output())->toBe('saving')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and([$refusal?->field, $refusal?->messageKey])->toBe(['bank_ref', 'fees.payment.reference_on_deposit'])
+            ->and($refusal?->replace['receipt'] ?? null)->toBe('DEP-2026-000901')
+            ->and(FeePayment::query()->count())->toBe(0);
+    }, ['Pema', 'Karma']);
 });

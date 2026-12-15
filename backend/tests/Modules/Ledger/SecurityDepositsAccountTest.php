@@ -31,6 +31,7 @@ use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LedgerChart;
 use Tests\Support\ManualJournals;
+use Tests\Support\Money\ChecksBooksAfterEach;
 use Tests\Support\Postings;
 
 /*
@@ -469,6 +470,16 @@ it('never points two per-student mappings at one account: deposits onto the adva
     $screen->call('save');
     $screen->assertHasErrors('account');
     $screen->assertSee(__('ledger.mapping.account_shared', ['key' => __('ledger.mapping_key.fees.advance')]));
+});
+
+it('refuses deposits onto the advance account when that account already has lines, still as account_shared (B2.2a review F4)', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    ChecksBooksAfterEach::leaveUnchecked('advance is posted with no payment behind it, to give its account lines');
+    Postings::post(Postings::request([Postings::line('1010', Side::Debit, 1_000), Postings::line('2100', Side::Credit, 1_000, Student::factory()->create()->id)], '2026-11-10'));
+
+    expect(refusedWith(fn () => app(SetMapping::class)->handle('fees.deposit', LedgerChart::account('2100')->id)))->toBe('account|ledger.mapping.account_shared')
+        ->and(sdMapped('fees.deposit'))->toBe('2400');
 });
 
 it('never lets a manual journal post to 2400 without a student once it is a control account', function (): void {

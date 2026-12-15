@@ -15,6 +15,7 @@ use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\Queries\DuplicateReference;
+use App\Modules\Fees\Queries\FeeEnrolmentLocks;
 use App\Modules\Fees\Queries\NewestEnrolments;
 use App\Modules\Fees\Support\DepositAccounts;
 use App\Modules\Ledger\Contracts\BooksSetup;
@@ -57,8 +58,10 @@ use Illuminate\Support\Str;
  *
  * Lock order (design 5.5, as RecordPayment): the student FOR KEY SHARE; with no fee enrolment, the newest enrolment
  * not void FOR SHARE and the fee enrolment made (EnsureFeeEnrolment); every fee enrolment of the student FOR UPDATE
- * (a fee payment of the student waits here too); then the month (Periods::lockOpenOrToday), then the deposit number,
- * then the journal's. The form id's idempotency is Platform\Database\FormId.
+ * (a fee payment of the student waits here too); for a number that is not a cheque's, the number's lock
+ * (FeeEnrolmentLocks::bankReference(), step 6a: a deposit or fee payment of another student with the same number
+ * waits here, B2.2a review F1); then the month (Periods::lockOpenOrToday), then the deposit number, then the
+ * journal's. The form id's idempotency is Platform\Database\FormId.
  */
 final readonly class RecordDeposit
 {
@@ -117,6 +120,11 @@ final readonly class RecordDeposit
         $existing = FormId::replayed(FeeDeposit::query(), $in->id, $hash, new FieldError('form', 'fees.deposit.changed'), new FieldError('form', 'fees.deposit.id_voided'));
         if ($existing !== null) {
             return $existing;
+        }
+        // Step 6a (B2.2a review F1): the number's lock before any read of where it stands, so another student's
+        // deposit or fee payment of the same number, saved at the same moment, is seen once it commits.
+        if ($key !== null && $in->method !== PaymentMethod::Cheque) {
+            FeeEnrolmentLocks::bankReference($this->current->require()->id, $in->depositAccountId, $key);
         }
         $this->checkFacts($in, $key);
 

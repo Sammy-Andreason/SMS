@@ -247,10 +247,14 @@ it('refuses a fee payment whose journal number is on a standing deposit until th
     $ticked = new RecordPaymentInput($in->id, $in->receivedOn, $in->method, $in->depositAccountId, $in->bankRef, null, null, $in->lines, false, true);
     $payment = app(RecordPayment::class)->handle($ticked);
     expect($payment->receipt_no)->toBe('RCT-2026-000001')
+        // The tick leaves its mark on the payment's audit event (B2.2a review F2: a payment has no column for it).
+        ->and(AuditEvent::query()->where('action', RecordPayment::AUDIT)->where('subject_id', $payment->id)->sole()->after)->toMatchArray(['same_transfer' => true])
         // The tick is part of what was submitted: the same form without it is another payload.
         ->and(refusedWith(fn () => app(RecordPayment::class)->handle($in)))->toBe('form|fees.payment.changed')
         // A cheque payment is never refused by it.
         ->and(FeePayments::record([[$pema->student_id, 1]], method: PaymentMethod::Cheque, ref: 'BT-5001')->receipt_no)->toBe('RCT-2026-000002');
+    $cheque = FeePayment::query()->where('receipt_no', 'RCT-2026-000002')->sole();
+    expect(AuditEvent::query()->where('action', RecordPayment::AUDIT)->where('subject_id', $cheque->id)->sole()->after)->toMatchArray(['same_transfer' => false]);
 });
 
 it('posts on today\'s date for a closed month when asked, and refuses with fees.deposit.period_closed otherwise', function (): void {
@@ -360,7 +364,7 @@ it('runs ledger:verify clean in a school with no fees.deposit mapping and no dep
     expect(rdVerify())->toBe(['['.FeesSubledgerChecks::DEPOSIT.'] '.__('fees.verify.deposit_not_set_up')]);
 });
 
-it('takes its locks in the house order: student, fee enrolments, month, deposit number, journal number', function (): void {
+it('takes its locks in the house order: student, fee enrolments, the journal number\'s lock, month, deposit number, journal number', function (): void {
     ['section' => $section] = FeePayments::school();
     // Karma has no fee enrolment yet, so her enrolment is read FOR SHARE before hers is made.
     $karma = FeeEnrolments::enrol($section, 'Karma');
@@ -370,6 +374,8 @@ it('takes its locks in the house order: student, fee enrolments, month, deposit 
     DB::listen(function (QueryExecuted $query) use (&$seen): void {
         if (preg_match('/for (key share|share|update)\s*$/', $query->sql, $match) === 1 && preg_match('/from "(\w+)"/', $query->sql, $table) === 1) {
             $seen[] = "{$table[1]} {$match[1]}";
+        } elseif (str_contains($query->sql, 'pg_advisory_xact_lock') && is_string($query->bindings[0] ?? null) && str_starts_with($query->bindings[0], 'fees_bank_ref:')) {
+            $seen[] = 'bank reference';
         } elseif (str_contains($query->sql, 'insert into document_counters')) {
             $counter = $query->bindings[2] ?? null;
             $seen[] = 'counter '.(is_string($counter) ? $counter : '?');
@@ -385,7 +391,8 @@ it('takes its locks in the house order: student, fee enrolments, month, deposit 
         }
     }
     // The Poster takes the month again, held already, before the journal's number (no new lock).
-    expect($locks)->toBe(['students key share', 'enrolments share', 'fee_enrolments update', 'fiscal_periods share', 'counter deposit', 'fiscal_periods share', 'counter journal']);
+    // The journal number's lock (step 6a, B2.2a review F1) after the fee enrolments, before the month.
+    expect($locks)->toBe(['students key share', 'enrolments share', 'fee_enrolments update', 'bank reference', 'fiscal_periods share', 'counter deposit', 'fiscal_periods share', 'counter journal']);
 });
 
 it('offers "the same transfer" on the payment form when the journal number is on a deposit, and records the payment once it is ticked', function (): void {
@@ -419,6 +426,10 @@ it('offers "the same transfer" on the payment form when the journal number is on
     $screen->set('bankRef', 'BT-5001');
     $screen->call('checkReference');
     $screen->set('sameTransfer', true);
+    // The number edited (B2.2a review F3): the tick goes at once, before the field is left and checked again.
+    $screen->set('bankRef', 'BT-5001 ');
+    $screen->assertSet('offerSameTransfer', false);
+    $screen->assertSet('sameTransfer', false);
     $screen->set('bankRef', 'MB-9');
     $screen->call('checkReference');
     $screen->assertSet('offerSameTransfer', false);
