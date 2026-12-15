@@ -1,5 +1,7 @@
-{{-- A staff member's record to read: Details and Qualifications (P2), Position and Bank account (P3); the CID and the
-     account as the viewer may see them ($bankAccounts is null for anyone without people.staff.private). --}}
+{{-- A staff member's record to read: Details and Qualifications (P2), Position and Bank account (P3), Documents (P4);
+     the CID and the account as the viewer may see them ($bankAccounts and $documents are null for anyone without
+     people.staff.private). A document's Download and Void are buttons: its link is minted only when Download is
+     pressed, and Void opens the kit's void dialog with a reason. --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('people.staff.title')" :title="$staff->name">
         <x-slot:actions>
@@ -11,6 +13,10 @@
     </x-ui::page-header>
 
     <x-ui::flash />
+
+    @error('formError')
+        <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
+    @enderror
 
     @if ($staff->archived_at !== null)
         <div class="flex flex-wrap gap-2">
@@ -115,5 +121,53 @@
                 @endif
             </section>
         @endif
+
+        @if ($documents !== null)
+            <section class="border-t border-line pt-4">
+                <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <h3 class="m-0 text-[15px]">{{ __('people.staff.document.title') }}</h3>
+                    <a href="{{ $documentUrl }}" class="ui-btn">{{ __('people.staff.document.add') }}</a>
+                </div>
+                @if ($documents === [])
+                    <p class="m-0 text-muted">{{ __('people.staff.document.none') }}</p>
+                @else
+                    <div class="ui-table-wrap">
+                        <table class="ui-table">
+                            <thead><tr>
+                                <th scope="col">{{ __('people.staff.document.title_label') }}</th>
+                                <th scope="col">{{ __('people.staff.document.kind_label') }}</th>
+                                <th scope="col">{{ __('people.staff.document.expires_on') }}</th>
+                                <th scope="col">{{ __('people.staff.document.uploaded_on') }}</th>
+                                <th scope="col"><span class="sr-only">{{ __('ui.table.actions') }}</span></th>
+                            </tr></thead>
+                            <tbody>
+                                @foreach ($documents as $row)
+                                    <tr wire:key="document-{{ $row['id'] }}">
+                                        <td class="break-words">{{ $row['title'] }}</td>
+                                        <td>{{ $row['kind'] }}</td>
+                                        <td>
+                                            @if ($row['expires'] !== null)
+                                                @if ($row['expired'])
+                                                    <span class="text-bad">{{ $row['expires'] }}</span> <span class="sr-only">{{ __('people.staff.document.expired') }}</span>
+                                                @else
+                                                    {{ $row['expires'] }}
+                                                @endif
+                                            @endif
+                                        </td>
+                                        <td>{{ $row['uploaded'] }}</td>
+                                        <td class="whitespace-nowrap text-right">
+                                            <button type="button" class="ui-btn" wire:click="download('{{ $row['id'] }}')">{{ __('people.staff.document.download') }}</button>
+                                            <button type="button" class="ui-btn ui-btn-danger" wire:click="askVoidOf('{{ $row['id'] }}')">{{ __('people.staff.document.void') }}</button>
+                                        </td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                @endif
+            </section>
+        @endif
     </div>
+
+    <x-ui::void-dialog :asking="$asking" :message="__('people.staff.document.void_confirm')" :label="__('people.staff.document.void')" />
 </div>

@@ -96,6 +96,16 @@ class Staff extends Model
         return $this->hasMany(StaffBankAccount::class);
     }
 
+    /**
+     * Every document, voided ones too (P4): the staff page lists those that stand, to people.staff.private holders.
+     *
+     * @return HasMany<StaffDocument, $this>
+     */
+    public function documents(): HasMany
+    {
+        return $this->hasMany(StaffDocument::class);
+    }
+
     /** The position in force on the school's today: the latest dated on or before it; null when none is yet. */
     public function currentPosition(): ?StaffPosition
     {

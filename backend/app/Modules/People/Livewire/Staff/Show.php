@@ -4,18 +4,24 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Livewire\Staff;
 
+use App\Modules\People\Actions\VoidStaffDocument;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffBankAccount;
+use App\Modules\People\Models\StaffDocument;
 use App\Modules\People\Models\StaffPosition;
 use App\Modules\People\Models\StaffRole;
 use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\SchoolRoles;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
+use App\Platform\Ui\Forms\HandlesFieldErrors;
+use App\Platform\Ui\Forms\OpensFiles;
 use App\Platform\Ui\Forms\RequiresPermission;
+use App\Platform\Ui\Forms\VoidsFromDialog;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
@@ -24,17 +30,21 @@ use Livewire\Component;
  * `/staff/{staff}`: a staff member's record to read, for anyone who may view staff (a manager also gets Edit).
  * Details (staff number, contacts, roles, employment type, joined, the contract and probation end with "in N days"
  * within 30 days of it, ruling T64), Qualifications, Position (the one in force, and its history newest first, P3)
- * and Bank account (P3). The CID shows in full only to people.staff.private holders; others see the mask and its last
+ * and Bank account (P3), and Documents (P4). The CID shows in full only to people.staff.private holders; others see the mask and its last
  * four characters (T5), or the mask alone for a CID of four or fewer (T63). The bank account shows to
  * people.staff.private holders only, as the bank and the account's last four digits; to anyone else the section is not
- * there at all. Nothing private is component state: each render reads the record.
+ * there at all. Documents, too, are people.staff.private's alone: the standing ones, newest first, each with its
+ * kind, title, expiry (marked once past the school's today) and the day it was uploaded; Download mints the file's
+ * short-lived link only when it is pressed, after the permission check (nothing is minted as the page is drawn), and
+ * Void asks a reason (the kit's void dialog) and hides it (VoidStaffDocument, T12). Nothing private is component
+ * state: each render reads the record.
  *
  * People is core and names no feature module's route, so there is no link to Leave here (T54).
  */
 #[Layout('ui::layouts.school')]
 class Show extends Component
 {
-    use RequiresPermission;
+    use HandlesFieldErrors, OpensFiles, RequiresPermission, VoidsFromDialog;
 
     /** The mask shown before a CID's last four characters. */
     public const string MASK = '•••••••';
@@ -61,6 +71,56 @@ class Show extends Component
     {
         $this->recordId = $staff->id;
         $this->loaded = $staff;
+    }
+
+    /** Downloads one of this staff member's standing documents: its link is minted now, for people.staff.private only. */
+    public function download(string $id): void
+    {
+        $this->requirePermission('people.staff.private');
+        $this->openFile($this->standingDocument($id)->file);
+    }
+
+    protected function requireVoidPage(): void
+    {
+        $this->requirePermission('people.staff.private');
+    }
+
+    /** The page voids a document, never itself. */
+    protected function mayAskVoid(): bool
+    {
+        return false;
+    }
+
+    protected function mayAskVoidOf(string $about): bool
+    {
+        $this->standingDocument($about);
+
+        return true;
+    }
+
+    protected function voidWith(string $reason): string
+    {
+        $document = $this->standingDocument((string) $this->asked('void'));
+        app(VoidStaffDocument::class)->handle($document, $reason);
+
+        return (string) __('people.staff.document.voided', ['title' => $document->title]);
+    }
+
+    /**
+     * The Action's refusals about the document show above the page.
+     *
+     * @return array<string, string>
+     */
+    protected function voidFields(): array
+    {
+        return ['document' => 'formError'];
+    }
+
+    /** This staff member's document $id that stands; a 404 for any other (another's, a voided one, not an id). */
+    private function standingDocument(string $id): StaffDocument
+    {
+        return (Str::isUuid($id) ? StaffDocument::query()->whereKey($id)->where('staff_id', $this->recordId)->whereNull('voided_at')->first() : null)
+            ?? abort(404);
     }
 
     /**
@@ -167,6 +227,28 @@ class Show extends Component
         return ['current' => $current?->id, 'rows' => $rows];
     }
 
+    /**
+     * The documents that stand, newest first, as shown.
+     *
+     * @return list<array{id: string, kind: string, title: string, expires: ?string, expired: bool, uploaded: string}>
+     */
+    private static function documents(Staff $staff): array
+    {
+        $clock = app(SchoolClock::class);
+        $today = $clock->today()->toDateString();
+
+        return array_values($staff->documents()->whereNull('voided_at')->orderByDesc('created_at')->orderByDesc('id')->get()
+            ->map(fn (StaffDocument $row): array => [
+                'id' => $row->id,
+                'kind' => $row->kind->label(),
+                'title' => $row->title,
+                'expires' => $row->expires_on?->toDateString(),
+                'expired' => $row->expires_on !== null && $row->expires_on->toDateString() < $today,
+                'uploaded' => $clock->local($row->created_at)->toDateString(),
+            ])
+            ->all());
+    }
+
     private function record(): Staff
     {
         return $this->loaded ??= Staff::query()->whereKey($this->recordId)->firstOrFail();
@@ -185,6 +267,9 @@ class Show extends Component
             'positions' => self::positions($staff),
             // Nothing of the account to anyone without people.staff.private, not even that there is one.
             'bankAccounts' => $private ? self::bankAccounts($staff) : null,
+            // The same for documents: not read, not listed, no Add.
+            'documents' => $private ? self::documents($staff) : null,
+            'documentUrl' => $private ? route('people.staff.document', ['school' => $school, 'staff' => $staff]) : null,
             'editUrl' => $manage ? route('people.staff.edit', ['school' => $school, 'staff' => $staff]) : null,
             'positionUrl' => $manage ? route('people.staff.position', ['school' => $school, 'staff' => $staff]) : null,
             'bankUrl' => $manage && $private ? route('people.staff.bank', ['school' => $school, 'staff' => $staff]) : null,

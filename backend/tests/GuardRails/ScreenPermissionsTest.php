@@ -44,6 +44,7 @@ use App\Modules\Payables\Livewire\Start as PayablesStart;
 use App\Modules\Payables\Livewire\Suppliers\Form as SupplierForm;
 use App\Modules\People\Livewire\GuardiansWithoutEmail;
 use App\Modules\People\Livewire\Staff\BankAccountForm as StaffBankAccountForm;
+use App\Modules\People\Livewire\Staff\DocumentForm as StaffDocumentForm;
 use App\Modules\People\Livewire\Staff\Form as StaffForm;
 use App\Modules\People\Livewire\Staff\Index as StaffIndex;
 use App\Modules\People\Livewire\Staff\PositionForm as StaffPositionForm;
@@ -57,6 +58,7 @@ use App\Modules\People\Livewire\Students\MarkLeft as MarkLeftForm;
 use App\Modules\People\Livewire\Students\Promote as PromoteForm;
 use App\Modules\People\Livewire\Students\Readmit as ReadmitForm;
 use App\Modules\People\Models\Staff as StaffRecord;
+use App\Modules\People\Models\StaffDocument;
 use App\Modules\School\Livewire\AcademicYears\Form as YearForm;
 use App\Modules\School\Livewire\AcademicYears\Index as YearIndex;
 use App\Modules\School\Livewire\Calendar\Index as SchoolCalendarIndex;
@@ -359,6 +361,8 @@ it('refuses mount and save on every form screen without its permission', functio
         // A staff member's bank account (P3): the route also needs people.staff.private, and the screen checks both on
         // every request (StaffBankAccountTest walks a manager without it, which no built-in role is).
         StaffBankAccountForm::class => 'people.staff.manage',
+        // A staff member's documents (P4): people.staff.private alone, checked on every request.
+        StaffDocumentForm::class => 'people.staff.private',
         StaffForm::class => 'people.staff.manage',
         StaffPositionForm::class => 'people.staff.manage',
         ChangeSectionForm::class => 'people.student.manage',
@@ -461,6 +465,36 @@ it('refuses the staff page, route and mount, to every role without people.staff.
         $mounted->call('$refresh')->assertForbidden();
         ActsInSchool::none();
     }
+});
+
+it('refuses the staff page\'s documents, download and void, to every role without people.staff.private', function (): void {
+    // The Documents section of the staff page (P4): its buttons are the page's own methods, not a kit table's row
+    // actions, so they are pinned here. Each is refused on a page someone who may opened (the access is per request).
+    [$a] = twoSchools();
+    $admin = screenUser($a, Role::SchoolAdmin);
+    $staff = RouteWalker::makeIn($a, StaffRecord::class);
+    $document = inSchool($a, fn (): StaffDocument => StaffDocument::factory()->create(['staff_id' => $staff->getKey()]));
+    // Every role that may open the page but not see private details.
+    $outsiders = array_map(fn (Role $role): User => screenUser($a, $role), ScreenPermissions::rolesWithout('people.staff.private', has: 'people.staff.view'));
+    expect($outsiders)->not->toBeEmpty();
+    $before = auditCount($a);
+
+    foreach ($outsiders as $outsider) {
+        foreach (['download', 'askVoidOf'] as $method) {
+            ActsInSchool::signedIn($a, $admin);
+            $page = Livewire::test(StaffShow::class, ['staff' => $staff])->assertOk();
+            ActsInSchool::signedIn($a, $outsider);
+            $page->call($method, $document->id)->assertForbidden();
+        }
+        ActsInSchool::signedIn($a, $admin);
+        $page = Livewire::test(StaffShow::class, ['staff' => $staff])->call('askVoidOf', $document->id)->set('reason', 'Not theirs');
+        ActsInSchool::signedIn($a, $outsider);
+        $page->call('void')->assertForbidden();
+        ActsInSchool::none();
+    }
+
+    expect(auditCount($a))->toBe($before)
+        ->and(inSchool($a, fn (): mixed => StaffDocument::query()->findOrFail($document->id)->voided_at))->toBeNull();
 });
 
 it('refuses the attendance reports, route and mount, to every role without attendance.reports.view_own', function (): void {
