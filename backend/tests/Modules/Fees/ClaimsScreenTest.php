@@ -16,6 +16,7 @@ use App\Modules\Ledger\Actions\AddBankAccount;
 use App\Modules\Ledger\Actions\ArchiveAccount;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\Student;
 use App\Modules\School\Models\Section;
@@ -103,13 +104,16 @@ it('lists waiting claims oldest first with the screenshot link and what the chil
     $first = csqClaim($pema, 'Deki Dorji', ['sent_at' => '2026-11-13 09:00:00', 'note' => 'For March', 'journal_number' => '7729 0415', 'journal_key' => '77290415']);
     // Checked claims are on their own tabs.
     FeePaymentClaim::factory()->rejected('Not on the statement')->create(['student_id' => $pema->id]);
+    // Pema owes April too: what she owes now differs from what was paid.
+    FeeDues::generate(Enrolment::query()->where('student_id', $pema->id)->sole(), '2026-04-01');
 
     $screen = Livewire::test(Index::class);
     $screen->assertSet('tab', 'waiting')
         ->assertSeeInOrder([$pema->fullName(), $dawa->fullName()])
         ->assertSee($section->label())
         ->assertSee($pema->admission_no)
-        // What each child owes now, and what the claim says was paid.
+        // What each child owes now (Pema March and April), and what the claim says was paid.
+        ->assertSee('Nu. 28,000.00')
         ->assertSee('Nu. 14,000.00')
         ->assertSee('Nu. 9,000.00')
         ->assertSee('7729 0415')
@@ -132,7 +136,11 @@ it('confirms a claim into the default account and shows the receipt', function (
     $claim = csqClaim($pema);
 
     $screen = Livewire::test(Index::class);
-    $screen->call('open', $claim->id)->assertSet('account', FeePayments::account('1100'))->call('confirm')->assertHasNoErrors();
+    $screen->call('open', $claim->id)->assertSet('account', FeePayments::account('1100'))->assertSeeHtml('wire:click="confirm"');
+    // No account chosen: refused under the select, before the Action posts anything.
+    $screen->set('account', '')->call('confirm')->assertHasErrors('account');
+    expect(FeePayment::query()->count())->toBe(0);
+    $screen->set('account', FeePayments::account('1100'))->call('confirm')->assertHasNoErrors();
     $screen->assertSee('Confirmed. Receipt RCT-2026-000001.');
 
     $payment = FeePayment::query()->sole();
@@ -143,7 +151,9 @@ it('confirms a claim into the default account and shows the receipt', function (
     $screen->assertSeeHtml(e(ReceiptLinks::print($payment)))->assertSee(__('fees.claims.print_receipt'))
         // Gone from the waiting tab; on the confirmed tab with its receipt.
         ->assertSet('openId', null)
-        ->assertDontSee($pema->fullName())
+        ->assertDontSee($pema->fullName());
+    // Its Print receipt goes once another claim is checked or the tab changes.
+    $screen->set('tab', 'rejected')->assertDontSee(__('fees.claims.print_receipt'))
         ->set('tab', 'confirmed')
         ->assertSee($pema->fullName())
         ->assertSee('RCT-2026-000001')

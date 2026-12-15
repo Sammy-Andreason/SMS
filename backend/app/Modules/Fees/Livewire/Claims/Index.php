@@ -105,6 +105,7 @@ class Index extends Component
     {
         $this->tab = in_array($this->tab, self::TABS, true) ? $this->tab : 'waiting';
         $this->close();
+        $this->confirmedPaymentId = null;
     }
 
     /** Opens waiting claim $claimId in the panel: its account preset, no reason, nothing offered yet. */
@@ -114,6 +115,7 @@ class Index extends Component
         abort_if($claim === null, 404);
 
         $this->close();
+        $this->confirmedPaymentId = null;
         $this->openId = $claim->id;
         $options = app(DepositAccounts::class)->forMethod($claim->method);
         $this->account = app(ClaimAccounts::class)->defaultFor($claim->method) ?? (count($options) === 1 ? (string) array_key_first($options) : '');

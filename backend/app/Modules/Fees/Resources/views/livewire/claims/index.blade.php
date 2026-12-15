@@ -10,6 +10,13 @@
         <p class="m-0"><a href="{{ $printUrl }}" target="_blank" rel="noopener" class="ui-btn ui-btn-sm">{{ __('fees.claims.print_receipt') }}</a></p>
     @endif
 
+    {{-- A refusal with no field of its own: in the panel while one is open, else here, so it is never invisible. --}}
+    @if ($opened === null)
+        @error('formError')
+            <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
+        @enderror
+    @endif
+
     <x-ui::tabs :tabs="$tabs" :labels="$tabLabels" :current="$tab" :label="__('fees.claims.tabs_label')" />
 
     @if ($opened !== null)
@@ -120,10 +127,16 @@
         <section class="flex flex-col gap-3" aria-labelledby="claim-accounts-title">
             <h2 id="claim-accounts-title" class="m-0 text-lg">{{ __('fees.claims.accounts.title') }}</h2>
             <p class="m-0 text-muted">{{ __('fees.claims.accounts.hint') }}</p>
-            <x-ui::form submit="saveAccounts" :submit-label="__('fees.claims.accounts.save')">
-                <x-ui::field.select name="mbobAccount" :label="__('fees.claims.accounts.mbob')" :options="$mbobOptions" :placeholder="__('fees.claims.accounts.none')" />
-                <x-ui::field.select name="mpayAccount" :label="__('fees.claims.accounts.mpay')" :options="$mpayOptions" :placeholder="__('fees.claims.accounts.none')" />
-            </x-ui::form>
+            {{-- Not the kit form: its formError would repeat the panel's refusal here (the panel shows it). --}}
+            <form wire:submit="saveAccounts" class="flex flex-col gap-3" novalidate>
+                <div class="grid grid-cols-[minmax(0,1fr)] gap-x-3 gap-y-3.5 md:grid-cols-2">
+                    <x-ui::field.select name="mbobAccount" :label="__('fees.claims.accounts.mbob')" :options="$mbobOptions" :placeholder="__('fees.claims.accounts.none')" />
+                    <x-ui::field.select name="mpayAccount" :label="__('fees.claims.accounts.mpay')" :options="$mpayOptions" :placeholder="__('fees.claims.accounts.none')" />
+                </div>
+                <div class="flex justify-end">
+                    <button type="submit" class="ui-btn ui-btn-primary" wire:loading.attr="disabled" wire:target="saveAccounts">{{ __('fees.claims.accounts.save') }}</button>
+                </div>
+            </form>
         </section>
     @endif
 </div>

@@ -324,6 +324,16 @@ it('refuses a number standing on a payment into another account, under its own c
         ->and($claim->fresh()?->status)->toBe(ClaimStatus::Confirmed);
 });
 
+it('refuses an account that is no id as RecordPayment refuses an account it does not take', function (): void {
+    ['dawa' => $dawa] = cpcSchool();
+    $claim = cpcClaim($dawa);
+
+    expect(refusedWith(fn () => cpcConfirm($claim, 'nope')))->toBe('deposit_account_id|fees.payment.deposit_account_invalid')
+        ->and(refusedWith(fn () => cpcConfirm($claim, '')))->toBe('deposit_account_id|fees.payment.deposit_account_invalid')
+        ->and($claim->fresh()?->status)->toBe(ClaimStatus::Waiting)
+        ->and(FeePayment::query()->count())->toBe(0);
+});
+
 it('confirms once when two clerks confirm at the same moment', function (): void {
     FeeRace::run(function (FeeRace $r): void {
         $pema = Student::query()->findOrFail($r->enrolment('Pema')->student_id);
