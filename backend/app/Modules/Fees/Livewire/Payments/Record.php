@@ -17,6 +17,7 @@ use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Queries\DuplicateReference;
 use App\Modules\Fees\Queries\DuplicateWarning;
+use App\Modules\Fees\Queries\FeeCollections;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\Queries\StudentLookup;
 use App\Modules\Fees\Support\DepositAccounts;
@@ -549,11 +550,11 @@ class Record extends Component
         return $this->foundMemo[1];
     }
 
-    /** The method of the last payment this clerk recorded (design 7.4), else mBoB. */
+    /** The method of the last payment this clerk recorded (design 7.4) by a method the form offers, else mBoB. */
     private function lastMethod(): PaymentMethod
     {
         $userId = AccessContext::current()?->userId;
-        $last = $userId === null ? null : FeePayment::query()->where('recorded_by_user_id', $userId)->where('method', '<>', PaymentMethod::Opening->value)
+        $last = $userId === null ? null : FeeCollections::received()->where('recorded_by_user_id', $userId)
             ->orderByDesc('recorded_at')->orderByDesc('id')->first();
 
         return $last->method ?? PaymentMethod::Mbob;

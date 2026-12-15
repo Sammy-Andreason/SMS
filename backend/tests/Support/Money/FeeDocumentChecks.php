@@ -186,7 +186,12 @@ final class FeeDocumentChecks
         $vouchers = FeeRefund::query()->whereNotNull('voucher_no')->pluck('voucher_no')->all();
 
         $problems = [...$problems, ...self::counted('refund voucher', MarkRefundPaid::COUNTER, MarkRefundPaid::FORMAT, $vouchers)];
-        $deposits = FeeDeposit::query()->where('kind', DepositKind::Received)->pluck('receipt_no')->all();
+        // The deposit counter numbers the deposits received and the payments from the deposit together (pilot plan
+        // B2.4a); the receipt register leaves the latter out.
+        $deposits = [
+            ...FeeDeposit::query()->where('kind', DepositKind::Received)->pluck('receipt_no')->all(),
+            ...FeePayment::query()->where('method', PaymentMethod::Deposit)->pluck('receipt_no')->all(),
+        ];
 
         return [...$problems, ...self::counted('deposit receipt', DepositNumbers::COUNTER, DepositNumbers::FORMAT, $deposits)];
     }

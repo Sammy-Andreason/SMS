@@ -177,13 +177,14 @@ final class FeeCollections
     }
 
     /**
-     * The payments received from a deposit account: every one but an opening credit.
+     * The payments received into a money account: every one but those that are no money received (an opening credit,
+     * a payment from the security deposit: PaymentMethod::notReceived()).
      *
      * @return Builder<FeePayment>
      */
     public static function received(): Builder
     {
-        return FeePayment::query()->where('fee_payments.method', '!=', PaymentMethod::Opening->value);
+        return FeePayment::query()->whereNotIn('fee_payments.method', array_map(fn (PaymentMethod $method): string => $method->value, PaymentMethod::notReceived()));
     }
 
     /**

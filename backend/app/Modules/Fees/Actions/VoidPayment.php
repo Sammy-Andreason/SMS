@@ -45,7 +45,9 @@ use LogicException;
  * principal). The reason is required (`reason`, `fees.payment.void.reason_required`), and a payment is voided once
  * (`payment`, `fees.payment.void.already_voided`, found under the lock), and not while a refund not rejected or void
  * holds part of one of its lines (`payment`, `fees.payment.void.refund_held`, under the lock too: RequestRefund takes
- * the same payment row; C10b; the trigger SettlementTriggers::VOID_WITHOUT_REFUNDS is the backstop).
+ * the same payment row; C10b; the trigger SettlementTriggers::VOID_WITHOUT_REFUNDS is the backstop). A payment from the
+ * security deposit is never voided here (`payment`, `fees.payment.void.from_deposit`; pilot plan B2.4a, R20): it is
+ * the fees part of a release, undone with the release (VoidDepositRelease), and allows() answers false for it.
  *
  * Lock order (design 5.5): the payment's students FOR KEY SHARE, every fee enrolment of theirs FOR UPDATE in id order
  * (step 4), the payment FOR UPDATE (step 6), then each reversal's month (step 7) before any journal number (step 8).
@@ -66,7 +68,7 @@ final readonly class VoidPayment
     /** Whether the signed-in user may void $payment now (D20): the screen asks this before it offers Void. */
     public function allows(FeePayment $payment): bool
     {
-        return AccessContext::currentCan($this->permissionFor($payment));
+        return ! $payment->isFromDeposit() && AccessContext::currentCan($this->permissionFor($payment));
     }
 
     public function handle(FeePayment $payment, string $reason): void
@@ -75,6 +77,10 @@ final readonly class VoidPayment
         $userId = AccessContext::require($this->permissionFor($payment))->userId;
         // At most 255 characters, as every other reason (phase C review M15).
         $reason = FieldInput::requiredText($reason, new FieldError('reason', 'fees.payment.void.reason_required'));
+        // The method never changes (the row is frozen), so it is asked before any lock.
+        if ($payment->isFromDeposit()) {
+            throw new FieldError('payment', 'fees.payment.void.from_deposit');
+        }
 
         Transactions::run(function () use ($payment, $reason, $userId): void {
             // A payment's lines never change (insert-only), so its students are read before the locks.

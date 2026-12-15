@@ -36,7 +36,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property CarbonImmutable $received_on the bank's date (D19), kept for the receipt and for matching
  * @property CarbonImmutable $entry_date the journal's date
  * @property PaymentMethod $method
- * @property string|null $deposit_account_id null only for an opening credit
+ * @property string|null $deposit_account_id null only for an opening credit and a payment from the security deposit
  * @property string|null $bank_ref as typed
  * @property string|null $bank_ref_key as compared (Calculation\BankRefKey)
  * @property Money $amount
@@ -85,6 +85,24 @@ class FeePayment extends Model
     public function isOpeningCredit(): bool
     {
         return $this->method === PaymentMethod::Opening;
+    }
+
+    /**
+     * Whether it came from the security deposit (pilot plan B2.4a, N5: method deposit, the fees part of a release,
+     * numbered DEP-…): no money these books received, voided only by voiding its release (R20).
+     */
+    public function isFromDeposit(): bool
+    {
+        return $this->method === PaymentMethod::Deposit;
+    }
+
+    /**
+     * Whether it has a receipt to print: only money these books received does (PaymentMethod::isReceived()); an
+     * opening credit and a payment from the security deposit have none.
+     */
+    public function hasReceipt(): bool
+    {
+        return $this->method->isReceived();
     }
 
     protected function voidedNoteKey(): string
