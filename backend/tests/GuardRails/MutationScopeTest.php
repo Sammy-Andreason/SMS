@@ -35,6 +35,17 @@ it('keeps at least the scope the plan has reached', function (): void {
             'App\Modules\Attendance\Listeners',
             'App\Modules\Attendance\Jobs',
             'App\Modules\Discipline\Actions',
+        )
+        // Stage 2 Part 2 Phase P fix wave: the staff record's private details and the end-date reminder.
+        ->and(MutationScope::FILES)->toContain(
+            'app/Modules/People/Actions/AddStaffDocument.php',
+            'app/Modules/People/Actions/ChangeStaffBankAccount.php',
+            'app/Modules/People/Actions/ChangeStaffPosition.php',
+            'app/Modules/People/Actions/DownloadStaffDocument.php',
+            'app/Modules/People/Actions/SaveStaff.php',
+            'app/Modules/People/Actions/VoidStaffDocument.php',
+            'app/Modules/People/Jobs/RemindStaffEndDates.php',
+            'app/Modules/People/Queries/StaffEndReminders.php',
         );
 });
 

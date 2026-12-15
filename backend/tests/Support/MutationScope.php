@@ -68,6 +68,17 @@ final class MutationScope
         'app/Modules/Website/Actions/ReceiveMessage.php',
         // Phase A fix wave: which user's phone a push token reaches.
         'app/Platform/Notifications/PushTokens.php',
+        // Stage 2 Part 2 Phase P fix wave: the staff record's private details (who may change or read the CID, the bank
+        // account, the documents and the positions) and the end-date reminder that tells each date once. The rest of
+        // People's Actions are run by the suite but not mutated.
+        'app/Modules/People/Actions/AddStaffDocument.php',
+        'app/Modules/People/Actions/ChangeStaffBankAccount.php',
+        'app/Modules/People/Actions/ChangeStaffPosition.php',
+        'app/Modules/People/Actions/DownloadStaffDocument.php',
+        'app/Modules/People/Actions/SaveStaff.php',
+        'app/Modules/People/Actions/VoidStaffDocument.php',
+        'app/Modules/People/Jobs/RemindStaffEndDates.php',
+        'app/Modules/People/Queries/StaffEndReminders.php',
     ];
 
     /**

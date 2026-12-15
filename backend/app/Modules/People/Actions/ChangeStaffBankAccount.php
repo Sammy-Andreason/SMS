@@ -64,8 +64,10 @@ final readonly class ChangeStaffBankAccount
     /** 6 to 20 ASCII digits once spaces are dropped (T69). */
     private static function accountNo(#[SensitiveParameter] mixed $value): string
     {
-        $number = is_string($value) ? str_replace(' ', '', $value) : '';
+        if (! is_string($value) || preg_match('/^[0-9]{6,20}$/', $number = str_replace(' ', '', $value)) !== 1) {
+            throw new FieldError('account_no', 'people.staff.bank.account_no_invalid');
+        }
 
-        return preg_match('/^[0-9]{6,20}$/', $number) === 1 ? $number : throw new FieldError('account_no', 'people.staff.bank.account_no_invalid');
+        return $number;
     }
 }

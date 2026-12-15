@@ -23,7 +23,7 @@ final class StaffEndReminders
 
         return StaffEndReminder::query()->insertOrIgnore([
             // A bulk insert runs no model events: the id, school and timestamps are set here.
-            'id' => (string) Str::uuid7(),
+            'id' => Str::uuid7()->toString(),
             'school_id' => app(CurrentSchool::class)->require()->id,
             'staff_id' => $staffId,
             'kind' => $kind->value,
