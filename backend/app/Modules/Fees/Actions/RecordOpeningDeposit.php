@@ -71,12 +71,18 @@ final readonly class RecordOpeningDeposit
         return Transactions::run(fn (): FeeDeposit => $this->write($studentId, $amount, $enrolmentId, $notBilled, $userId));
     }
 
+    /** Whether the school has an account to hold deposits (`fees.deposit`): the opening balances screen offers one only then. */
+    public function isSetUp(): bool
+    {
+        return $this->chart->idForMapping(DepositReceived::HELD) !== null;
+    }
+
     /** The deposit written under the caller's transaction, as $userId (the import's commit; $locked as for arrears). */
     public function write(string $studentId, Money $amount, ?string $enrolmentId, bool $notBilled, string $userId, ?Enrolment $locked = null): FeeDeposit
     {
         Transactions::requireTransaction('RecordOpeningDeposit::write()');
         // Asked first: with no account to hold it, nothing is locked or written (P25 posts to the mapping).
-        if ($this->chart->idForMapping(DepositReceived::HELD) === null) {
+        if (! $this->isSetUp()) {
             throw new FieldError('form', 'fees.deposit.not_set_up');
         }
         self::checkAmount($amount);
