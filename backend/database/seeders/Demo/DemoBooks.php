@@ -8,6 +8,7 @@ use App\Modules\Banking\Actions\RecordBankAdjustment;
 use App\Modules\Banking\Actions\RecordTransfer;
 use App\Modules\Banking\Actions\SwitchBankingOn;
 use App\Modules\Banking\AdjustmentDirection;
+use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Ledger\Actions\ApproveBudget;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\PostOpeningJournal;
@@ -45,7 +46,7 @@ use LogicException;
  * Actions in their own order, as the school's accountant (the principal approves the bills above the limit and the
  * budget). Deterministic: fixed amounts by school and month, dates relative to the seed day, nothing random.
  *
- *  - Payables and Banking switched on; five suppliers of the school's own.
+ *  - Payables and Banking switched on; five suppliers of the school's own (and, in the pilot, the facilitator).
  *  - The opening figures (every account the old books held, the fee control accounts at what Fees' opening entries
  *    posted, Accumulated surplus balancing) and the opening journal, so the opening check is settled.
  *  - Each month: an electricity and water bill and a stationery bill (below the Nu. 10,000 limit, approved at submit);
@@ -55,6 +56,8 @@ use LogicException;
  *    petty cash vouchers and the float topped up from the bank on the 25th; a transfer to the second bank every third
  *    month; the cash held at switch-over banked in the first month; bank charges and interest on the 28th; and once a
  *    month has ended, the float and cash on hand counted at its last day, agreeing with the books.
+ *  - In the pilot, the enrichment program's payout: 70% of the enrichment fees collected, as an outside facilitator's
+ *    bill of today, paid from the program's own bank account.
  *  - A statement a month for each bank, built from the books (DemoStatements), matched and confirmed; the months
  *    before the latest two reconciled and closed in order through ClosePeriod (the cash on hand count agrees, so
  *    no warning is closed over); then the year's budget, submitted and approved. The budget is the school's last write.
@@ -69,15 +72,17 @@ final class DemoBooks
     public const array PROFILES = [
         'demo-pilot-school' => [
             'code' => 'DP',
-            // 2400 and 2500 (invented): the security deposits held for students and the loan from YDF, both owed when
-            // the books open (the pilot school's accountant, 15 December 2026).
-            'opening' => ['1100' => 1_850_000, '1110' => 640_000, '1010' => 12_000, '1020' => 10_000, '1510' => 420_000, '1520' => 260_000, '1590' => -95_000, '2400' => -150_000, '2500' => -600_000],
+            // 2500 (invented): the loan from YDF, owed when the books open (the pilot school's accountant, 15 December
+            // 2026). The security deposits (2400) open at nothing: they are to be held student by student.
+            'opening' => ['1100' => 1_850_000, '1110' => 640_000, '1010' => 12_000, '1020' => 10_000, '1510' => 420_000, '1520' => 260_000, '1590' => -95_000, '2500' => -600_000],
             'suppliers' => [
                 'utilities' => ['Valley Power and Water Office', '5220'],
                 'stationery' => ['Norzin Stationers', '5120'],
                 'repairs' => ['Dragon Repairs and Works', '5230'],
                 'books' => ['Kuenga Book House', '5110'],
                 'audit' => ['Peak Audit Associates', '5440'],
+                // Invented: who the enrichment program's share is paid to (enrichmentPayout()).
+                self::FACILITATOR => ['Enrichment program facilitator (demo)', '5140'],
             ],
             'utilities' => [6_200, 137], 'stationery' => [3_400, 90], 'repairs' => 28_500, 'books' => 64_800, 'audit' => [36_000, 720],
             'tea' => [640, 15], 'cleaning' => [1_180, 20], 'transfer' => 150_000, 'charges' => [175, 5], 'interest' => [1_240, 23],
@@ -105,6 +110,15 @@ final class DemoBooks
             'approval_limit' => null, 'transfer_note' => 'Transfer to the savings account',
         ],
     ];
+
+    /** The supplier key of the enrichment program's outside facilitator, in the profiles that have one. */
+    private const string FACILITATOR = 'enrichment';
+
+    /**
+     * The facilitator's share of the enrichment fees collected, in percent; the school keeps the rest for the use of
+     * its resources (the pilot school's accountant, 15 December 2026).
+     */
+    private const int FACILITATOR_SHARE = 70;
 
     /** The petty cash float (D41). */
     private const int FLOAT = 10_000;
@@ -156,6 +170,8 @@ final class DemoBooks
             for ($month = $this->switchOver->startOfMonth(), $k = 0; $month->lte($this->today); $month = $month->addMonthNoOverflow(), $k++) {
                 $this->month($month, $k);
             }
+
+            $this->enrichmentPayout();
 
             $closable = self::closable($this->switchOver, $this->today);
             (new DemoStatements($this->profile['unmatched'], $this->accounts, $this->today))->seed($this->switchOver, $closable);
@@ -258,6 +274,30 @@ final class DemoBooks
             app(RecordCashCount::class)->handle($this->account('1020'), $end, Money::ngultrum($this->float), 'Counted with the vouchers at the month end');
             app(RecordCashCount::class)->handle($this->account('1010'), $end, Money::ngultrum($this->cash), 'Counted at the month end');
         }
+    }
+
+    /**
+     * The enrichment program's payout, in a school that has an outside facilitator: FACILITATOR_SHARE percent of the
+     * enrichment fees collected so far (every fee payment into the program's own bank account, 1110), to the
+     * ngultrum, as the facilitator's bill of today, paid today by bank transfer from that account and charged to
+     * Enrichment facilitator payments. Nothing collected, nothing paid.
+     */
+    private function enrichmentPayout(): void
+    {
+        if (! isset($this->suppliers[self::FACILITATOR])) {
+            return;
+        }
+        $program = $this->account('1110');
+        $collected = Money::sum(FeePayment::query()->where('deposit_account_id', $program)->whereNull('voided_at')->get()->map(fn (FeePayment $payment): Money => $payment->amount));
+        $share = (int) round($collected->chhetrum * self::FACILITATOR_SHARE / 100 / 100);
+        if ($share <= 0) {
+            return;
+        }
+        $ym = $this->today->format('ym');
+        $bill = $this->bill(self::FACILITATOR, "{$this->profile['code']}-{$ym}-ENR", $this->today, $share,
+            sprintf('Enrichment program, %d%% of %s collected to %s', self::FACILITATOR_SHARE, $collected->format(), $this->today->format('j F Y')));
+        app(PayBills::class)->handle((string) Str::uuid7(), $bill->supplier_id, [$bill->id => $bill->total_amount], PayMethod::BankTransfer, $program,
+            "FT-{$this->profile['code']}-{$ym}-ENR", $this->today, Money::zero());
     }
 
     /** The school's own approval limit for bills, when it is not the system's Nu. 10,000 (D40): set by the principal. */

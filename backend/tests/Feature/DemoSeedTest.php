@@ -23,6 +23,7 @@ use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\SubledgerCheck;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Payables\Models\Bill;
+use App\Modules\Payables\Models\BillPayment;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\Guardian;
@@ -182,11 +183,26 @@ function demoMoneySide(School $pilot, School $second): void
     inSchool($pilot, function (): void {
         $plans = FeeEnrolmentPlan::query()->get()->countBy(fn (FeeEnrolmentPlan $row): string => $row->plan->value)->all();
         $payments = FeePayment::query()->whereNot('method', PaymentMethod::Opening)->with('lines')->get();
-        // The owner's defaults, binding (carry 1): Nu. 14,000 a month, 84,000 a half-year, 168,000 a year, no plan discount.
-        $prices = FeeCharge::query()->where('source', 'schedule')->get()
+        // The pilot school's fee document for 2026: tuition Nu. 150,000 a year, so Nu. 12,500 a month, 75,000 a
+        // half-year and 150,000 a year; no plan discount in the test data yet.
+        $head = fn (string $code): string => FeeHead::query()->where('code', $code)->sole()->id;
+        $prices = FeeCharge::query()->where('source', 'schedule')->where('fee_head_id', $head('TUI'))->get()
             ->map(fn (FeeCharge $charge): array => [$charge->months, $charge->amount->format()])->unique()->sortBy(0)->values()->all();
 
-        expect($prices)->toBe([[1, 'Nu. 14,000.00'], [6, 'Nu. 84,000.00'], [12, 'Nu. 168,000.00']])
+        // What each student was charged once for a head: [how many students, the amounts].
+        $once = function (string $code) use ($head): array {
+            $charges = FeeCharge::query()->where('fee_head_id', $head($code))->get();
+
+            return [$charges->pluck('student_id')->unique()->count(), $charges->count(), $charges->map(fn (FeeCharge $charge): string => $charge->amount->format())->unique()->values()->all()];
+        };
+        $students = Student::query()->count();
+
+        expect($prices)->toBe([[1, 'Nu. 12,500.00'], [6, 'Nu. 75,000.00'], [12, 'Nu. 150,000.00']])
+            // The admission fee of Nu. 2,000, once, on each student's first enrolment; and the additional learning
+            // resource fee of Nu. 2,000, once a year, on the head the standard list calls Development.
+            ->and($once('ADM'))->toBe([$students, $students, ['Nu. 2,000.00']])
+            ->and($once('DEV'))->toBe([$students, $students, ['Nu. 2,000.00']])
+            ->and(FeeHead::query()->where('code', 'DEV')->sole()->name)->toBe('Additional learning resource fee')
             ->and($plans['half_yearly'] ?? 0)->toBe(3)
             ->and($plans['annual'] ?? 0)->toBe(2)
             ->and(FeeConcession::query()->whereNotNull('decided_at')->count())->toBe(1)
@@ -275,6 +291,7 @@ function demoPilotRules(School $pilot, School $second): void
         $enrichment = LedgerAccount::query()->where('code', '1110')->sole();
         $charge = FeeCharge::query()->where('source', 'ad_hoc')->sole();
         $paid = FeePayment::query()->where('deposit_account_id', $enrichment->id)->get();
+        $payouts = BillPayment::query()->where('paid_from_account_id', $enrichment->id)->with('supplier')->get();
         $principalApproved = Bill::query()->whereColumn('decided_by_user_id', '<>', 'submitted_by_user_id')->get();
 
         // Answer 11: two accounts with one bank, the school's own and the enrichment program's.
@@ -293,14 +310,21 @@ function demoPilotRules(School $pilot, School $second): void
             ->and($charge->description)->toBe('Enrichment program, 18 to 30 November (13 of 30 days)')
             ->and($paid->map(fn (FeePayment $payment): string => $payment->amount->format())->all())->toBe(['Nu. 1,300.00'])
             ->and(FeePayment::query()->where('deposit_account_id', $school->id)->count())->toBeGreaterThan(3)
+            // Her later answer: 70% of the enrichment fees collected is paid to the program's facilitator, separately
+            // from salary. One bill from an invented outside facilitator, paid from the program's own bank account
+            // and charged to Enrichment facilitator payments: 70% of Nu. 1,300.
+            ->and($payouts->map(fn (BillPayment $payment): array => [$payment->supplier->name, $payment->amount->format(), $payment->method->value, $payment->paid_on->toDateString()])->all())
+            ->toBe([['Enrichment program facilitator (demo)', 'Nu. 910.00', 'bank_transfer', '2026-11-18']])
+            ->and($owed('5140'))->toBe(-910_00)
             // Answer 1, her own list of 15 December: her expense headings are accounts under the groups they belong
             // to, two of them new groups; her capital items are fixed assets. Three standard accounts take her wording.
             ->and($chart(array_keys($own)))->toBe($own)
             // Her second answers: the deposits students gave are held to be refunded, the loan is from YDF, and 70% of
             // the enrichment program's fees goes to its facilitators.
             ->and($names(['2400', '2500', '5020', '5110', '5140', '5220']))->toBe(['2400' => 'Security deposits held', '2500' => 'Loan from YDF', '5020' => 'Allowances (travel and DSA)', '5110' => 'Text books', '5140' => 'Enrichment facilitator payments', '5220' => 'Utilities'])
-            // Both liabilities are owed from the first day of the books (invented figures); nothing else posts to them.
-            ->and($owed('2400'))->toBe(150_000_00)
+            // The loan is owed from the first day of the books (an invented figure). The security deposits hold nothing:
+            // they are to be kept student by student, and a lump figure with no student would stand in the way.
+            ->and($owed('2400'))->toBe(0)
             ->and($owed('2500'))->toBe(600_000_00)
             // The standard 64 and the second bank, less the four archived (hostel and mess, and rent: the school pays
             // none), and her 19 (18 accounts, 1 group).

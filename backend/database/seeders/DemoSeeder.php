@@ -16,6 +16,7 @@ use App\Modules\Fees\Actions\PublishSchedule;
 use App\Modules\Fees\Actions\RecordOpeningArrears;
 use App\Modules\Fees\Actions\RecordOpeningCredit;
 use App\Modules\Fees\Actions\RecordPayment;
+use App\Modules\Fees\Actions\SaveFeeHead;
 use App\Modules\Fees\Actions\SetPlanForMany;
 use App\Modules\Fees\Actions\SwitchFeesOn;
 use App\Modules\Fees\ConcessionMethod;
@@ -83,8 +84,9 @@ use LogicException;
  *  - Each school also has an accountant and a principal.
  *  - Demo Pilot School only (the fees side, end to end; task 21 carry 1): Books set up
  *    from 1 January (switched over on 1 March, two bank accounts); fees switched on from March; the default fee
- *    calendar; the template's schedule published (tuition Nu. 14,000 a month, no plan discount: Nu. 84,000 a
- *    half-year, Nu. 168,000 a year); three students half-yearly and two annual, the rest monthly; one 25%
+ *    calendar; the schedule published at the pilot school's own prices (PILOT_FEES: tuition Nu. 12,500 a month, no
+ *    plan discount, so Nu. 75,000 a half-year and Nu. 150,000 a year; admission Nu. 2,000 once; the additional
+ *    learning resource fee Nu. 2,000 a year); three students half-yearly and two annual, the rest monthly; one 25%
  *    scholarship (proposed by the accountant, approved by the principal); one opening arrears and one opening
  *    credit; dues generated to today; payments by mBoB, MPay and cash, one shared by a sibling pair and one that
  *    leaves money in advance. Second Demo School has no fees (Books set up the same way, fees off).
@@ -125,6 +127,15 @@ class DemoSeeder extends Seeder
      * accounts with one bank, the school's own and the enrichment program's. Names only; no real account number.
      */
     public const array PILOT_BANKS = ['BNB School Account', 'BNB Enrichment Program'];
+
+    /**
+     * The pilot's prices in ngultrum, by fee head, from the pilot school's fee document for 2026: tuition (Nu. 150,000
+     * a year) a month; the admission fee, once; the additional learning resource fee, once a year.
+     */
+    public const array PILOT_FEES = ['TUI' => 12_500, 'ADM' => 2_000, 'DEV' => 2_000];
+
+    /** The pilot's name for its once-a-year head (the standard list's Development). */
+    public const string LEARNING_RESOURCE_FEE = 'Additional learning resource fee';
 
     /** The enrichment program's invented monthly fee, in ngultrum; a joiner pays for the days left in the month. */
     public const int ENRICHMENT_MONTHLY = 3_000;
@@ -313,7 +324,13 @@ class DemoSeeder extends Seeder
         PilotChart::apply();
         app(CreateFeeCalendar::class)->handle($year, null);
         $draft = FeeScheduleVersion::query()->where('academic_year_id', $year->id)->with(['lines', 'terms'])->sole();
-        $lines = array_map(fn (array $line): array => ['head_id' => $line['head_id'], 'class_id' => $line['class_id'], 'amount' => $line['amount']], $draft->priceLines());
+        // The school's own prices, for every class, in place of the draft's default (tuition Nu. 14,000 a month).
+        $heads = FeeHead::query()->whereIn('code', array_keys(self::PILOT_FEES))->get()->keyBy('code');
+        app(SaveFeeHead::class)->handle(['name' => self::LEARNING_RESOURCE_FEE], $heads['DEV'] ?? throw new LogicException('no once-a-year fee head'));
+        $lines = [];
+        foreach (self::PILOT_FEES as $code => $ngultrum) {
+            $lines[] = ['head_id' => ($heads[$code] ?? throw new LogicException("no fee head {$code}"))->id, 'class_id' => null, 'amount' => Money::ngultrum($ngultrum)];
+        }
         app(PublishSchedule::class)->handle($draft, $start, $lines, $draft->rates());
 
         $enrolments = Enrolment::query()->select('enrolments.*')->join('students', 'students.id', '=', 'enrolments.student_id')->orderBy('students.admission_no')->get()->all();
@@ -348,12 +365,12 @@ class DemoSeeder extends Seeder
             (string) Str::uuid7(), $today, $method, $account, $ref, null, null,
             array_map(fn (array $line): PaymentLineInput => new PaymentLineInput($enrolments[$line[0]]->student_id, $line[1]), $lines),
         ));
-        $pay(PaymentMethod::Mbob, $bank, 'MB-DEMO-1001', [[12, Money::ngultrum(28_000)]]);
-        $pay(PaymentMethod::Mpay, $bank, 'MP-DEMO-2001', [[13, Money::ngultrum(42_000)]]);
-        $pay(PaymentMethod::Cash, $cash, null, [[14, Money::ngultrum(14_000)]]);
+        $pay(PaymentMethod::Mbob, $bank, 'MB-DEMO-1001', [[12, Money::ngultrum(25_000)]]);
+        $pay(PaymentMethod::Mpay, $bank, 'MP-DEMO-2001', [[13, Money::ngultrum(37_500)]]);
+        $pay(PaymentMethod::Cash, $cash, null, [[14, Money::ngultrum(12_500)]]);
         // One payment for a sibling pair, shared between them.
         [$sibling] = self::SIBLING_FIRSTS;
-        $pay(PaymentMethod::Mbob, $bank, 'MB-DEMO-1002', [[$sibling, Money::ngultrum(14_000)], [$sibling + 1, Money::ngultrum(14_000)]]);
+        $pay(PaymentMethod::Mbob, $bank, 'MB-DEMO-1002', [[$sibling, Money::ngultrum(12_500)], [$sibling + 1, Money::ngultrum(12_500)]]);
         $this->enrichment($enrolments[self::ENRICHMENT_JOINER], $owed, $today, $bank, $enrichment, $pay);
         // Everything owed and Nu. 4,000 more: held in advance. Written last: it marks the seed finished (seeded()).
         $pay(PaymentMethod::Mpay, $bank, self::LAST_PAYMENT_REF, [[15, ($owed[$enrolments[15]->student_id] ?? Money::zero())->plus(Money::ngultrum(4_000))]]);
