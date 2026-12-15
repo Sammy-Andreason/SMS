@@ -92,10 +92,10 @@ Note on 11: the accountant gave the two account numbers. Sam holds them. They ar
 8. Provident fund and health contribution: a percentage of basic pay or of gross pay? Is there group insurance? (22)
 9. Pay: which allowances are paid, and what does someone who joins or leaves mid-month get? (24)
 10. Leave: 10 days of which leave? Which other kinds are there, and do unused days carry over? (25)
-11. Co-curricular activities: should each of the 11 events have its own account, or is one account for all of them enough? (1)
-12. What is "Contingent (S.D)" on the capital list? (1)
-13. The loan being repaid: is it from a bank or from YDF, and does it carry interest? (1)
-14. Does the school pay rent, internet or security? They are not on the sheet. Where do those costs go today? (1)
+11. Security deposit: is this reading right? The school spent deposit money on infrastructure and now sets aside a fixed sum each month to rebuild it. Is that money kept in a separate bank account? How much is the deposit per student? (7, and the second answers)
+12. Loan from YDF: what is the amount still outstanding, the monthly instalment, and the interest rate? (second answers)
+13. Enrichment: is the facilitator who gets 70% a staff member paid with salary, or paid separately? Is it 70% of the fees charged or of the fees actually collected? How often is it paid? (second answers)
+14. Security and cleaning: does the school pay for either? They are not on the sheet. (1)
 
 ## What is in the test data
 
@@ -109,12 +109,14 @@ Sam asked on 15 December for the answers to go into the test data, with the stan
 - School fees go into the school's account. Only the enrichment fee goes into the enrichment account (11).
 - One student joins the enrichment program on the day the data is made and is charged for the days left in the month (8). The monthly fee of Nu. 3,000 is invented.
 - The accountant's own expense headings (1). Her sections A to D and F are expense accounts. Her section E, capital expenditure, is fixed asset accounts, because buying equipment is not an expense of the year. The full list is under "Her expense headings" below.
+- From her second answers: one account for all co-curricular activities; the loan account is named "Loan from YDF" and there is a "Loan interest" expense account; the deposit account is named "Security deposits held"; Rent is archived because the school pays none; the enrichment cost account is named "Enrichment facilitator payments".
+- The books open with two invented amounts owed, so both show on the balance sheet: Nu. 150,000 of security deposits held and Nu. 600,000 of loan from YDF. The real amounts are not known.
 - Already there and matching: January to December year (2), tuition only (5), joiners charged by month (7), tax deducted held until paid (18). For income, assets other than her capital items, liabilities and equity, the standard chart of accounts is still used (1).
 
 **Not in the test data, because the system cannot hold it yet**
 
 - The two YDF directors approving above the principal (12).
-- The security deposit (7) and the confirmation fee (10). Their amounts are also not known.
+- Taking a security deposit from a parent and paying it back (7), and the confirmation fee (10). Their amounts are also not known. The account for deposits held is there; the screens to take and refund a deposit are not.
 - Depreciation at 15% (14): the method is not known, and the year-end journal cannot be dated before the year ends.
 - Provident fund, health contribution and salary tax (22, 26): payroll is Stage 6.
 - Leave days (25): the leave screens are being built in another branch, and "10 days" is unclear.
@@ -142,9 +144,11 @@ The pilot's test data now carries them. The four-digit codes are ours, chosen fr
 | Repair and maintenance | 5230 Repairs and maintenance |
 | Office stationery and learning resources | 5120 Stationery and printing |
 | Furniture, equipment | 1510 Furniture and equipment |
-| Loan repayment | 2500 Loans. Paying back a loan makes the loan smaller; it is not an expense. |
+| Loan repayment | 2500, renamed "Loan from YDF" (was "Loans"). Paying back a loan makes the loan smaller; it is not an expense. Only the interest is an expense (5830 below). |
+| Contingent (S.D) | 2400, renamed "Security deposits held" (was "Refundable deposits held"). It is money owed back to students, not an expense. See the second answers. |
+| Enrichment (second answers) | 5140, renamed "Enrichment facilitator payments" (was "Enrichment program costs") |
 
-**Accounts added for the pilot (29: 27 accounts and 2 new groups)**
+**Accounts added for the pilot (19: 18 accounts and 1 new group)**
 
 | Her section | Code | Account | Sits under |
 |---|---|---|---|
@@ -157,21 +161,11 @@ The pilot's test data now carries them. The four-digit codes are ours, chosen fr
 | C. Administrative expenses | 5435 | Transport fuel | 5400 Administration |
 | | 5470 | Public relations and advertising | 5400 Administration |
 | | 5480 | Tea and refreshment | 5400 Administration |
-| D. Co-curricular activities | 5700 | Co-curricular activities (a new group) | |
-| | 5701 | Annual concert (Ling Gesar) | 5700 Co-curricular activities |
-| | 5702 | Music recital and extravaganza | 5700 Co-curricular activities |
-| | 5703 | Facilitators' Day and Children's Day | 5700 Co-curricular activities |
-| | 5704 | Sports day | 5700 Co-curricular activities |
-| | 5705 | Sports tournament | 5700 Co-curricular activities |
-| | 5706 | Science exhibitions and STEAM day | 5700 Co-curricular activities |
-| | 5707 | Clubs and theme-based learning | 5700 Co-curricular activities |
-| | 5708 | Scout | 5700 Co-curricular activities |
-| | 5709 | Health and safety | 5700 Co-curricular activities |
-| | 5710 | Dzongkha inter-school quiz competition | 5700 Co-curricular activities |
-| | 5711 | Rimdro | 5700 Co-curricular activities |
+| D. Co-curricular activities | 5700 | Co-curricular activities (one account for all eleven events) | |
 | F. Other expenses | 5800 | Other expenses (a new group) | |
 | | 5810 | Insurance | 5800 Other expenses |
 | | 5820 | Strategy planning | 5800 Other expenses |
+| (second answers) | 5830 | Loan interest | 5800 Other expenses |
 | E. Capital expenditure | 1550 | Sports equipment (the portable volleyball court goes here) | 1500 Fixed assets |
 | | 1560 | Musical instruments | 1500 Fixed assets |
 | | 1570 | Science lab equipment | 1500 Fixed assets |
@@ -180,8 +174,27 @@ The pilot's test data now carries them. The four-digit codes are ours, chosen fr
 
 **Notes**
 
-- Account 5703: her sheet names this day with the older word for the school's teaching staff. This project always says "facilitator", so the account is "Facilitators' Day and Children's Day".
-- "Contingent (S.D)" on her capital list was not added, because it is not clear what it is. It is on the list to ask again.
-- The standard accounts she did not mention (for example rent, telephone and internet, cleaning and security, bank charges) are still in the pilot's list. Nothing was removed except hostel and mess.
-- No amounts were put on the new accounts. The test data's bills, payments and budget are unchanged.
+- Co-curricular activities: the first version of the test data had one account for each of her eleven events. She said they are "on the same account", so there is now one account, and each bill says which event it was for. The eleven events on her sheet: annual concert (Ling Gesar), music recital and extravaganza, the facilitators' and children's day, sports day, sports tournament, science exhibitions and STEAM day, clubs and theme-based learning, scout, health and safety, Dzongkha inter-school quiz competition, rimdro.
+- Her sheet names one of those days with the older word for the school's teaching staff. This project always says "facilitator".
+- Rent (5210) is archived in the pilot: the school pays none. Telephone and internet (5410) stays: the school pays its internet bill.
+- The other standard accounts she did not mention (for example cleaning and security, bank charges) are still in the pilot's list. Nothing was removed except hostel and mess, and rent.
+- No bills or payments were put on the new accounts. The test data's bills, payments and budget are unchanged. The only new amounts are the two invented opening amounts owed (security deposits and the loan).
 - The second demo school has none of these accounts and keeps the standard names.
+
+## The second answers, 15 December, evening
+
+Told to Sam, 15 December, evening. The words are kept as given.
+
+| About | The answer | What it means for the books |
+|---|---|---|
+| Contingent (S.D) | "Contingent (S.D) means the security deposit that the students have gave which has been used for infrastructure so security deposit is like liability which has to be refunded. so the amount that was used this year that amount will be refunded in a monthly basis like how we pay for the loan its deducted monthly." | The deposits are money the school owes back to students (a liability), kept in "Security deposits held" (2400). The school spent some of that money on infrastructure. The monthly amount on her sheet puts that money back. It is not an expense, so no expense account was added. The exact reading is on the list to ask again. |
+| The loan | "loan is with ydf as ydf was the one who gave the grant fund and its paid back to them. they make cheque as loan interest." | The loan is owed to YDF: "Loan from YDF" (2500). Interest is paid by cheque: "Loan interest" (5830), an expense. |
+| Rent and internet | "no rent but internet bill has to be paid by the school" | Rent is archived. Internet goes to Telephone and internet (5410). |
+| Enrichment | "enrichment has a different account, so for that whatever money they get for each classes 70% is paid to the facilitator and 30% is kept by the school as school resources is being used" | The enrichment bank account was already separate. The 70% paid out is an expense: "Enrichment facilitator payments" (5140). The 30% is what is left of the enrichment fee income. |
+| Co-curricular events: one account or eleven | "its on the same account" | One account, 5700. |
+
+**Not in the test data yet, and how each would be recorded today**
+
+- A loan instalment: a payment out of the bank, split in two. The part that pays the loan down goes to "Loan from YDF". The interest, which is the cost of borrowing, goes to "Loan interest".
+- The enrichment payout: the facilitator's 70% is a bill or a payment out of the enrichment bank account, charged to "Enrichment facilitator payments". The school's 30% needs no entry: it is simply what stays of the enrichment fee income.
+- Putting back the security deposit money: no entry is made until it is clear where the money is kept. If it moves to a separate bank account each month, it is a transfer between two bank accounts. The amount owed to students does not change until a deposit is refunded.

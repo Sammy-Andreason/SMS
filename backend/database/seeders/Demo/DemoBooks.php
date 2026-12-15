@@ -69,7 +69,9 @@ final class DemoBooks
     public const array PROFILES = [
         'demo-pilot-school' => [
             'code' => 'DP',
-            'opening' => ['1100' => 1_850_000, '1110' => 640_000, '1010' => 12_000, '1020' => 10_000, '1510' => 420_000, '1520' => 260_000, '1590' => -95_000],
+            // 2400 and 2500 (invented): the security deposits held for students and the loan from YDF, both owed when
+            // the books open (the pilot school's accountant, 15 December 2026).
+            'opening' => ['1100' => 1_850_000, '1110' => 640_000, '1010' => 12_000, '1020' => 10_000, '1510' => 420_000, '1520' => 260_000, '1590' => -95_000, '2400' => -150_000, '2500' => -600_000],
             'suppliers' => [
                 'utilities' => ['Valley Power and Water Office', '5220'],
                 'stationery' => ['Norzin Stationers', '5120'],

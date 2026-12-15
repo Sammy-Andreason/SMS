@@ -208,7 +208,8 @@ function demoMoneySide(School $pilot, School $second): void
 
 /**
  * The accounts the pilot's chart carries beyond the standard one: the expense headings the pilot school's accountant
- * sent on 15 December 2026 (her sections A to D and F) and, as fixed assets, her capital items (section E).
+ * sent on 15 December 2026 (her sections A to D and F) and, as fixed assets, her capital items (section E), as her
+ * second answers of that evening left them.
  * Written out here, not read from the seeder, as code => [name, type, parent group's code, postable]. PHP keeps a
  * key of digits as an integer.
  *
@@ -235,23 +236,14 @@ function demoPilotChart(): array
         '5435' => ['Transport fuel', 'expense', '5400', true],
         '5470' => ['Public relations and advertising', 'expense', '5400', true],
         '5480' => ['Tea and refreshment', 'expense', '5400', true],
-        // D. Co-curricular activities.
-        '5700' => ['Co-curricular activities', 'expense', null, false],
-        '5701' => ['Annual concert (Ling Gesar)', 'expense', '5700', true],
-        '5702' => ['Music recital and extravaganza', 'expense', '5700', true],
-        '5703' => ['Facilitators\' Day and Children\'s Day', 'expense', '5700', true],
-        '5704' => ['Sports day', 'expense', '5700', true],
-        '5705' => ['Sports tournament', 'expense', '5700', true],
-        '5706' => ['Science exhibitions and STEAM day', 'expense', '5700', true],
-        '5707' => ['Clubs and theme-based learning', 'expense', '5700', true],
-        '5708' => ['Scout', 'expense', '5700', true],
-        '5709' => ['Health and safety', 'expense', '5700', true],
-        '5710' => ['Dzongkha inter-school quiz competition', 'expense', '5700', true],
-        '5711' => ['Rimdro', 'expense', '5700', true],
+        // D. Co-curricular activities: one account (her second answers); each bill names its event.
+        '5700' => ['Co-curricular activities', 'expense', null, true],
         // F. Other expenses.
         '5800' => ['Other expenses', 'expense', null, false],
         '5810' => ['Insurance', 'expense', '5800', true],
         '5820' => ['Strategy planning', 'expense', '5800', true],
+        // Her second answers: the loan from YDF carries interest.
+        '5830' => ['Loan interest', 'expense', '5800', true],
     ];
 }
 
@@ -262,7 +254,7 @@ function demoPilotChart(): array
 function demoPilotRules(School $pilot, School $second): void
 {
     $banks = fn (): array => LedgerAccount::query()->whereIn('code', ['1100', '1110'])->orderBy('code')->pluck('name')->all();
-    $unused = fn (): array => LedgerAccount::query()->whereIn('code', ['4040', '4050', '5300', '5310', '5320'])->whereNull('archived_at')->orderBy('code')->pluck('code')->all();
+    $unused = fn (): array => LedgerAccount::query()->whereIn('code', ['4040', '4050', '5210', '5300', '5310', '5320'])->whereNull('archived_at')->orderBy('code')->pluck('code')->all();
     $heads = fn (): array => FeeHead::query()->whereIn('code', ['HOS', 'MES'])->whereNull('archived_at')->orderBy('code')->pluck('code')->all();
     $limit = fn (): string => app(Settings::class)->fresh(Bill::APPROVAL_LIMIT_SETTING)->money(Bill::APPROVAL_LIMIT_SETTING)->format();
     $own = demoPilotChart();
@@ -275,8 +267,10 @@ function demoPilotRules(School $pilot, School $second): void
     };
     $names = fn (array $codes): array => LedgerAccount::query()->whereIn('code', $codes)->orderBy('code')->pluck('name', 'code')->all();
     $liveAccounts = fn (): int => LedgerAccount::query()->whereNull('archived_at')->count();
+    // What the account of $code owes, in chhetrum: its credits less its debits, over every journal line.
+    $owed = fn (string $code): mixed => dbRow('select coalesce(sum(l.credit_amount - l.debit_amount), 0)::bigint as owed from journal_lines l join ledger_accounts a on a.id = l.account_id where a.code = ?', [$code])['owed'] ?? null;
 
-    inSchool($pilot, function () use ($banks, $limit, $unused, $heads, $own, $chart, $names, $liveAccounts): void {
+    inSchool($pilot, function () use ($banks, $limit, $unused, $heads, $own, $chart, $names, $liveAccounts, $owed): void {
         $school = LedgerAccount::query()->where('code', '1100')->sole();
         $enrichment = LedgerAccount::query()->where('code', '1110')->sole();
         $charge = FeeCharge::query()->where('source', 'ad_hoc')->sole();
@@ -302,21 +296,30 @@ function demoPilotRules(School $pilot, School $second): void
             // Answer 1, her own list of 15 December: her expense headings are accounts under the groups they belong
             // to, two of them new groups; her capital items are fixed assets. Three standard accounts take her wording.
             ->and($chart(array_keys($own)))->toBe($own)
-            ->and($names(['5020', '5110', '5220']))->toBe(['5020' => 'Allowances (travel and DSA)', '5110' => 'Text books', '5220' => 'Utilities'])
-            // The standard 64 and the second bank, less the three archived, and her 29 (27 accounts, 2 groups).
-            ->and(count($own))->toBe(29)
-            ->and($liveAccounts())->toBe(65 - 3 + 29)
+            // Her second answers: the deposits students gave are held to be refunded, the loan is from YDF, and 70% of
+            // the enrichment program's fees goes to its facilitators.
+            ->and($names(['2400', '2500', '5020', '5110', '5140', '5220']))->toBe(['2400' => 'Security deposits held', '2500' => 'Loan from YDF', '5020' => 'Allowances (travel and DSA)', '5110' => 'Text books', '5140' => 'Enrichment facilitator payments', '5220' => 'Utilities'])
+            // Both liabilities are owed from the first day of the books (invented figures); nothing else posts to them.
+            ->and($owed('2400'))->toBe(150_000_00)
+            ->and($owed('2500'))->toBe(600_000_00)
+            // The standard 64 and the second bank, less the four archived (hostel and mess, and rent: the school pays
+            // none), and her 19 (18 accounts, 1 group).
+            ->and(count($own))->toBe(19)
+            ->and(LedgerAccount::query()->where('code', 'like', '57%')->count())->toBe(1)
+            ->and($liveAccounts())->toBe(65 - 4 + 19)
             ->and(LedgerAccount::query()->whereIn('code', array_keys($own))->get()->map(fn (LedgerAccount $account): ?string => $account->cash_flow_activity?->value)->unique()->sort()->values()->all())->toBe(['investing', 'operating'])
             ->and(LedgerAccount::query()->where('type', 'asset')->whereIn('code', array_keys($own))->where('cash_flow_activity', '<>', 'investing')->count())->toBe(0)
             ->and(LedgerAccount::query()->where('type', 'expense')->whereIn('code', array_keys($own))->where('cash_flow_activity', '<>', 'operating')->count())->toBe(0);
     });
-    inSchool($second, function () use ($banks, $limit, $unused, $own, $names, $liveAccounts): void {
+    inSchool($second, function () use ($banks, $limit, $unused, $own, $names, $liveAccounts, $owed): void {
         expect($banks())->toBe(['Bank of Bhutan', 'Bhutan National Bank'])
-            ->and($unused())->toBe(['4040', '4050', '5300', '5310', '5320'])
+            ->and($unused())->toBe(['4040', '4050', '5210', '5300', '5310', '5320'])
             ->and($limit())->toBe('Nu. 10,000.00')
             // None of the pilot's own accounts, by code or by name, and the standard names unchanged.
             ->and(LedgerAccount::query()->whereIn('code', array_keys($own))->orWhereIn('name', array_column($own, 0))->count())->toBe(0)
-            ->and($names(['5020', '5110', '5220']))->toBe(['5020' => 'Allowances', '5110' => 'Books and learning materials', '5220' => 'Electricity and water'])
+            ->and($names(['2400', '2500', '5020', '5110', '5140', '5220']))->toBe(['2400' => 'Refundable deposits held', '2500' => 'Loans', '5020' => 'Allowances', '5110' => 'Books and learning materials', '5140' => 'Enrichment program costs', '5220' => 'Electricity and water'])
+            ->and($owed('2400'))->toBe(0)
+            ->and($owed('2500'))->toBe(0)
             ->and($liveAccounts())->toBe(65);
     });
 }
