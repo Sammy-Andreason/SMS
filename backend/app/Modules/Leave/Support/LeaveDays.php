@@ -1,0 +1,49 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Leave\Support;
+
+use App\Modules\Leave\LeaveCounting;
+use App\Modules\Leave\Models\LeaveType;
+use App\Modules\School\Contracts\SchoolCalendar;
+use Carbon\CarbonImmutable;
+
+/** Leave days, always a multiple of 0.5: a part year's grant (T20) and the days a request takes (T23). */
+final class LeaveDays
+{
+    /**
+     * $yearlyDays for $monthsLeft of twelve months, to the nearest half day, a quarter rounding up (T20). Exact: a
+     * true half is (6k + 3) / 6, which floating point divides exactly.
+     */
+    public static function proRata(float $yearlyDays, int $monthsLeft): float
+    {
+        return round($yearlyDays * $monthsLeft / 12 * 2) / 2;
+    }
+
+    /**
+     * The days from $first to $last, both included, as $type counts them: 0.5 for a half day (the caller has
+     * checked it is a single school day); the school days for a school-day type; every day for a calendar-day type.
+     */
+    public static function count(LeaveType $type, CarbonImmutable $first, CarbonImmutable $last, bool $halfDay, SchoolCalendar $calendar): float
+    {
+        if ($halfDay) {
+            return 0.5;
+        }
+
+        return match ($type->counting) {
+            LeaveCounting::SchoolDays => (float) $calendar->countSchoolDays($first, $last),
+            LeaveCounting::CalendarDays => (float) ($first->startOfDay()->diffInDays($last->startOfDay()) + 1),
+        };
+    }
+
+    /** $days in words, with no trailing ".0": "half a day", "1 day", "2.5 days" (prototype fmtDays). */
+    public static function label(float $days): string
+    {
+        return match ($days) {
+            0.5 => __('leave.days.half'),
+            1.0 => __('leave.days.one'),
+            default => __('leave.days.many', ['days' => (string) $days]),
+        };
+    }
+}

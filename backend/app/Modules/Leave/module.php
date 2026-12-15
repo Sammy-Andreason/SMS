@@ -40,6 +40,11 @@ return [
         'librarian' => [P::CHECK_IN, P::REQUEST_CREATE],
         'support' => [P::ATTENDANCE_VIEW, P::TYPES_MANAGE, P::BALANCE_VIEW_ALL],
     ],
+    'nav' => [
+        // The leave types and the leave year (L1). The starting types are seeded when this screen first opens, never
+        // when a school is created (T50).
+        ['group' => 'settings', 'route' => 'leave.types', 'labelKey' => 'leave.nav.types', 'icon' => 'list', 'permission' => P::TYPES_MANAGE, 'active' => ['leave.types', 'leave.types.*']],
+    ],
     'settings' => [
         // The month the leave year starts on the first of (T17). Changed only through SaveLeaveYearStart (L1), which
         // refuses once a year is opened.

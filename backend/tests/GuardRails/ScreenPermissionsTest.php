@@ -25,6 +25,8 @@ use App\Modules\Fees\Livewire\Payments\Record as PaymentRecord;
 use App\Modules\Fees\Livewire\Reminders;
 use App\Modules\Fees\Livewire\Schedule;
 use App\Modules\Fees\Livewire\StartFees;
+use App\Modules\Leave\Livewire\Types\Form as LeaveTypeForm;
+use App\Modules\Leave\Livewire\Types\Index as LeaveTypes;
 use App\Modules\Ledger\Actions\ApplyChartTemplate;
 use App\Modules\Ledger\Livewire\Accounts\Form as AccountForm;
 use App\Modules\Ledger\Livewire\Accounts\Index as AccountIndex;
@@ -272,6 +274,9 @@ it('refuses every row action of every kit table to a role that may only view the
             'Subjects.restore' => 'school.subject.manage',
             'Suppliers.archive' => 'payables.supplier.manage',
             'Suppliers.restore' => 'payables.supplier.manage',
+            // The leave types (Stage 2 part 2 L1); the route is leave.types.manage's too.
+            'Types.archive' => 'leave.types.manage',
+            'Types.restore' => 'leave.types.manage',
         ]);
 });
 
@@ -344,6 +349,8 @@ it('refuses mount and save on every form screen without its permission', functio
         Reminders::class => 'fees.reminder.schedule',
         Schedule::class => 'fees.setup.manage',
         StartFees::class => 'fees.setup.manage',
+        // A leave type and its policy (Stage 2 part 2 L1).
+        LeaveTypeForm::class => 'leave.types.manage',
         AccountForm::class => 'ledger.setup.manage',
         BooksSetup::class => 'ledger.setup.manage',
         BudgetForm::class => 'ledger.budget.manage',
@@ -394,6 +401,37 @@ it('refuses mount and save on every form screen without its permission', functio
         RoleForm::class => 'school.roles.manage',
         SchoolProfile::class => 'settings.school.manage',
     ]);
+});
+
+it('refuses the leave year start, mount and save, to every role without leave.types.manage', function (): void {
+    // The Leave types list is a kit table whose own write, the leave year's start month, is saveYearStart(), not a
+    // form's save(): opening the list seeds the starting types (T50), which the form walk would read as a write.
+    [$a] = twoSchools();
+    $admin = screenUser($a, Role::SchoolAdmin);
+
+    expect(ScreenPermissions::routePermission(LeaveTypes::class))->toBe('leave.types.manage');
+
+    $outsiders = array_map(fn (Role $role): User => screenUser($a, $role), ScreenPermissions::rolesWithout('leave.types.manage'));
+    expect($outsiders)->not->toBeEmpty();
+
+    // Seeded once by the admin, so what follows writes nothing that is allowed.
+    ActsInSchool::signedIn($a, $admin);
+    Livewire::test(LeaveTypes::class)->assertOk();
+    ActsInSchool::none();
+    $before = auditCount($a);
+
+    $route = ScreenPermissions::routesOf(LeaveTypes::class)[0];
+    foreach ($outsiders as $outsider) {
+        expect(RouteWalker::callAs($outsider, $route, RouteWalker::pathFor($route, $a))->getStatusCode())->toBe(403);
+
+        ActsInSchool::signedIn($a, $admin);
+        $mounted = Livewire::test(LeaveTypes::class)->assertOk()->set('yearStartMonth', '7');
+        ActsInSchool::signedIn($a, $outsider);
+        $mounted->call('saveYearStart')->assertForbidden();
+        ActsInSchool::none();
+    }
+
+    expect(auditCount($a))->toBe($before);
 });
 
 it('refuses the module switches, mount and switch, to every role without settings.modules.manage', function (): void {

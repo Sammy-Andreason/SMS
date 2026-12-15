@@ -4,7 +4,27 @@ declare(strict_types=1);
 
 namespace App\Modules\Leave;
 
+use App\Modules\Leave\Models\LeavePolicyVersion;
+use App\Modules\Leave\Models\LeaveType;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\ServiceProvider;
+use Livewire\Livewire;
 
-/** Leave's bindings: none yet. The contracts other modules use (Contracts\) are bound here as they are built. */
-class LeaveServiceProvider extends ServiceProvider {}
+/**
+ * Leave's bindings: its screens' views and audit subject names. The contracts other modules use (Contracts\) are
+ * bound here as they are built.
+ */
+class LeaveServiceProvider extends ServiceProvider
+{
+    public function boot(): void
+    {
+        $this->loadViewsFrom(__DIR__.'/Resources/views', 'leave');
+        Livewire::addNamespace('leave', classNamespace: 'App\\Modules\\Leave\\Livewire');
+
+        // Stable audit subject names (merged into the map; never class names).
+        Relation::morphMap([
+            'leave.type' => LeaveType::class,
+            'leave.policy_version' => LeavePolicyVersion::class,
+        ]);
+    }
+}

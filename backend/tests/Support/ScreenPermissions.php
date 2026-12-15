@@ -41,11 +41,11 @@ final class ScreenPermissions
      * C10b, the accountant's alone, whose Mark paid and Void are its route's permission; the concessions list, whose End is
      * the proposer's own permission; the manual journal approvals, L3, the principal's; the bills, E2a, the accountant's, and their approvals the
      * principal's; the budget approvals, G3, the principal's; the website screens, which only their editors open, website
-     * plan N22): a
+     * plan N22; the leave types, Stage 2 part 2 L1, whose Archive and Restore are the route's leave.types.manage): a
      * row action there may need the route's own permission (ScreenPermissionsTest). Pinned: a permission joins this
      * list only for a screen no viewer should open.
      */
-    public const array SETUP_SCREEN_PERMISSIONS = ['fees.setup.manage', 'fees.concession.approve', 'fees.cancellation.approve', 'fees.refund.approve', 'fees.refund.request', 'fees.concession.manage', 'fees.charge.adjust', 'ledger.control.override', 'payables.supplier.manage', 'payables.bill.manage', 'payables.bill.approve', 'ledger.budget.approve', 'school.roles.manage', 'website.manage'];
+    public const array SETUP_SCREEN_PERMISSIONS = ['fees.setup.manage', 'fees.concession.approve', 'fees.cancellation.approve', 'fees.refund.approve', 'fees.refund.request', 'fees.concession.manage', 'fees.charge.adjust', 'ledger.control.override', 'payables.supplier.manage', 'payables.bill.manage', 'payables.bill.approve', 'ledger.budget.approve', 'school.roles.manage', 'website.manage', 'leave.types.manage'];
 
     /**
      * The probeable web school routes that render $component.

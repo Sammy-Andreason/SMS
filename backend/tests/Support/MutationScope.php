@@ -49,6 +49,8 @@ final class MutationScope
         'App\Modules\Attendance\Listeners',
         'App\Modules\Attendance\Jobs',
         'App\Modules\Discipline\Actions',
+        // Stage 2 part 2 L1: the leave year, leave days (a part year's grant, a request's days) and the starting types.
+        'App\Modules\Leave\Support',
     ];
 
     /**
