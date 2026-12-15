@@ -169,7 +169,14 @@ function moneySeeds(): array
     // adjustments, manual journals reversed and months closed, which the five reach, and a bank adjustment posted on
     // today, which none of them does; seed 2 does (a survey of seeds 1 to 44: 2, 9, 10 and 43 do), so it joins
     // them as a sixth.
-    return ['seed 2' => [2, 160], 'seed 18' => [18, 160], 'seed 37' => [37, 160], 'seed 53' => [53, 160], 'seed 141' => [141, 160], 'seed 159' => [159, 160]];
+    // Stage 2 part 3 F5 added "confirm a payment claim", which moved every seed again (the six missed a returned
+    // student's months away settled and an opening bill confirmed). Seeds 1 to 320 at 160 steps, each its own test:
+    // all pass but 252, which meets "A re-issue cancels no more than it reversed" in CancelCharge at step 127, as it
+    // does with each claim posted by the web form's RecordPayment instead (so not the claim's; reported in F5), and
+    // 312 once, out of shared memory under load, green on a rerun. The rarest: a bill payment posted on today (276
+    // and 293), a petty cash void reversed on today (208, 216 and 295) and a bill payment void reversed on today (5
+    // seeds). 36, 247, 293 and 295 between them do every operation and count.
+    return ['seed 36' => [36, 160], 'seed 247' => [247, 160], 'seed 293' => [293, 160], 'seed 295' => [295, 160]];
 }
 
 /**

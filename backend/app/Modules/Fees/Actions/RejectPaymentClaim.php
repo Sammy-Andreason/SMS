@@ -1,0 +1,61 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Fees\Actions;
+
+use App\Modules\Fees\ClaimStatus;
+use App\Modules\Fees\FeesPermission;
+use App\Modules\Fees\Models\FeePaymentClaim;
+use App\Modules\Fees\Support\ClaimCheck;
+use App\Platform\Database\Transactions;
+use App\Platform\Http\FieldError;
+use App\Platform\Http\FieldInput;
+use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\SchoolClock;
+
+/**
+ * Accounts reject a parent's payment proof that does not match the bank (F5; P20, P36): with a reason the parent
+ * reads. Needs `fees.claim.verify` only (P19); a claim sent by a guardian record the clerk is bound to is refused
+ * (`form|fees.claim.own`). The reason is 3 to 500 characters once trimmed (`reason|fees.claim.reason_required`).
+ * In one transaction: the claim's row locked and still waiting (`form|fees.claim.not_waiting`), then rejected,
+ * checked by the clerk now (audited `fees.claim.rejected` by Auditable), and each current guardian of the child
+ * told (`fees.claim_rejected`). Its journal number is free again: the waiting claims' index no longer holds it, so
+ * the family can send the corrected claim.
+ */
+final readonly class RejectPaymentClaim
+{
+    public const int MIN_REASON = 3;
+
+    public const int MAX_REASON = 500;
+
+    public function __construct(private CurrentSchool $current, private SchoolClock $clock, private ClaimCheck $check) {}
+
+    public function handle(FeePaymentClaim $claim, string $reason): void
+    {
+        $this->current->require();
+        $userId = $this->check->checker($claim, FeesPermission::CLAIM_VERIFY);
+
+        $required = new FieldError('reason', 'fees.claim.reason_required');
+        $reason = FieldInput::requiredText($reason, $required, self::MAX_REASON);
+        if (mb_strlen($reason) < self::MIN_REASON) {
+            throw $required;
+        }
+
+        Transactions::run(function () use ($claim, $reason, $userId): void {
+            $row = $this->check->lockWaiting($claim);
+
+            $row->forceFill([
+                'status' => ClaimStatus::Rejected,
+                'reject_reason' => $reason,
+                'checked_by_user_id' => $userId,
+                'checked_at' => $this->clock->now(),
+            ])->save();
+
+            $this->check->tell($row, 'fees.claim_rejected',
+                __('fees.notice.claim_rejected.title'),
+                __('fees.notice.claim_rejected.body', ['amount' => $row->amount->format(), 'journal' => $row->journal_number, 'name' => $row->student->first_name, 'reason' => $reason]),
+                __('fees.notice.claim_rejected.subject'));
+        });
+    }
+}

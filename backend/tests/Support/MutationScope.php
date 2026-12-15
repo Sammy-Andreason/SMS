@@ -95,6 +95,11 @@ final class MutationScope
         // screens' and reports' reads, run by the suite but not mutated.
         'app/Modules/Attendance/Queries/RollCallTaker.php',
         'app/Modules/Attendance/Queries/ChildLeaveQueue.php',
+        // Stage 2 part 3 F5: confirming and rejecting a parent's payment proof (one posts through RecordPayment), and
+        // their shared check of who may decide it and whom it tells (P77: these three, not all of Fees\Actions).
+        'app/Modules/Fees/Actions/ConfirmPaymentClaim.php',
+        'app/Modules/Fees/Actions/RejectPaymentClaim.php',
+        'app/Modules/Fees/Support/ClaimCheck.php',
     ];
 
     /**

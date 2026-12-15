@@ -1,0 +1,156 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Fees\Actions\RejectPaymentClaim;
+use App\Modules\Fees\ClaimStatus;
+use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\Models\FeePaymentClaim;
+use App\Modules\Fees\Queries\ClaimJournal;
+use App\Modules\People\Models\Guardian;
+use App\Modules\People\Models\GuardianStudent;
+use App\Modules\People\Models\Student;
+use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\PermissionRegistry;
+use App\Platform\Authorization\Role;
+use App\Platform\Identity\Models\User;
+use App\Platform\Identity\SubjectKind;
+use App\Platform\Notifications\Channel;
+use App\Platform\Notifications\Models\DeviceToken;
+use App\Platform\Notifications\Models\InboxNotification;
+use App\Platform\Notifications\Models\NotificationDelivery;
+use App\Platform\Tenancy\Models\School;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Auth;
+use Tests\Support\ActsInSchool;
+use Tests\Support\FeePayments;
+
+/*
+ * Accounts reject a parent's payment proof that does not match the bank (F5; P36, P22): with a reason the parent
+ * reads, the child's guardians told, and the journal number free for the corrected claim.
+ */
+
+beforeEach(function (): void {
+    Carbon::setTestNow('2026-11-15 10:00:00');
+});
+
+afterEach(function (): void {
+    Carbon::setTestNow();
+    app()->forgetInstance(AccessContext::class);
+    ActsInSchool::none();
+});
+
+/**
+ * FeePayments::school() (the accountant signed in) with Pema, whose primary guardian Deki Dorji has an email and the
+ * app on a phone, and whose other guardian Tashi Dorji has neither.
+ *
+ * @return array{school: School, accountant: User, pema: Student, deki: Guardian, tashi: Guardian}
+ */
+function rpcSchool(): array
+{
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $enrolment] = FeePayments::school();
+    $pema = Student::query()->findOrFail($enrolment->student_id);
+    $deki = rpcGuardian('Deki Dorji', $pema, 'deki@example.com');
+    $tashi = rpcGuardian('Tashi Dorji', $pema, null);
+    DeviceToken::factory()->create(['user_id' => bindLogin(SubjectKind::Guardian, $deki->id)->id, 'token' => 'deki-phone']);
+
+    return ['school' => $school, 'accountant' => $accountant, 'pema' => $pema, 'deki' => $deki, 'tashi' => $tashi];
+}
+
+function rpcGuardian(string $name, Student $child, ?string $email): Guardian
+{
+    $guardian = Guardian::factory()->create(['name' => $name, 'email' => $email]);
+    GuardianStudent::factory()->create(['guardian_id' => $guardian->id, 'student_id' => $child->id, 'is_primary' => ! GuardianStudent::query()->where('student_id', $child->id)->exists()]);
+
+    return $guardian;
+}
+
+/** A waiting claim for $student sent by $sender: Nu. 14,000 by mBoB, journal 7729 0415. */
+function rpcClaim(Student $student, Guardian $sender): FeePaymentClaim
+{
+    return FeePaymentClaim::factory()->create([
+        'student_id' => $student->id, 'sent_by_guardian_id' => $sender->id, 'journal_number' => '7729 0415', 'journal_key' => '77290415',
+    ]);
+}
+
+function rpcReject(FeePaymentClaim $claim, string $reason = 'The journal number is not on the bank statement.'): void
+{
+    app(RejectPaymentClaim::class)->handle($claim, $reason);
+}
+
+it('rejects with a reason, tells the guardians and frees the journal number', function (): void {
+    ['accountant' => $accountant, 'pema' => $pema, 'deki' => $deki, 'tashi' => $tashi] = rpcSchool();
+    $claim = rpcClaim($pema, $deki);
+    expect(ClaimJournal::firstUse('77290415'))->not->toBeNull();
+    Carbon::setTestNow('2026-11-15 11:30:00');
+
+    rpcReject($claim, '  The journal number is not on the bank statement.  ');
+
+    $claim->refresh();
+    expect($claim->status)->toBe(ClaimStatus::Rejected)
+        ->and($claim->reject_reason)->toBe('The journal number is not on the bank statement.')
+        ->and($claim->checked_by_user_id)->toBe($accountant->id)
+        ->and($claim->checked_at?->toIso8601String())->toBe('2026-11-15T11:30:00+00:00')
+        ->and($claim->fee_payment_id)->toBeNull()
+        ->and(FeePayment::query()->count())->toBe(0)
+        ->and(AuditEvent::query()->where('action', 'fees.claim.rejected')->sole()->subject_id)->toBe($claim->id);
+
+    // Each current guardian, in the inbox; by push and email where they have them.
+    $body = 'Accounts could not match Nu. 14,000.00 (journal 7729 0415) for Pema: The journal number is not on the bank statement. Check the journal number and send it again, or call accounts.';
+    expect(InboxNotification::query()->where('type', 'fees.claim_rejected')->orderBy('recipient_id')->get()
+        ->map(fn (InboxNotification $n): array => [$n->recipient_id, $n->title, $n->body, $n->target_kind, $n->target_id, $n->student_id])->all())
+        ->toBe(collect([
+            [$deki->id, 'Payment proof not matched', $body, 'fees.claim', $claim->id, $pema->id],
+            [$tashi->id, 'Payment proof not matched', $body, 'fees.claim', $claim->id, $pema->id],
+        ])->sortBy(0)->values()->all())
+        ->and(NotificationDelivery::query()->where('type', 'fees.claim_rejected')->orderBy('channel')->get()
+            ->map(fn (NotificationDelivery $d): array => [$d->channel, $d->recipient_id])->all())
+        ->toBe([[Channel::Email, $deki->id], [Channel::Push, $deki->id]]);
+
+    // The number is free again: the family sends the corrected claim with it.
+    expect(ClaimJournal::firstUse('77290415'))->toBeNull();
+    $again = rpcClaim($pema, $deki);
+    expect($again->status)->toBe(ClaimStatus::Waiting);
+});
+
+it('refuses an empty reason, a checked claim and the sender\'s own claim', function (): void {
+    ['accountant' => $accountant, 'pema' => $pema, 'deki' => $deki, 'tashi' => $tashi] = rpcSchool();
+    $claim = rpcClaim($pema, $deki);
+
+    // A reason of 3 to 500 characters once trimmed.
+    foreach (['', '   ', ' ab ', str_repeat('a', 501)] as $reason) {
+        expect(refusedWith(fn () => rpcReject($claim, $reason)))->toBe('reason|fees.claim.reason_required');
+    }
+    expect($claim->fresh()?->status)->toBe(ClaimStatus::Waiting);
+
+    rpcReject($claim, ' abc ');
+    expect($claim->fresh()?->reject_reason)->toBe('abc');
+    $long = rpcClaim($pema, $tashi);
+    rpcReject($long, str_repeat('a', 500));
+    expect($long->fresh()?->reject_reason)->toBe(str_repeat('a', 500));
+
+    // Checked already: rejected, or confirmed.
+    $confirmed = FeePaymentClaim::factory()->confirmed(FeePayments::record([[$pema->id, 14_000]], on: '2026-11-10'))->create(['student_id' => $pema->id, 'sent_by_guardian_id' => $deki->id]);
+    expect(refusedWith(fn () => rpcReject($claim)))->toBe('form|fees.claim.not_waiting')
+        ->and(refusedWith(fn () => rpcReject($confirmed)))->toBe('form|fees.claim.not_waiting')
+        ->and($claim->fresh()?->reject_reason)->toBe('abc');
+
+    // The accountant is Deki herself: her own claim is checked by someone else, whatever the reason.
+    $own = rpcClaim($pema, $deki);
+    Auth::guard('web')->setUser($accountant);
+    app()->instance(AccessContext::class, new AccessContext($accountant->id, [Role::Accountant, Role::Parent], null, [$deki->id], null, app(PermissionRegistry::class)));
+    expect(refusedWith(fn () => rpcReject($own)))->toBe('form|fees.claim.own')
+        ->and(refusedWith(fn () => rpcReject($own, '')))->toBe('form|fees.claim.own')
+        ->and($own->fresh()?->status)->toBe(ClaimStatus::Waiting);
+
+    // Rejecting needs fees.claim.verify only; without it, nothing.
+    app()->instance(AccessContext::class, new AccessContext($accountant->id, [], null, [], null, app(PermissionRegistry::class), ['fees.claim.verify']));
+    rpcReject($own);
+    $last = rpcClaim($pema, $tashi);
+    app()->instance(AccessContext::class, new AccessContext($accountant->id, [], null, [], null, app(PermissionRegistry::class), ['fees.payment.record']));
+    expect(fn () => rpcReject($last))->toThrow(AuthorizationException::class)
+        ->and($own->fresh()?->status)->toBe(ClaimStatus::Rejected)
+        ->and($last->fresh()?->status)->toBe(ClaimStatus::Waiting);
+});
