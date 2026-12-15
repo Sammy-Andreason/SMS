@@ -235,6 +235,34 @@ final class Outstanding
     }
 
     /**
+     * What each of $studentIds owes now that a deposit release's fees part may pay (pilot plan B2.4b, R116): their open
+     * charges issued by $on, less the advance they hold as of $on (heldAdvance()'s lines, summed: it settles those
+     * charges first), never below nothing; those owing nothing left out. Two reads for any number of students (the
+     * approvals screen's column); HandlesDepositReleases::owedNow() asks it for one, under the student's locks.
+     *
+     * @param  list<string>  $studentIds
+     * @return array<string, Money>
+     */
+    public static function owedNow(array $studentIds, CarbonImmutable $on): array
+    {
+        if ($studentIds === []) {
+            return [];
+        }
+        $held = self::nonZero(self::advanceLines(null, RefundStatus::holding())->whereIn('fee_payment_lines.student_id', $studentIds)
+            ->where('fee_payments.entry_date', '<=', $on->toDateString())->whereRaw(self::HELD.' > 0')
+            ->selectRaw('fee_payment_lines.student_id, sum('.self::HELD.')::bigint as amount')->groupBy('fee_payment_lines.student_id')->toBase()->get());
+        $owed = [];
+        foreach (self::totals(self::openCharges($studentIds, $on)) as $studentId => $open) {
+            $advance = $held[$studentId] ?? Money::zero();
+            if ($open->compare($advance) > 0) {
+                $owed[$studentId] = $open->minus($advance);
+            }
+        }
+
+        return $owed;
+    }
+
+    /**
      * What one payment line still holds that a refund may take (D25): its amount less its allocations in force and
      * its refunds not rejected or void; nothing for a line of a payment voided. Read under the caller's locks (the
      * student's fee enrolments and the line's payment), it is what is held now.

@@ -432,3 +432,33 @@ it('takes the deposit number before any journal number when it approves, the sam
         ->and(Outstanding::perStudent()[$student]->format())->toBe('Nu. 10,000.00');
     dlrTied($student);
 });
+
+it('takes the advance the student holds off what a fees part may be, when it is asked and again when it is approved (B2.4b review F1, F2)', function (): void {
+    ['school' => $school, 'student' => $student, 'principal' => $principal, 'accountant' => $accountant] = dlrSchool();
+    // Nu. 12,500 of March open, and Nu. 500 held in advance (put on no charge): Nu. 12,000 owed now.
+    FeePayments::record([new PaymentLineInput($student, Money::ngultrum(500), [])], ref: 'MB-1002');
+
+    expect(refusedWith(fn () => app(RequestDepositRelease::class)->handle($student, Money::zero(), Money::zero(), Money::chhetrum(1_200_001), 'Left')))->toBe('fees_amount|fees.deposit.release.more_than_owed');
+    $release = dlrAsk($student, 0, 0, 12_000);
+    expect($release->status)->toBe(DepositReleaseStatus::Requested);
+
+    // Nu. 1 more held after it was asked: Nu. 11,999 owed now, which the principal's screen shows, and approval refuses.
+    FeePayments::record([new PaymentLineInput($student, Money::ngultrum(1), [])], ref: 'MB-1003');
+    ActsInSchool::signedIn($school, $principal);
+    Livewire::test(DepositReleases::class)->assertOk()->assertSee('Nu. 11,999.00');
+    ActsInSchool::signedIn($school, $accountant);
+    expect(refusedWith(fn () => dlrApprove($school, $release, $principal, $accountant)))->toBe('decision|fees.deposit.release.more_than_owed_now')
+        ->and($release->refresh()->status)->toBe(DepositReleaseStatus::Requested);
+    dlrTied($student);
+});
+
+it('refuses at the database any change of a rejected release (B2.4b review F4)', function (): void {
+    ['school' => $school, 'student' => $student, 'principal' => $principal, 'accountant' => $accountant] = dlrSchool();
+    $release = dlrAsk($student);
+    FeeConcessions::decideAs($school, $principal, $accountant, fn () => app(RejectDepositRelease::class)->handle($release, 'Not assessed'));
+
+    expectViolation(fn () => DB::table('fee_deposit_releases')->where('id', $release->id)->update(['reason' => 'Changed']), 'fee_deposit_releases_freeze');
+    expectViolation(fn () => DB::table('fee_deposit_releases')->where('id', $release->id)->update(['requested_on' => '2026-11-14']), 'fee_deposit_releases_freeze');
+    expectViolation(fn () => DB::table('fee_deposit_releases')->where('id', $release->id)->update(['fee_payment_id' => FeePayment::query()->value('id')]), 'fee_deposit_releases_freeze');
+    expect($release->refresh()->reason)->toBe('The student has left');
+});

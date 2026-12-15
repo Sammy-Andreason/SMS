@@ -26,7 +26,7 @@ use Livewire\Component;
 /**
  * `/fees/approvals/deposits` (pilot plan B2.4b): the releases of security deposits waiting for this user's decision,
  * which FeeApprovals lists (with fees.deposit.approve, never their own, D34): the student, what the books hold of their
- * deposit, the three parts, what the student owes now, the reason and who asked; each with Approve and Reject (with a
+ * deposit, the three parts, what the student owes now (less the advance they hold, as approval checks it), the reason and who asked; each with Approve and Reject (with a
  * reason), each confirmed, through ApproveDepositRelease and RejectDepositRelease, which ask ApprovalGuard again. A
  * kit table with the kit's own row-action dialogs, as the other tabs are.
  */
@@ -37,6 +37,9 @@ class DepositReleases extends Component
 
     /** @var array<string, Money>|null what the books hold per student, read once a render */
     private ?array $held = null;
+
+    /** @var array<string, Money>|null what each waiting release's student owes now, read once a render */
+    private ?array $owed = null;
 
     /** @return Builder<FeeDepositRelease> */
     protected function query(): Builder
@@ -53,7 +56,7 @@ class DepositReleases extends Component
             Column::make('refund_amount', 'fees.approvals.deposit.refund')->format(fn (FeeDepositRelease $row): string => $row->refund_amount->format()),
             Column::make('damages_amount', 'fees.approvals.deposit.damages')->format(fn (FeeDepositRelease $row): string => $row->damages_amount->format()),
             Column::make('fees_amount', 'fees.approvals.deposit.fees')->format(fn (FeeDepositRelease $row): string => $row->fees_amount->format()),
-            Column::make('owed', 'fees.approvals.deposit.owed')->format(fn (FeeDepositRelease $row): string => self::owedBy($row->student_id)->format()),
+            Column::make('owed', 'fees.approvals.deposit.owed')->format(fn (FeeDepositRelease $row): string => $this->owedBy($row->student_id)->format()),
             Column::make('reason', 'fees.approvals.reason'),
             Column::make('maker', 'fees.approvals.asked_by')->format(fn (FeeDepositRelease $row): string => $row->maker->display_name),
         ];
@@ -84,11 +87,17 @@ class DepositReleases extends Component
         return $this->held[$studentId] ?? Money::zero();
     }
 
-    /** What $studentId owes on the charges issued by today. */
-    private static function owedBy(string $studentId): Money
+    /**
+     * What $studentId owes now as approval checks it (Outstanding::owedNow(): the charges issued by today less the
+     * advance held), for every student of the waiting releases in one read a render.
+     */
+    private function owedBy(string $studentId): Money
     {
-        $today = CarbonImmutable::parse(app(SchoolClock::class)->today()->toDateString());
+        if ($this->owed === null) {
+            $students = array_values(array_unique(FeeApprovals::depositReleases()->get(['student_id'])->map(fn (FeeDepositRelease $row): string => $row->student_id)->all()));
+            $this->owed = Outstanding::owedNow($students, CarbonImmutable::parse(app(SchoolClock::class)->today()->toDateString()));
+        }
 
-        return Outstanding::totals(Outstanding::openCharges([$studentId], $today))[$studentId] ?? Money::zero();
+        return $this->owed[$studentId] ?? Money::zero();
     }
 }
