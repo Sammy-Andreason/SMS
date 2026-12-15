@@ -7,6 +7,7 @@ use App\Modules\Fees\Jobs\SendFeeRemindersJob;
 use App\Modules\Ledger\Jobs\EnsureNextFiscalYear;
 use App\Modules\Ledger\Jobs\VerifyLedgerJob;
 use App\Modules\People\Console\ExpireStudentImportsCommand;
+use App\Modules\People\Jobs\RemindStaffEndDates;
 use App\Platform\Http\Idempotency\PruneIdempotencyKeys;
 use App\Platform\Identity\Jobs\PruneLoginCodes;
 use App\Platform\Notifications\Console\RebuildSmsUsageCommand;
@@ -25,6 +26,9 @@ Schedule::call(fn (): int => ForEachSchool::dispatch(PruneIdempotencyKeys::class
 Schedule::call(fn (): int => ForEachSchool::dispatch(PruneInbox::class))->daily()->name(PruneInbox::SCHEDULE);
 // people:expire-imports: one ExpireStudentImports job per active school.
 Schedule::command(ExpireStudentImportsCommand::class, ['--all-schools'])->daily();
+// One RemindStaffEndDates per active school (People is core, always on): the principals reminded of each contract and
+// probation end within 30 days, once per staff member, kind and date (P5). 07:00 UTC is 13:00 in Bhutan (ruling T83).
+Schedule::call(fn (): int => ForEachSchool::dispatch(RemindStaffEndDates::class))->dailyAt('07:00')->name(RemindStaffEndDates::SCHEDULE);
 // One ExpireOpeningImports per active school (fees on or not: an import may wait while fees are off): opening balances
 // imports not committed within 7 days, their rows and upload purged (C15 review I2).
 Schedule::call(fn (): int => ForEachSchool::dispatch(ExpireOpeningImports::class))->daily()->name(ExpireOpeningImports::SCHEDULE);
