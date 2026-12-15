@@ -40,7 +40,7 @@ final class ScreenPermissions
 
     /**
      * The setup permissions whose screens, lists included, open to their holders only (Fees setup, design 7.1; the
-     * Fees approvals screens, plan N5, C10a and C10b, whose decisions are their route's permission; the refunds list,
+     * Fees approvals screens, plan N5, C10a, C10b and pilot plan B2.4b, whose decisions are their route's permission; the refunds list,
      * C10b, the accountant's alone, whose Mark paid and Void are its route's permission; the concessions list, whose End is
      * the proposer's own permission; the manual journal approvals, L3, the principal's; the bills, E2a, the accountant's, and their approvals the
      * principal's; the budget approvals, G3, the principal's; the website screens, which only their editors open, website
@@ -48,7 +48,7 @@ final class ScreenPermissions
      * row action there may need the route's own permission (ScreenPermissionsTest). Pinned: a permission joins this
      * list only for a screen no viewer should open.
      */
-    public const array SETUP_SCREEN_PERMISSIONS = ['fees.setup.manage', 'fees.concession.approve', 'fees.cancellation.approve', 'fees.refund.approve', 'fees.refund.request', 'fees.concession.manage', 'fees.charge.adjust', 'ledger.control.override', 'payables.supplier.manage', 'payables.bill.manage', 'payables.bill.approve', 'ledger.budget.approve', 'school.roles.manage', 'website.manage'];
+    public const array SETUP_SCREEN_PERMISSIONS = ['fees.setup.manage', 'fees.concession.approve', 'fees.cancellation.approve', 'fees.refund.approve', 'fees.deposit.approve', 'fees.refund.request', 'fees.concession.manage', 'fees.charge.adjust', 'ledger.control.override', 'payables.supplier.manage', 'payables.bill.manage', 'payables.bill.approve', 'ledger.budget.approve', 'school.roles.manage', 'website.manage'];
 
     /**
      * The screens on routes of more than one permission, each with exactly those permissions, its own first (pilot plan

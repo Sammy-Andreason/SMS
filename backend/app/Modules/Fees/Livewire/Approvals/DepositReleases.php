@@ -1,0 +1,94 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Fees\Livewire\Approvals;
+
+use App\Modules\Fees\Actions\ApproveDepositRelease;
+use App\Modules\Fees\Actions\RejectDepositRelease;
+use App\Modules\Fees\FeesPermission;
+use App\Modules\Fees\Models\FeeDepositRelease;
+use App\Modules\Fees\Queries\DepositsHeld;
+use App\Modules\Fees\Queries\FeeApprovals;
+use App\Modules\Fees\Queries\Outstanding;
+use App\Platform\Money\Money;
+use App\Platform\Tenancy\SchoolClock;
+use App\Platform\Ui\Forms\RequiresPermission;
+use App\Platform\Ui\Table\Column;
+use App\Platform\Ui\Table\RowAction;
+use App\Platform\Ui\Table\WithDataTable;
+use Carbon\CarbonImmutable;
+use Illuminate\Contracts\View\View;
+use Illuminate\Database\Eloquent\Builder;
+use Livewire\Attributes\Layout;
+use Livewire\Component;
+
+/**
+ * `/fees/approvals/deposits` (pilot plan B2.4b): the releases of security deposits waiting for this user's decision,
+ * which FeeApprovals lists (with fees.deposit.approve, never their own, D34): the student, what the books hold of their
+ * deposit, the three parts, what the student owes now, the reason and who asked; each with Approve and Reject (with a
+ * reason), each confirmed, through ApproveDepositRelease and RejectDepositRelease, which ask ApprovalGuard again. A
+ * kit table with the kit's own row-action dialogs, as the other tabs are.
+ */
+#[Layout('ui::layouts.school')]
+class DepositReleases extends Component
+{
+    use RequiresPermission, WithDataTable;
+
+    /** @var array<string, Money>|null what the books hold per student, read once a render */
+    private ?array $held = null;
+
+    /** @return Builder<FeeDepositRelease> */
+    protected function query(): Builder
+    {
+        return FeeApprovals::depositReleases()->with(['student', 'maker']);
+    }
+
+    /** @return list<Column> */
+    protected function columns(): array
+    {
+        return [
+            Column::make('student', 'fees.approvals.student')->format(fn (FeeDepositRelease $row): string => $row->student->fullName()),
+            Column::make('held', 'fees.approvals.deposit.held')->format(fn (FeeDepositRelease $row): string => $this->heldBy($row->student_id)->format()),
+            Column::make('refund_amount', 'fees.approvals.deposit.refund')->format(fn (FeeDepositRelease $row): string => $row->refund_amount->format()),
+            Column::make('damages_amount', 'fees.approvals.deposit.damages')->format(fn (FeeDepositRelease $row): string => $row->damages_amount->format()),
+            Column::make('fees_amount', 'fees.approvals.deposit.fees')->format(fn (FeeDepositRelease $row): string => $row->fees_amount->format()),
+            Column::make('owed', 'fees.approvals.deposit.owed')->format(fn (FeeDepositRelease $row): string => self::owedBy($row->student_id)->format()),
+            Column::make('reason', 'fees.approvals.reason'),
+            Column::make('maker', 'fees.approvals.asked_by')->format(fn (FeeDepositRelease $row): string => $row->maker->display_name),
+        ];
+    }
+
+    /** @return list<RowAction> */
+    protected function rowActions(): array
+    {
+        return [
+            RowAction::make('approve_deposit_release', 'fees.approvals.approve')->permission(FeesPermission::DEPOSIT_APPROVE)
+                ->confirm('fees.approvals.approve_deposit_confirm')->warning(fn (FeeDepositRelease $row): string => (string) __('fees.approvals.deposit_warning'))
+                ->handle(fn (FeeDepositRelease $row) => app(ApproveDepositRelease::class)->handle($row)),
+            RowAction::make('reject_deposit_release', 'fees.approvals.reject')->permission(FeesPermission::DEPOSIT_APPROVE)
+                ->confirm('fees.approvals.reject_deposit_confirm', reason: true)->tone('danger')
+                ->handle(fn (FeeDepositRelease $row, ?string $reason) => app(RejectDepositRelease::class)->handle($row, $reason)),
+        ];
+    }
+
+    public function render(): View
+    {
+        return view('fees::livewire.approvals', ['tab' => 'deposits', 'table' => $this->table()])->title(__('fees.approvals.title'));
+    }
+
+    private function heldBy(string $studentId): Money
+    {
+        $this->held ??= DepositsHeld::perStudent();
+
+        return $this->held[$studentId] ?? Money::zero();
+    }
+
+    /** What $studentId owes on the charges issued by today. */
+    private static function owedBy(string $studentId): Money
+    {
+        $today = CarbonImmutable::parse(app(SchoolClock::class)->today()->toDateString());
+
+        return Outstanding::totals(Outstanding::openCharges([$studentId], $today))[$studentId] ?? Money::zero();
+    }
+}

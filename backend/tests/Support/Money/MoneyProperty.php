@@ -19,6 +19,7 @@ use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeDeposit;
+use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeeScheduleVersion;
@@ -26,6 +27,7 @@ use App\Modules\Fees\Posting\AdvanceApplied;
 use App\Modules\Fees\Posting\AllocationReleased;
 use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Posting\ConcessionApplied;
+use App\Modules\Fees\Posting\DepositKept;
 use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Posting\RefundPaid;
@@ -128,6 +130,9 @@ final class MoneyProperty
     /** @var array<string, true> the security deposits the run has seen recorded, by id (pilot plan B2.2a) */
     public array $deposits = [];
 
+    /** @var array<string, true> the releases of security deposits the run has asked for, by id (pilot plan B2.4b) */
+    public array $depositReleases = [];
+
     /** @var array<string, true> the refunds the run has asked for, by id */
     public array $refunds = [];
 
@@ -194,6 +199,10 @@ final class MoneyProperty
         'deposits on a fee payment\'s transfer' => 0,
         'deposits voided' => 0,
         'opening deposits' => 0,
+        'deposit releases approved' => 0,
+        'deposit releases with damages' => 0,
+        'deposit releases with fees' => 0,
+        'deposit releases rejected' => 0,
         'opening charges cancelled' => 0,
         'returns in the month left' => 0,
         'returns the month after' => 0,
@@ -673,6 +682,28 @@ final class MoneyProperty
         $this->expectedJournals[DepositReceived::SOURCE_TYPE." {$deposit->id} ".VoidDeposit::EVENT] = 1;
         $this->subledger->held[$deposit->student_id] -= $deposit->amount->chhetrum;
         $this->counts['deposits voided']++;
+    }
+
+    /**
+     * Records a release of a security deposit approved (pilot plan B2.4b): what the student holds less its damages and
+     * fees parts (its refund stays held until paid, B2.5); its P21 when it kept a part for damages; and its fees part's
+     * payment from the deposit, its P22 under the payment's own key, and the advance that paid the oldest charges at
+     * once (P8, by recordApplied()). The payment joins the run's payments (a void of it is refused, R20).
+     */
+    public function depositReleaseApproved(FeeDepositRelease $release): void
+    {
+        $this->subledger->held[$release->student_id] -= $release->damages_amount->chhetrum + $release->fees_amount->chhetrum;
+        $this->counts['deposit releases approved']++;
+        if ($release->damages_amount->isPositive()) {
+            $this->expectedJournals[DepositKept::SOURCE_TYPE." {$release->id} ".DepositKept::EVENT] = 1;
+            $this->counts['deposit releases with damages']++;
+        }
+        if ($release->fee_payment_id !== null) {
+            $this->payments[$release->fee_payment_id] = true;
+            $this->expectedJournals[PaymentRecorded::SOURCE_TYPE." {$release->fee_payment_id} ".PaymentRecorded::EVENT] = 1;
+            $this->counts['deposit releases with fees']++;
+        }
+        $this->recordApplied();
     }
 
     /**

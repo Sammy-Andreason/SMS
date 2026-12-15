@@ -59,10 +59,10 @@ it('declares a money control pair for every approval rule in the app', function 
     }
 
     // Exact on purpose: a new approval rule must bump this count and add its pair below.
-    expect($approvers)->toHaveCount(8)
+    expect($approvers)->toHaveCount(9)
         ->and(array_values(array_unique($approvers)))->toEqualCanonicalizing([
             'ledger.control.override', 'ledger.budget.approve', 'fees.concession.approve', 'fees.cancellation.approve',
-            'fees.writeoff.approve', 'fees.refund.approve', 'payables.bill.approve', 'payables.bill.approve_high',
+            'fees.writeoff.approve', 'fees.refund.approve', 'fees.deposit.approve', 'payables.bill.approve', 'payables.bill.approve_high',
         ]);
 
     $declared = array_column(mcPairs(), 1);
@@ -78,8 +78,7 @@ it('declares a money control pair for every approval rule in the app', function 
         ['fees.charge.adjust', 'fees.cancellation.approve'],
         ['fees.writeoff.request', 'fees.writeoff.approve'],
         ['fees.refund.request', 'fees.refund.approve'],
-        // A security deposit recorded against its release's approval (pilot plan B2.2a): declared with the
-        // permissions, before the release's approval rule exists (B2.4b).
+        // A security deposit's release, asked by the accountant and approved by the principal (pilot plan B2.4b).
         ['fees.deposit.record', 'fees.deposit.approve'],
         ['payables.bill.manage', 'payables.bill.approve'],
         ['payables.bill.manage', 'payables.bill.approve_high'],

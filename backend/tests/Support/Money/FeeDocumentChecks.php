@@ -11,10 +11,12 @@ use App\Modules\Fees\Actions\VoidDeposit;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Actions\VoidRefund;
 use App\Modules\Fees\DepositKind;
+use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeDeposit;
+use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\PaymentMethod;
@@ -22,6 +24,7 @@ use App\Modules\Fees\Posting\AdjustmentJournal;
 use App\Modules\Fees\Posting\AdvanceApplied;
 use App\Modules\Fees\Posting\AllocationReleased;
 use App\Modules\Fees\Posting\ChargeIssued;
+use App\Modules\Fees\Posting\DepositKept;
 use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Posting\RefundPaid;
@@ -145,9 +148,18 @@ final class FeeDocumentChecks
             $deposits[$deposit->id] = [$events(DepositReceived::EVENT, $deposit->voided_at !== null ? VoidDeposit::EVENT : null)];
         }
 
+        // A release of a deposit (pilot plan B2.4b): its damages part's P21 once approved (or paid); nothing else of
+        // its own yet (its fees part's P22 is the payment's record, above; the refund's P20 and the voids are B2.5's).
+        $releases = [];
+        foreach (FeeDepositRelease::query()->get(['id', 'status', 'damages_amount']) as $release) {
+            $kept = in_array($release->status, DepositReleaseStatus::posted(), true) && $release->damages_amount->isPositive();
+            $releases[$release->id] = [$kept ? $events(DepositKept::EVENT) : []];
+        }
+
         return [
             ChargeIssued::SOURCE_TYPE => $charges,
             DepositReceived::SOURCE_TYPE => $deposits,
+            DepositKept::SOURCE_TYPE => $releases,
             AdjustmentJournal::SOURCE_TYPE => $adjustments,
             PaymentRecorded::SOURCE_TYPE => $payments,
             AdvanceApplied::SOURCE_TYPE => $allocations,

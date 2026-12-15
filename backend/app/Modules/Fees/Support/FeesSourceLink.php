@@ -8,11 +8,13 @@ use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeDeposit;
+use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Posting\AdjustmentJournal;
 use App\Modules\Fees\Posting\AdvanceApplied;
 use App\Modules\Fees\Posting\ChargeIssued;
+use App\Modules\Fees\Posting\DepositKept;
 use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Posting\RefundPaid;
@@ -23,7 +25,8 @@ use App\Platform\Ui\SourceIds;
 /**
  * Which Fees page shows a fee journal's source document (manifest `sourceLinks`, plan M1): a payment (and an opening
  * credit, posted as one) its receipt; a charge, an adjustment (a concession, a cancellation, a write-off), an
- * allocation (advance applied or released), a refund and a security deposit (pilot plan B2.2a) the student's fees. A few reads per type in the current
+ * allocation (advance applied or released), a refund, a security deposit (pilot plan B2.2a) and a release of one (B2.4b) the student's fees; a payment from the
+ * deposit its page, as any payment's. A few reads per type in the current
  * school; an id that is not one of its documents has no page.
  */
 final class FeesSourceLink implements SourceLink
@@ -45,6 +48,7 @@ final class FeesSourceLink implements SourceLink
                 AdvanceApplied::SOURCE_TYPE => self::throughCharge(SourceIds::pluck(FeeAllocation::class, $ids, 'fee_charge_id')),
                 RefundPaid::SOURCE_TYPE => SourceIds::pluck(FeeRefund::class, $ids, 'student_id'),
                 DepositReceived::SOURCE_TYPE => SourceIds::pluck(FeeDeposit::class, $ids, 'student_id'),
+                DepositKept::SOURCE_TYPE => SourceIds::pluck(FeeDepositRelease::class, $ids, 'student_id'),
                 default => [],
             };
             foreach ($students as $id => $student) {

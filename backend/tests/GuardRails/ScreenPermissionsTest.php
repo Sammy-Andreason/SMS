@@ -235,6 +235,9 @@ it('refuses every row action of every kit table to a role that may only view the
             'Approvals.approve_bill' => 'payables.bill.approve',
             // The budgets waiting for the principal (G3); the route is ledger.budget.approve's too.
             'Approvals.approve_budget' => 'ledger.budget.approve',
+            // The releases of security deposits waiting for the principal (pilot plan B2.4b); the route is
+            // fees.deposit.approve's too.
+            'Approvals.approve_deposit_release' => 'fees.deposit.approve',
             // The manual journals waiting for the principal (L3, D42); the route is ledger.control.override's too.
             'Approvals.approve_journal' => 'ledger.control.override',
             'Approvals.approve_refund' => 'fees.refund.approve',
@@ -244,6 +247,7 @@ it('refuses every row action of every kit table to a role that may only view the
             'Approvals.reject' => 'fees.concession.approve',
             'Approvals.reject_bill' => 'payables.bill.approve',
             'Approvals.reject_budget' => 'ledger.budget.approve',
+            'Approvals.reject_deposit_release' => 'fees.deposit.approve',
             'Approvals.reject_journal' => 'ledger.control.override',
             'Approvals.reject_refund' => 'fees.refund.approve',
             'Approvals.reject_request' => 'fees.cancellation.approve',

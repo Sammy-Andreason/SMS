@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Fees\Approvals\AdjustmentsQueue;
 use App\Modules\Fees\Approvals\ConcessionsQueue;
+use App\Modules\Fees\Approvals\DepositReleasesQueue;
 use App\Modules\Fees\Approvals\RefundsQueue;
 use App\Modules\Fees\FeesServiceProvider;
 use App\Modules\Fees\Reports\CollectionsByPeriod;
@@ -166,12 +167,12 @@ return [
         ['route' => 'fees.payments.record', 'labelKey' => 'fees.bank_line.record_payment', 'permission' => 'fees.payment.record', 'direction' => 'in'],
     ],
     // The approvals inbox lists each tab of the Fees approvals screen (plan M5).
-    'approvals' => [ConcessionsQueue::class, AdjustmentsQueue::class, RefundsQueue::class],
+    'approvals' => [ConcessionsQueue::class, AdjustmentsQueue::class, RefundsQueue::class, DepositReleasesQueue::class],
     // The Roles screen (Authorization\RoleRules, plan P4, P7). The five approve permissions share one approvals screen,
     // so they are one tick (its first speaks for the set, R16). The reminder schedule follows whoever manages reminders
     // or the money settings. Each money control is [maker, approver]: the Action that proposes, cancels or requests
     // and the approval rule that decides it, and the same-day void (SameDayRule) of a payment; and a security deposit
-    // recorded against its release's approval (pilot plan B2.2a).
+    // recorded, and a release of it asked, against its release's approval (pilot plan B2.2a, B2.4b).
     'roleRules' => [
         'together' => [
             ['permissions' => ['fees.concession.approve', 'fees.cancellation.approve', 'fees.writeoff.approve', 'fees.refund.approve', 'fees.deposit.approve'], 'labelKey' => 'permission.fees.approve_all'],

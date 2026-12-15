@@ -6,9 +6,11 @@ namespace App\Modules\Fees\Ledger;
 
 use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\ConcessionStatus;
+use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\Jobs\GenerateDuesJob;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeConcession;
+use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Queries\DuesContext;
 use App\Modules\Fees\Queries\DuesInputs;
@@ -25,8 +27,9 @@ use Illuminate\Database\Eloquent\Collection;
 /**
  * Fees' items of a month's close checklist (tagged `ledger.close_checks`, design 3.12, 3.15; plan G4), asked only while
  * Fees is on:
- * - `fees.approvals_waiting` (a warning): no concession, request to cancel or write off a charge, or refund dated in
- *   the month (submitted that day, in the school's time) is still waiting for a decision. Each posts when decided, on
+ * - `fees.approvals_waiting` (a warning): no concession, request to cancel or write off a charge, refund, or release
+ *   of a security deposit (pilot plan B2.4b) dated in the month (submitted that day, in the school's time) is still
+ *   waiting for a decision. Each posts when decided, on
  *   that day, so the month may be short of it. Counted whoever asks: not FeeApprovals (the current user's own queue).
  * - `fees.away_waiting` (blocks; Phase L ruling): no returned student's months away are waiting to be settled
  *   (NeedsAttention::away()) for a student who left on or before the month's last day. Until settled their months away
@@ -61,7 +64,7 @@ final readonly class FeesCloseChecks implements CloseChecks
         $from = CarbonImmutable::parse($month->startOfMonth()->toDateString(), $zone)->utc();
         $to = $from->setTimezone($zone)->addMonth()->utc();
         $waiting = 0;
-        foreach ([FeeConcession::query()->where('status', ConcessionStatus::Submitted), FeeAdjustmentRequest::query()->where('status', AdjustmentRequestStatus::Submitted), FeeRefund::query()->where('status', RefundStatus::Submitted)] as $submitted) {
+        foreach ([FeeConcession::query()->where('status', ConcessionStatus::Submitted), FeeAdjustmentRequest::query()->where('status', AdjustmentRequestStatus::Submitted), FeeRefund::query()->where('status', RefundStatus::Submitted), FeeDepositRelease::query()->where('status', DepositReleaseStatus::Requested)] as $submitted) {
             $waiting += $submitted->where('submitted_at', '>=', $from)->where('submitted_at', '<', $to)->count();
         }
 

@@ -187,7 +187,14 @@ function moneySeeds(): array
     // posted on today is reached by 2 seeds (74, 146), a bill payment void reversed on today by 2 (8, 129), a split
     // instalment by 5. 4, 8, 74, 106 and 160 between them do every operation and count, found by an exact cover
     // search (25, 66, 91, 113 and 140 no longer do).
-    return ['seed 4' => [4, 160], 'seed 8' => [8, 160], 'seed 74' => [74, 160], 'seed 106' => [106, 160], 'seed 160' => [160, 160]];
+    // Pilot plan B2.4b added "ask to release a deposit", "approve a deposit release" and "reject a deposit release",
+    // which moved every seed again: seeds 1 to 360 at 160 steps, each its own test, all keep the books right (38 and
+    // 129 do fewer than half their steps or too few charges), but none posts a bill payment on today's date. That path
+    // needs a bill paid on a day of a closed month and the step's choice to post it on today; the choice, a quarter of
+    // the time before, is now half the time (ruling R125). Then seeds 1 to 180: a bill payment posted on today is
+    // reached by 3 (8, 37, 49), a bill payment void reversed on today by 3 (2, 14, 158); 2, 49, 55, 91 and 147 between
+    // them do every operation and count, found by an exact cover search (4, 8, 74, 106 and 160 no longer do).
+    return ['seed 2' => [2, 160], 'seed 49' => [49, 160], 'seed 55' => [55, 160], 'seed 91' => [91, 160], 'seed 147' => [147, 160]];
 }
 
 /**

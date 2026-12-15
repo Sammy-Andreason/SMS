@@ -93,6 +93,10 @@ Route::prefix('fees')->name('fees.')->middleware(['can:fees.cancellation.approve
 Route::prefix('fees')->name('fees.')->middleware(['can:fees.refund.approve', 'module:fees'])->group(function (): void {
     Route::livewire('/approvals/refunds', Approvals\Refunds::class)->name('approvals.refunds');
 });
+// The releases of security deposits waiting (pilot plan B2.4b): the principal's (fees.deposit.approve).
+Route::prefix('fees')->name('fees.')->middleware(['can:fees.deposit.approve', 'module:fees'])->group(function (): void {
+    Route::livewire('/approvals/deposits', Approvals\DepositReleases::class)->name('approvals.deposits');
+});
 
 // Refunds and write-offs (design 7.1, C10b): the refunds asked for, with their status, "Mark paid" for an approved one
 // and Void; and the write-off requests with theirs. The accountant's (fees.refund.request).
