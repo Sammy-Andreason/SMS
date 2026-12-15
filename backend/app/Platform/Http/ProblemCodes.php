@@ -117,6 +117,23 @@ final class ProblemCodes
 
     /** A check-in on a day the office has already marked. */
     public const string STAFF_ATTENDANCE_ALREADY_MARKED = 'staff_attendance.already_marked';
+    /** A journal number already on a payment or on another family's waiting claim (409; extra first_used_on only). */
+    public const string FEES_DUPLICATE_JOURNAL_NUMBER = 'fees.duplicate_journal_number';
+
+    /** A receipt that also covers a child the caller is not linked to (409). */
+    public const string FEES_RECEIPT_SHARED = 'fees.receipt_shared';
+
+    /** A receipt whose payment was voided (409). */
+    public const string FEES_RECEIPT_VOIDED = 'fees.receipt_voided';
+
+    /** A receipt whose PDF is not made yet (503). */
+    public const string FEES_RECEIPT_NOT_READY = 'fees.receipt_not_ready';
+
+    /** The principal's today asked for a day that is not a school day (409). */
+    public const string OVERVIEW_NOT_A_SCHOOL_DAY = 'overview.not_a_school_day';
+
+    /** A roll-call reminder when every section's roll call is taken, or none has a taker to remind (409). */
+    public const string OVERVIEW_NOTHING_TO_REMIND = 'overview.nothing_to_remind';
 
     /** Any other 4xx the platform does not name more precisely. */
     public const string REQUEST_REJECTED = 'request.rejected';
@@ -163,6 +180,12 @@ final class ProblemCodes
         self::LEAVE_REQUEST_NOT_YOURS_TO_DECIDE,
         self::STAFF_ATTENDANCE_NOT_A_SCHOOL_DAY,
         self::STAFF_ATTENDANCE_ALREADY_MARKED,
+        self::FEES_DUPLICATE_JOURNAL_NUMBER,
+        self::FEES_RECEIPT_SHARED,
+        self::FEES_RECEIPT_VOIDED,
+        self::FEES_RECEIPT_NOT_READY,
+        self::OVERVIEW_NOT_A_SCHOOL_DAY,
+        self::OVERVIEW_NOTHING_TO_REMIND,
         self::REQUEST_REJECTED,
         self::SERVER_ERROR,
     ];

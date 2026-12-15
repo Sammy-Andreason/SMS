@@ -78,14 +78,15 @@ final class PermissionRegistry
     public const array EVERY_STAFF_ROLE = [self::FILES_DOWNLOAD, self::INBOX_VIEW, 'school.calendar.view', 'staff.attendance.check_in', 'leave.request.create'];
 
     /**
-     * Never offered on a staff role: the parent and student apps' (People's, Attendance's and Discipline's, S50), named
-     * as strings only, the way PLATFORM_GRANTS names roles. approvals.view is not offered either: RoleRules derives it
-     * from every registered approval queue's permission.
+     * Never offered on a staff role: the parent and student apps' (People's, Attendance's, Discipline's and Fees',
+     * S50, P40), named as strings only, the way PLATFORM_GRANTS names roles. approvals.view is not offered either:
+     * RoleRules derives it from every registered approval queue's permission.
      */
     public const array NOT_OFFERED = [
         'app.children.view', 'app.student.self',
         'child_leave.request', 'attendance.reports.view_child', 'attendance.reports.view_self',
         'discipline.note.view_child', 'discipline.note.view_self',
+        'fees.child.view', 'fees.claim.create',
     ];
 
     /** @var array<string, list<string>> */

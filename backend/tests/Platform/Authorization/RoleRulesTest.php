@@ -85,6 +85,7 @@ it('never offers app.children.view, app.student.self, approvals.view, fees.remin
     $never = [
         'app.children.view', 'app.student.self', 'approvals.view', 'fees.reminder.schedule', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'leave.request.create', 'staff.attendance.check_in',
         'child_leave.request', 'attendance.reports.view_child', 'attendance.reports.view_self', 'discipline.note.view_child', 'discipline.note.view_self',
+        'fees.child.view', 'fees.claim.create',
     ];
     $rules = app(RoleRules::class);
 

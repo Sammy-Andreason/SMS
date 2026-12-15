@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Fees\Approvals\AdjustmentsQueue;
 use App\Modules\Fees\Approvals\ConcessionsQueue;
 use App\Modules\Fees\Approvals\RefundsQueue;
+use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\FeesServiceProvider;
 use App\Modules\Fees\Reports\CollectionsByPeriod;
 use App\Modules\Fees\Reports\ConcessionsRefundsWriteOffs;
@@ -54,11 +55,16 @@ return [
         'fees.reminder.manage' => 'permission.fees.reminder.manage',
         'fees.reminder.schedule' => 'permission.fees.reminder.schedule',
         'fees.report.view' => 'permission.fees.report.view',
+        // The parent app's fees and payment proof, and the accountant's queue of that proof (Stage 2 part 3).
+        FeesPermission::CHILD_VIEW => 'permission.'.FeesPermission::CHILD_VIEW,
+        FeesPermission::CLAIM_CREATE => 'permission.'.FeesPermission::CLAIM_CREATE,
+        FeesPermission::CLAIM_VERIFY => 'permission.'.FeesPermission::CLAIM_VERIFY,
     ],
     'roleGrants' => [
         'accountant' => [
             'fees.setup.manage', 'fees.enrolment.manage', 'fees.status.view', 'fees.payment.record', 'fees.charge.adjust',
             'fees.concession.manage', 'fees.refund.request', 'fees.writeoff.request', 'fees.reminder.manage', 'fees.reminder.schedule', 'fees.report.view',
+            FeesPermission::CLAIM_VERIFY,
         ],
         'principal' => [
             'fees.status.view', 'fees.payment.void', 'fees.concession.approve', 'fees.refund.approve', 'fees.writeoff.approve',
@@ -67,7 +73,10 @@ return [
         // The reminder schedule is the money settings' too (design 6.1): fees.reminder.schedule opens its screen.
         'school_admin' => [...$view, 'fees.reminder.schedule'],
         'support' => $view,
-        // Facilitator, librarian, parent and student: nothing (D33: a class facilitator does not see who has paid).
+        // A parent sees their own children's fees and sends payment proof in the app (Stage 2 part 3); both are kept
+        // off the staff Roles screen (PermissionRegistry::NOT_OFFERED, P40).
+        'parent' => [FeesPermission::CHILD_VIEW, FeesPermission::CLAIM_CREATE],
+        // Facilitator, librarian and student: nothing (D33: a class facilitator does not see who has paid).
     ],
     'nav' => [
         // The Fees group: the start page (switch.startRoute, so it shows while fees are off too), current on every
@@ -128,10 +137,20 @@ return [
         // A whole hour (review I1): the run is queued hourly.
         'fees.reminders.send_at' => ['type' => 'string', 'default' => '10:00', 'rules' => ['regex:'.ReminderSettings::SEND_AT_PATTERN], 'permission' => $reminders],
         'fees.reminders.template' => ['type' => 'string', 'default' => ReminderText::DEFAULT, 'rules' => ['required', 'max:'.ReminderSettings::MAX_TEMPLATE], 'permission' => $reminders],
+        // How overdue reminders go (Stage 2 part 3, P24): `app` (inbox, push and email, the default) or `sms`.
+        'fees.reminders.channel' => ['type' => 'string', 'default' => 'app', 'rules' => ['in:app,sms'], 'permission' => $reminders],
+        // The bank accounts a parent's mBoB and MPay payment proof is posted to when confirmed, set by the accountant
+        // on the claims queue (P21); null until set.
+        'fees.claims.mbob_account' => ['type' => 'string', 'default' => null, 'nullable' => true, 'rules' => ['nullable', 'uuid'], 'permission' => FeesPermission::SETUP],
+        'fees.claims.mpay_account' => ['type' => 'string', 'default' => null, 'nullable' => true, 'rules' => ['nullable', 'uuid'], 'permission' => FeesPermission::SETUP],
     ],
-    // The overdue reminder (design 9.2): by SMS for now; push joins in Stage 2 as another channel.
+    // The overdue reminder (design 9.2) by SMS, and (Stage 2 part 3, P24) by the app, as fees.reminders.channel says.
+    // To the guardians: a parent's payment proof confirmed or not matched.
     'notifications' => [
         'fees.overdue_reminder' => ['channels' => ['sms']],
+        'fees.overdue_reminder_app' => ['channels' => ['inbox', 'push', 'email']],
+        'fees.claim_confirmed' => ['channels' => ['inbox', 'push', 'email']],
+        'fees.claim_rejected' => ['channels' => ['inbox', 'push', 'email']],
     ],
     'switch' => [
         'requires' => ['ledger'],

@@ -62,6 +62,15 @@ final class FeesPermission
     /** The fee reports (design 8.1, D33; C14): on screen and exported. The accountant's, the principal's, the school admin's and support's. */
     public const string REPORT_VIEW = 'fees.report.view';
 
+    /** A parent's view in the app of their own children's fees, payments and receipts (Stage 2 part 3). Never offered on a staff role. */
+    public const string CHILD_VIEW = 'fees.child.view';
+
+    /** A parent sending proof of a payment made in mBoB or MPay (Stage 2 part 3). Never offered on a staff role. */
+    public const string CLAIM_CREATE = 'fees.claim.create';
+
+    /** The payment proof queue: confirming (with PAYMENT_RECORD) or rejecting a parent's claim (Stage 2 part 3). The accountant's. */
+    public const string CLAIM_VERIFY = 'fees.claim.verify';
+
     /**
      * Every Fees approve permission (design 6.3). The Fees approvals screens are routed under the concessions' one:
      * a guard rail (ScreenPermissionsTest) holds that every role granted one of them is granted them all, so a grants
