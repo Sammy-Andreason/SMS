@@ -5,20 +5,24 @@ declare(strict_types=1);
 use App\Modules\Fees\Actions\ConfirmOpeningImport;
 use App\Modules\Fees\Actions\RecordOpeningArrears;
 use App\Modules\Fees\Actions\RecordOpeningCredit;
+use App\Modules\Fees\Actions\RecordOpeningDeposit;
 use App\Modules\Fees\Actions\StartOpeningImport;
 use App\Modules\Fees\ChargeSource;
+use App\Modules\Fees\DepositKind;
 use App\Modules\Fees\Import\OpeningSheetReader;
 use App\Modules\Fees\Jobs\CommitOpeningImport;
 use App\Modules\Fees\Jobs\ExpireOpeningImports;
 use App\Modules\Fees\Jobs\ValidateOpeningImport;
 use App\Modules\Fees\Livewire\OpeningBalances;
 use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeOpeningImport;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\OpeningImportStatus;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\PeriodKind;
+use App\Modules\Fees\Queries\DepositsHeld;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\PostingRefused;
 use App\Modules\Ledger\Models\FiscalPeriod;
@@ -51,6 +55,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
 use Tests\Support\LockOrder;
+use Tests\Support\Money\FeeDocumentChecks;
 use Tests\Support\Periods as TestPeriods;
 use Tests\Support\XlsxFormulas;
 
@@ -187,7 +192,7 @@ it('the import validates before it commits', function (): void {
     // Validated: the counts and totals, nothing recorded, the rows held encrypted, the upload gone.
     expect($import->status)->toBe(OpeningImportStatus::Validated)
         ->and($import->errors)->toBe([])
-        ->and($import->summary)->toEqual(['students' => 2, 'arrears' => 1, 'owed' => 2_800_050, 'credits' => 1, 'credit' => 600_000])
+        ->and($import->summary)->toEqual(['students' => 2, 'arrears' => 1, 'owed' => 2_800_050, 'credits' => 1, 'credit' => 600_000, 'deposits' => 0, 'deposit' => 0])
         ->and(FeeCharge::query()->where('source', ChargeSource::Opening)->count())->toBe(0)
         ->and(FeePayment::query()->where('method', PaymentMethod::Opening)->count())->toBe(0)
         ->and(str_contains(oiRawRows($import), oiNo($karma)))->toBeFalse()
@@ -230,7 +235,7 @@ it('reads 0 in the amount column not used as blank, of either kind (C16 review M
     ]);
 
     expect($import->status)->toBe(OpeningImportStatus::Validated)
-        ->and($import->summary)->toEqual(['students' => 2, 'arrears' => 1, 'owed' => 1_400_000, 'credits' => 1, 'credit' => 250_000]);
+        ->and($import->summary)->toEqual(['students' => 2, 'arrears' => 1, 'owed' => 1_400_000, 'credits' => 1, 'credit' => 250_000, 'deposits' => 0, 'deposit' => 0]);
 });
 
 it('reads a formula cell as the result Excel saved, not its formula (phase C review I4)', function (): void {
@@ -241,7 +246,7 @@ it('reads a formula cell as the result Excel saved, not its formula (phase C rev
     $import = app(StartOpeningImport::class)->handle($upload)->refresh();
 
     expect($import->errors)->toBe([])
-        ->and($import->summary)->toEqual(['students' => 1, 'arrears' => 1, 'owed' => 2_800_000, 'credits' => 0, 'credit' => 0]);
+        ->and($import->summary)->toEqual(['students' => 1, 'arrears' => 1, 'owed' => 2_800_000, 'credits' => 0, 'credit' => 0, 'deposits' => 0, 'deposit' => 0]);
     oiCommit($import);
     expect(FeeCharge::query()->where('source', ChargeSource::Opening)->sole()->due_on->toDateString())->toBe('2026-01-10');
 });
@@ -417,7 +422,7 @@ it('uploads, checks and imports from the screen', function (): void {
     expect(FeeCharge::query()->where('source', ChargeSource::Opening)->sole()->student_id)->toBe($karma->student_id);
     $page->assertSee(trans_choice('fees.opening.import.committed', 1, ['count' => 1]));
 
-    // The template is the five columns.
+    // The template is the six columns.
     Livewire::test(OpeningBalances::class)->call('downloadTemplate')->assertFileDownloaded('opening-balances-template.xlsx');
 });
 
@@ -647,4 +652,85 @@ it('reads a text formula with a long result as its text (F2 fix round 3, I-C)', 
 
     expect($import->errors)->toBe([])
         ->and($import->summary['students'] ?? null)->toBe(1);
+});
+
+it('imports a row with only a deposit, a row with arrears and a deposit, and refuses a row with owed and credit together as before', function (): void {
+    ['karma' => $karma, 'sonam' => $sonam, 'pema' => $pema] = oiSchool();
+    $rows = [
+        ['admission_no' => oiNo($karma), 'deposit' => '12,500'],
+        ['admission_no' => oiNo($sonam), 'owed_amount' => 28000, 'original_due_on' => '2026-01-10', 'deposit' => 10000],
+        ['admission_no' => oiNo($pema), 'owed_amount' => 1000, 'original_due_on' => '2026-01-10', 'credit_amount' => 50, 'deposit' => 5000],
+    ];
+
+    // Owed and credit together are still refused, a deposit beside them or not; a deposit of nothing is no amount.
+    $refused = oiImport($rows);
+    expect(oiErrors($refused))->toBe([4 => [__('fees.opening.import.error.both')]])
+        ->and(oiErrors(oiImport([['admission_no' => oiNo($pema), 'deposit' => '0']])))->toBe([2 => [__('fees.opening.import.error.neither')]])
+        ->and(oiErrors(oiImport([['admission_no' => oiNo($pema), 'deposit' => '12.345']])))->toBe([2 => [oiError('deposit', 'fees.opening.import.error.amount')]]);
+
+    $import = oiImport(array_slice($rows, 0, 2));
+    expect($import->status)->toBe(OpeningImportStatus::Validated)
+        ->and($import->summary)->toEqual(['students' => 2, 'arrears' => 1, 'owed' => 2_800_000, 'credits' => 0, 'credit' => 0, 'deposits' => 2, 'deposit' => 2_250_000]);
+
+    $import = oiCommit($import);
+
+    // Each row's arrears as today, and its deposit; the deposits numbered from the opening counter, the uploader's.
+    $deposits = FeeDeposit::query()->orderBy('receipt_no')->get();
+    expect($import->status)->toBe(OpeningImportStatus::Committed)
+        ->and(FeeCharge::query()->where('source', ChargeSource::Opening)->sole()->only(['student_id']))->toBe(['student_id' => $sonam->student_id])
+        ->and($deposits->map(fn (FeeDeposit $deposit): array => [$deposit->student_id, $deposit->kind, $deposit->amount->format(), $deposit->receipt_no, $deposit->recorded_by_user_id])->all())->toBe([
+            [$karma->student_id, DepositKind::Opening, 'Nu. 12,500.00', 'OPN-2026-000001', $import->uploaded_by_user_id],
+            [$sonam->student_id, DepositKind::Opening, 'Nu. 10,000.00', 'OPN-2026-000002', $import->uploaded_by_user_id],
+        ])
+        ->and(DepositsHeld::perStudent())->toEqual([$karma->student_id => Money::ngultrum(12_500), $sonam->student_id => Money::ngultrum(10_000)])
+        ->and(FeeDocumentChecks::problems())->toBe([]);
+});
+
+it('refuses a row whose student already has an opening deposit, naming the column', function (): void {
+    ['karma' => $karma, 'sonam' => $sonam, 'pema' => $pema] = oiSchool();
+    app(RecordOpeningDeposit::class)->handle($karma->student_id, Money::ngultrum(12_500));
+    // Arrears entered already do not stop a deposit on its own row; a deposit entered does not stop the arrears.
+    app(RecordOpeningArrears::class)->handle($sonam->student_id, null, Money::ngultrum(500), CarbonImmutable::parse('2026-02-10'), 'Typed in');
+
+    $import = oiImport([
+        ['admission_no' => oiNo($karma), 'deposit' => 12500],
+        ['admission_no' => oiNo($sonam), 'deposit' => 5000],
+    ]);
+    expect(oiErrors($import))->toBe([2 => [oiError('deposit', 'fees.deposit.opening.already_entered')]]);
+
+    $import = oiCommit(oiImport([
+        ['admission_no' => oiNo($karma), 'owed_amount' => 900, 'original_due_on' => '2026-02-10'],
+        ['admission_no' => oiNo($sonam), 'deposit' => 5000],
+    ]));
+    expect($import->status)->toBe(OpeningImportStatus::Committed)
+        ->and(FeeDeposit::query()->where('student_id', $sonam->student_id)->sole()->receipt_no)->toBe('OPN-2026-000002');
+
+    // Entered on the screen between the check and the commit: the commit refuses the row on its deposit column.
+    $import = oiImport([['admission_no' => oiNo($pema), 'credit_amount' => 100, 'deposit' => 7000]]);
+    app(RecordOpeningDeposit::class)->handle($pema->student_id, Money::ngultrum(7_000));
+    $import = oiCommit($import);
+    expect($import->status)->toBe(OpeningImportStatus::Failed)
+        ->and(oiErrors($import))->toBe([2 => [oiError('deposit', 'fees.deposit.opening.already_entered')]])
+        ->and(FeePayment::query()->where('method', PaymentMethod::Opening)->count())->toBe(0);
+});
+
+it('takes the opening numbers before any journal number when a file has arrears and deposits but no credits', function (): void {
+    ['karma' => $karma, 'sonam' => $sonam] = oiSchool();
+    $import = oiImport([
+        ['admission_no' => oiNo($karma), 'owed_amount' => 1000, 'original_due_on' => '2026-02-10'],
+        ['admission_no' => oiNo($sonam), 'owed_amount' => 2000, 'original_due_on' => '2026-02-10', 'deposit' => 5000],
+    ]);
+
+    $counters = [];
+    DB::listen(function ($query) use (&$counters): void {
+        if (str_contains($query->sql, 'insert into document_counters') && is_string($query->bindings[2] ?? null)) {
+            $counters[] = $query->bindings[2];
+        }
+    });
+    $import = oiCommit($import);
+
+    // Counter order (design 5.5): the opening counter is first taken before the journal's, never after it.
+    expect($import->status)->toBe(OpeningImportStatus::Committed)
+        ->and(array_values(array_unique($counters)))->toBe(['opening', 'journal'])
+        ->and(FeeDeposit::query()->sole()->receipt_no)->toBe('OPN-2026-000001');
 });

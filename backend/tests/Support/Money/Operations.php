@@ -29,6 +29,7 @@ use App\Modules\Fees\Actions\PublishSchedule;
 use App\Modules\Fees\Actions\RecordDeposit;
 use App\Modules\Fees\Actions\RecordOpeningArrears;
 use App\Modules\Fees\Actions\RecordOpeningCredit;
+use App\Modules\Fees\Actions\RecordOpeningDeposit;
 use App\Modules\Fees\Actions\RecordPayment;
 use App\Modules\Fees\Actions\ReissueCancelledMonths;
 use App\Modules\Fees\Actions\ReleaseAllocation;
@@ -165,7 +166,8 @@ use Tests\Support\Pdf;
  * closed month posted on today) and a petty cash voucher voided; F1 money moved between the bank, cash on hand and the
  * petty cash float (out of the float refused when it would take any day below nothing, as a voucher is), a transfer
  * voided (a top-up already spent refused), a bank charge or interest (the default counter account or one chosen) and
- * its void.
+ * its void; pilot plan B2.2a and B2.2b a security deposit taken and voided, and B2.3 an opening deposit, valid only
+ * while the switch-over month is open.
  */
 final class Operations
 {
@@ -253,6 +255,7 @@ final class Operations
                 new Operation('record an opening credit', RecordOpeningCredit::class, 1, self::openingCredit(...)),
                 new Operation('take a deposit', RecordDeposit::class, 2, self::deposit(...)),
                 new Operation('void a deposit', VoidDeposit::class, 1, self::voidDeposit(...)),
+                new Operation('record an opening deposit', RecordOpeningDeposit::class, 1, self::openingDeposit(...)),
             ],
             'Ledger' => [
                 new Operation('post a manual journal', PostManualJournal::class, 2, self::manualJournal(...)),
@@ -339,6 +342,30 @@ final class Operations
             $run->paid(app(RecordOpeningCredit::class)->handle($enrolment->student_id, $amount));
             $run->counts['opening credits']++;
         }, self::OPENING_REFUSED, $run->monthOf(CarbonImmutable::parse('2027-01-01')));
+    }
+
+    /**
+     * One of the real school's students' opening deposit, entered by the accountant (pilot plan B2.3): up to
+     * Nu. 25,000 held for them from the switch-over date (P25, an opening journal; recorded by deposited(), so the
+     * tie of Security deposits held and the deposit voids pick it). Valid only while January 2027 is open. Picks a
+     * student with no standing opening deposit, whatever their arrears or credit; none when every student has one. A
+     * replay is refused as entered already.
+     */
+    private static function openingDeposit(MoneyProperty $run): ?Step
+    {
+        $held = OpeningBalances::depositsEnteredAmong(array_map(fn (Enrolment $enrolment): string => $enrolment->student_id, $run->enrolments));
+        $free = array_values(array_filter($run->enrolments, fn (Enrolment $enrolment): bool => ! isset($held[$enrolment->student_id])));
+        if ($free === []) {
+            return null;
+        }
+        $enrolment = $run->pick($free);
+        $amount = Money::chhetrum($run->rng->getInt(1, 2_500_000));
+
+        return new Step('record an opening deposit', "opening deposit of {$amount->format()} for {$enrolment->student_id}", function () use ($run, $enrolment, $amount): void {
+            $run->signInAccountant();
+            $run->deposited(app(RecordOpeningDeposit::class)->handle($enrolment->student_id, $amount));
+            $run->counts['opening deposits']++;
+        }, ['form|fees.opening.locked', 'student_id|fees.deposit.opening.already_entered'], $run->monthOf(CarbonImmutable::parse('2027-01-01')));
     }
 
     /** One of the real school's enrolments whose student has no opening entry yet, or none (also when $notMyTurn). */

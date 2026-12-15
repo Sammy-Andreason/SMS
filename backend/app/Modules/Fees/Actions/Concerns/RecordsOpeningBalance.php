@@ -16,17 +16,18 @@ use App\Platform\Money\Money;
 use Illuminate\Support\Str;
 
 /**
- * What RecordOpeningArrears and RecordOpeningCredit share (C15): the student's locks in the plan's order (design 5.5):
- * the student FOR KEY SHARE, the enrolment FOR SHARE (the one named, or the newest not void), its fee enrolment made
- * with the defaults when it has none (EnsureFeeEnrolment), every fee enrolment of the student FOR UPDATE; then, under
- * them, one opening entry a student (`student_id`, `fees.opening.already_entered`: OpeningBalances::entered()), and
+ * What RecordOpeningArrears, RecordOpeningCredit and RecordOpeningDeposit share (C15; pilot plan B2.3): the
+ * student's locks in the plan's order (design 5.5): the student FOR KEY SHARE, the enrolment FOR SHARE (the one named,
+ * or the newest not void), its fee enrolment made with the defaults when it has none (EnsureFeeEnrolment), every fee
+ * enrolment of the student FOR UPDATE; then, under them, one opening entry a student for arrears and credits
+ * (`student_id`, `fees.opening.already_entered`: OpeningBalances::entered(); not for a deposit), and
  * the fee enrolment marked not billed when the accountant ticked it (ruling R5: a leaver who left before fees
  * started). The import's commit takes all of that for every row first and hands each row its enrolment, as locked
  * (`$locked`: review M4, simplify #15), so no row locks a student, an enrolment or a fee enrolment after another
  * row's month and numbers. Each class has `$lock` (Support\OpeningBalancesLock), `$periods` and `$ensure`.
  *
  * A student with no enrolment is refused (`student_id`, `fees.opening.no_enrolment`, ruling R5): the message says
- * how to give them one in People. Nothing here answers after a rollback, so both run under Transactions::flat.
+ * how to give them one in People. Nothing here answers after a rollback, so all three run under Transactions::flat.
  */
 trait RecordsOpeningBalance
 {
@@ -53,9 +54,11 @@ trait RecordsOpeningBalance
      * The student's locks (above), or with $locked (the import's, taken already) none, and the checks made under
      * them; the enrolment the entry goes on. With $notBilled the fee enrolment is marked not billed, confirmed by
      * $userId; refused for an active enrolment (`not_billed`, `fees.opening.not_billed_active`): it is the accountant's
-     * choice for a leaver, never inferred.
+     * choice for a leaver, never inferred. Without $oneEntry the "one opening entry a student" check is left out: an
+     * opening deposit (RecordOpeningDeposit, pilot plan B2.3) stands beside the student's arrears or credit, and has
+     * its own check.
      */
-    private function lockStudent(string $studentId, ?string $enrolmentId, bool $notBilled, string $userId, ?Enrolment $locked = null): Enrolment
+    private function lockStudent(string $studentId, ?string $enrolmentId, bool $notBilled, string $userId, ?Enrolment $locked = null, bool $oneEntry = true): Enrolment
     {
         $field = $enrolmentId === null ? 'student_id' : 'enrolment_id';
         $enrolment = $locked ?? $this->lockEnrolment($studentId, $enrolmentId);
@@ -78,7 +81,7 @@ trait RecordsOpeningBalance
             $fees = FeeEnrolment::query()->where('enrolment_id', $enrolment->id)->sole();
         }
 
-        if (OpeningBalances::entered($studentId)) {
+        if ($oneEntry && OpeningBalances::entered($studentId)) {
             throw new FieldError('student_id', 'fees.opening.already_entered');
         }
         if ($notBilled) {

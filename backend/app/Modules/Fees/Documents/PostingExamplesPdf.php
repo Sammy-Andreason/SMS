@@ -16,6 +16,7 @@ use App\Modules\Fees\Posting\ConcessionApplied;
 use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\Posting\OpeningArrears;
 use App\Modules\Fees\Posting\OpeningCredit;
+use App\Modules\Fees\Posting\OpeningDeposit;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Posting\RefundPaid;
 use App\Modules\Ledger\Contracts\ChartAccounts;
@@ -31,8 +32,8 @@ use LogicException;
 /**
  * The worked examples of the fee posting recipes (design 4.4, 10.5), as one A4 PDF for the school's accountant to
  * read and sign off before fees go live: P1 to P10, with P2 and P7 (the opening balances) and the cancellation of an
- * opening charge (ruling C14 M2), and P24, a security deposit received (pilot plan B2.2a), where the school has the
- * `fees.deposit` mapping (one whose 2400 had lines has none until ledger:security-deposits runs; ruling R88). Each example is the real recipe's request (the Posting class itself, so the
+ * opening charge (ruling C14 M2), and P24, a security deposit received (pilot plan B2.2a), and P25, one held at the
+ * switch-over (B2.3), where the school has the `fees.deposit` mapping (one whose 2400 had lines has none until ledger:security-deposits runs; ruling R88). Each example is the real recipe's request (the Posting class itself, so the
  * document cannot drift from what is posted), for a made-up student at the school's own accounts: the tuition head's
  * income and concession accounts, its first bank account, and the accounts its mappings point at. Amounts follow the
  * Nu. 14,000 monthly default. No real student or payment is read. Never stored.
@@ -108,6 +109,7 @@ final readonly class PostingExamplesPdf extends ModulePostingExamples
             $this->example('P10', 'p10', RefundPaid::request('refund', self::STUDENT, $advance, $on->addDays(25), $moneyId, $this->description('p10'))),
             ...($this->chart->idForMapping(DepositReceived::HELD) === null ? [] : [
                 $this->example('P24', 'p24', DepositReceived::request('deposit', self::STUDENT, $moneyId, Money::ngultrum(12_500), $on->addDays(11), $this->description('p24'))),
+                $this->example('P25', 'p25', OpeningDeposit::request('opening-deposit', self::STUDENT, Money::ngultrum(12_500), $switchOver, $this->description('p25'))),
             ]),
         ];
     }

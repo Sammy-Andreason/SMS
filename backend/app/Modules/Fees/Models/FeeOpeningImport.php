@@ -31,7 +31,7 @@ use Illuminate\Support\Facades\Storage;
  * @property OpeningImportStatus $status
  * @property list<array{row: int, fields: array<string, string>}>|null $rows the non-blank data rows, cells as text
  * @property array<int, list<string>> $errors
- * @property array<string, int> $summary students, arrears (how many), owed (chhetrum), credits (how many), credit (chhetrum)
+ * @property array<string, int> $summary students, arrears (how many), owed (chhetrum), credits (how many), credit (chhetrum), deposits (how many), deposit (chhetrum)
  * @property Carbon|null $committed_at
  * @property Carbon|null $expired_at when it was expired, not committed in time (Jobs\ExpireOpeningImports)
  * @property Carbon $created_at
@@ -93,13 +93,13 @@ class FeeOpeningImport extends Model
         return $this->status === OpeningImportStatus::Validated && $this->errors === [] && $this->tally('students') > 0;
     }
 
-    /** A count of its summary (students, arrears, credits). */
+    /** A count of its summary (students, arrears, credits, deposits). */
     public function tally(string $key): int
     {
         return $this->summary[$key] ?? 0;
     }
 
-    /** A total of its summary (owed, credit). */
+    /** A total of its summary (owed, credit, deposit). */
     public function total(string $key): Money
     {
         return Money::chhetrum($this->summary[$key] ?? 0);

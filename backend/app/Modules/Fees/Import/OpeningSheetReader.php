@@ -21,9 +21,12 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 final class OpeningSheetReader
 {
     /** The sheet's columns, in the template's order. */
-    public const array COLUMNS = ['admission_no', 'owed_amount', 'original_due_on', 'credit_amount', 'not_billed'];
+    public const array COLUMNS = ['admission_no', 'owed_amount', 'original_due_on', 'credit_amount', 'deposit', 'not_billed'];
 
-    /** The columns the header must have (not_billed may be left out: then no one is marked). */
+    /**
+     * The columns the header must have (not_billed may be left out: then no one is marked; deposit too, pilot plan
+     * B2.3: a sheet made from the template before it had the column still reads).
+     */
     public const array REQUIRED = ['admission_no', 'owed_amount', 'original_due_on', 'credit_amount'];
 
     /** The column that holds a date. */

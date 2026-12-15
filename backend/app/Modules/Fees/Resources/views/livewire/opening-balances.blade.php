@@ -1,7 +1,8 @@
 {{--
     Student opening balances (Livewire\OpeningBalances): locked once the switch-over month is closed ($locked); else
     the form for one student, and the import (template, upload, its state polled while a job works, its errors by row,
-    or its summary and Import behind a confirm). Then the entries made.
+    or its summary and Import behind a confirm). Then the entries made, an opening deposit with Void for whoever may
+    void it now ($voidable), through the kit's void dialog.
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('fees.setup.eyebrow')" :title="__('fees.opening.title')"
@@ -58,7 +59,7 @@
                 <p class="ui-note ui-note-bad m-0" role="alert">{{ __('fees.opening.import.failed') }}</p>
             @elseif ($import->isReady())
                 <p class="ui-note m-0" role="status">{{ __('fees.opening.import.ready') }}</p>
-                <p class="m-0">{{ __('fees.opening.import.summary', ['students' => $import->tally('students'), 'arrears' => $import->tally('arrears'), 'owed' => $import->total('owed')->format(), 'credits' => $import->tally('credits'), 'credit' => $import->total('credit')->format()]) }}</p>
+                <p class="m-0">{{ __('fees.opening.import.summary', ['students' => $import->tally('students'), 'arrears' => $import->tally('arrears'), 'owed' => $import->total('owed')->format(), 'credits' => $import->tally('credits'), 'credit' => $import->total('credit')->format(), 'deposits' => $import->tally('deposits'), 'deposit' => $import->total('deposit')->format()]) }}</p>
                 @error('formError')
                     <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
                 @enderror
@@ -121,6 +122,7 @@
                             <th scope="col">{{ __('fees.opening.kind_label') }}</th>
                             <th scope="col" class="text-right">{{ __('fees.opening.amount') }}</th>
                             <th scope="col">{{ __('fees.opening.due_or_number') }}</th>
+                            <th scope="col"><span class="sr-only">{{ __('fees.opening.actions') }}</span></th>
                         </tr>
                     </thead>
                     <tbody>
@@ -137,11 +139,17 @@
                                         {{ $entry['due_on']?->format('j M Y') ?? $entry['number'] }}
                                     @endif
                                 </td>
+                                <td class="text-right">
+                                    @if ($entry['deposit_id'] !== null && isset($voidable[$entry['deposit_id']]))
+                                        <button type="button" class="ui-btn ui-btn-sm ui-btn-danger" wire:click="askVoidOf(@js($entry['deposit_id']))">{{ __('fees.opening.void') }}</button>
+                                    @endif
+                                </td>
                             </tr>
                         @endforeach
                     </tbody>
                 </table>
             </div>
+            <x-ui::void-dialog :asking="$asking" :message="$voidConfirm" :label="__('fees.opening.void')" />
             @if (count($entries) === \App\Modules\Fees\Livewire\OpeningBalances::SHOWN)
                 <p class="m-0 text-muted">{{ __('fees.opening.entries_more', ['count' => \App\Modules\Fees\Livewire\OpeningBalances::SHOWN]) }}</p>
             @endif

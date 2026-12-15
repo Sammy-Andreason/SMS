@@ -138,7 +138,8 @@ final class FeeDocumentChecks
             };
         }
 
-        // A security deposit (pilot plan B2.2a): its P24 journal, and a voided one's reversal (B2.2b).
+        // A security deposit (pilot plan B2.2a): its P24 journal (an opening deposit's P25, keyed alike, B2.3), and a
+        // voided one's reversal (B2.2b).
         $deposits = [];
         foreach (FeeDeposit::query()->get(['id', 'voided_at']) as $deposit) {
             $deposits[$deposit->id] = [$events(DepositReceived::EVENT, $deposit->voided_at !== null ? VoidDeposit::EVENT : null)];
@@ -155,8 +156,9 @@ final class FeeDocumentChecks
     }
 
     /**
-     * The receipt register of every year proves whole (nothing missing, duplicated or unread); the opening credits
-     * and the refund vouchers have as many numbers as their counters handed out, none twice.
+     * The receipt register of every year proves whole (nothing missing, duplicated or unread); the opening documents
+     * (credits and deposits, one counter), the refund vouchers and the deposit receipts have as many numbers as their
+     * counters handed out, none twice.
      *
      * @return list<string>
      */
@@ -174,8 +176,13 @@ final class FeeDocumentChecks
             }
         }
 
-        $opening = FeePayment::query()->where('method', PaymentMethod::Opening)->pluck('receipt_no')->all();
-        $problems = [...$problems, ...self::counted('opening credit', RecordOpeningCredit::COUNTER, RecordOpeningCredit::FORMAT, $opening)];
+        // The opening counter numbers the opening credits and the opening deposits together (pilot plan B2.3); opening
+        // charges take no number of their own.
+        $opening = [
+            ...FeePayment::query()->where('method', PaymentMethod::Opening)->pluck('receipt_no')->all(),
+            ...FeeDeposit::query()->where('kind', DepositKind::Opening)->pluck('receipt_no')->all(),
+        ];
+        $problems = [...$problems, ...self::counted('opening document', RecordOpeningCredit::COUNTER, RecordOpeningCredit::FORMAT, $opening)];
         $vouchers = FeeRefund::query()->whereNotNull('voucher_no')->pluck('voucher_no')->all();
 
         $problems = [...$problems, ...self::counted('refund voucher', MarkRefundPaid::COUNTER, MarkRefundPaid::FORMAT, $vouchers)];

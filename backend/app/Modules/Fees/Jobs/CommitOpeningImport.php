@@ -7,6 +7,7 @@ namespace App\Modules\Fees\Jobs;
 use App\Modules\Fees\Actions\EnsureFeeEnrolment;
 use App\Modules\Fees\Actions\RecordOpeningArrears;
 use App\Modules\Fees\Actions\RecordOpeningCredit;
+use App\Modules\Fees\Actions\RecordOpeningDeposit;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Import\OpeningRow;
 use App\Modules\Fees\Import\OpeningRowRefused;
@@ -31,7 +32,8 @@ use Illuminate\Support\Facades\DB;
  * on the import: only an import ConfirmOpeningImport marked committing, with no errors and its rows still held, so a
  * second run does nothing. As its uploader, while they may still set fees up (their access resolved afresh, as a
  * queued report run's; D33), refused on the header row otherwise. Then every row through RecordOpeningArrears or
- * RecordOpeningCredit, all or none (their Actions run flat inside one savepoint, as the student import's), then the
+ * RecordOpeningCredit, and its deposit through RecordOpeningDeposit (pilot plan B2.3), all or none (their Actions run
+ * flat inside one savepoint, as the student import's), then the
  * rows purged and the import committed. A row an Action refuses fails the import on that row, everything rolled back;
  * the switch-over month closed before the lock (at the check, or between it and the lock: review M1) fails it on the
  * header row, `fees.opening.locked`.
@@ -39,15 +41,17 @@ use Illuminate\Support\Facades\DB;
  * Lock order (design 5.5; C4 re-review N2): before any row is written, every row's student FOR KEY SHARE (in id
  * order, together), each one's newest enrolment FOR SHARE, their fee enrolments made (EnsureFeeEnrolment: the
  * fees-start and creation locks before any row lock), every fee enrolment of them FOR UPDATE, and the switch-over
- * month; only then the rows, each given its enrolment as locked (review M4: no row looks for it again), the credits
- * first (each the opening number, then the journal's) and the arrears after (the journal's only), so the counters are
- * always taken opening before journal (Counter order).
+ * month; only then the rows, each given its enrolment as locked (review M4: no row looks for it again), the rows with
+ * a credit or a deposit first (each the opening number, then the journal's) and the arrears-only rows after (the
+ * journal's only); within a row its credit, then its deposit, then its arrears. So the opening counter is always
+ * first taken before the journal's (Counter order), also in a file with arrears and deposits but no credit (ruling
+ * R105: the brief's "arrears, then its deposit" would take the journal's number first).
  */
 final class CommitOpeningImport extends OpeningImportJob
 {
-    public function handle(RecordOpeningArrears $arrears, RecordOpeningCredit $credits, EnsureFeeEnrolment $ensure, OpeningBalancesLock $lock, Periods $periods, SchoolAccess $access, CurrentSchool $current): void
+    public function handle(RecordOpeningArrears $arrears, RecordOpeningCredit $credits, RecordOpeningDeposit $deposits, EnsureFeeEnrolment $ensure, OpeningBalancesLock $lock, Periods $periods, SchoolAccess $access, CurrentSchool $current): void
     {
-        DB::transaction(function () use ($arrears, $credits, $ensure, $lock, $periods, $access, $current): void {
+        DB::transaction(function () use ($arrears, $credits, $deposits, $ensure, $lock, $periods, $access, $current): void {
             $import = FeeOpeningImport::query()->whereKey($this->importId)->lockForUpdate()->first();
             $rows = $import?->rows;
             if ($import === null || $import->status !== OpeningImportStatus::Committing || $rows === null || $import->errors !== []) {
@@ -63,21 +67,32 @@ final class CommitOpeningImport extends OpeningImportJob
 
             try {
                 // Its own savepoint, as the student import's: a refused row takes every row's writes back with it.
-                DB::transaction(fn () => Transactions::flat(function () use ($rows, $arrears, $credits, $ensure, $lock, $periods, $uploader): void {
+                DB::transaction(fn () => Transactions::flat(function () use ($rows, $arrears, $credits, $deposits, $ensure, $lock, $periods, $uploader): void {
                     $switchOver = self::openMonth($lock);
                     $read = OpeningRowValidator::read($rows, $switchOver);
                     $enrolments = self::lockAll($read, $ensure, $periods, $switchOver);
-                    usort($read, fn (OpeningRow $a, OpeningRow $b): int => [! $a->isCredit(), $a->row] <=> [! $b->isCredit(), $b->row]);
+                    usort($read, fn (OpeningRow $a, OpeningRow $b): int => [! $a->takesOpeningNumber(), $a->row] <=> [! $b->takesOpeningNumber(), $b->row]);
                     $description = (string) __('fees.opening.import.description');
                     foreach ($read as $row) {
+                        $enrolment = $enrolments[$row->studentId];
+                        // The row's not billed is marked once, by its first write; a refusal of its deposit is named on that column.
+                        $notBilled = $row->notBilled;
+                        $onDeposit = false;
                         try {
-                            if ($row->dueOn === null) {
-                                $credits->write($row->studentId, $row->amount, null, $row->notBilled, $uploader->id, $enrolments[$row->studentId]);
-                            } else {
-                                $arrears->write($row->studentId, null, $row->amount, $row->dueOn, $description, $row->notBilled, $uploader->id, $enrolments[$row->studentId]);
+                            if ($row->isCredit() && $row->amount !== null) {
+                                $credits->write($row->studentId, $row->amount, null, $notBilled, $uploader->id, $enrolment);
+                                $notBilled = false;
+                            }
+                            if ($row->deposit !== null) {
+                                $onDeposit = true;
+                                $deposits->write($row->studentId, $row->deposit, null, $notBilled, $uploader->id, $enrolment);
+                                [$onDeposit, $notBilled] = [false, false];
+                            }
+                            if ($row->isArrears() && $row->amount !== null && $row->dueOn !== null) {
+                                $arrears->write($row->studentId, null, $row->amount, $row->dueOn, $description, $notBilled, $uploader->id, $enrolment);
                             }
                         } catch (FieldError $refused) {
-                            throw self::refused($row, $refused);
+                            throw self::refused($row, $refused, $onDeposit);
                         }
                     }
                 }));
@@ -144,13 +159,17 @@ final class CommitOpeningImport extends OpeningImportJob
         return $enrolments;
     }
 
-    /** An Action's refusal on $row, named by the sheet's column (a refusal of the whole entry by its message alone). */
-    private static function refused(OpeningRow $row, FieldError $refused): OpeningRowRefused
+    /**
+     * An Action's refusal on $row, named by the sheet's column (a refusal of the whole entry by its message alone); of
+     * its deposit ($deposit), the amount and a deposit entered already are the deposit column's.
+     */
+    private static function refused(OpeningRow $row, FieldError $refused, bool $deposit = false): OpeningRowRefused
     {
-        $column = match ($refused->field) {
-            'student_id', 'enrolment_id' => 'admission_no',
-            'amount' => $row->isCredit() ? 'credit_amount' : 'owed_amount',
-            'not_billed', 'original_due_on' => $refused->field,
+        $column = match (true) {
+            $deposit && ($refused->field === 'amount' || $refused->messageKey === 'fees.deposit.opening.already_entered') => 'deposit',
+            $refused->field === 'student_id', $refused->field === 'enrolment_id' => 'admission_no',
+            $refused->field === 'amount' => $row->isCredit() ? 'credit_amount' : 'owed_amount',
+            $refused->field === 'not_billed', $refused->field === 'original_due_on' => $refused->field,
             default => null,
         };
 

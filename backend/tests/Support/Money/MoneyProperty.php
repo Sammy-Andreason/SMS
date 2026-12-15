@@ -193,6 +193,7 @@ final class MoneyProperty
         'deposits' => 0,
         'deposits on a fee payment\'s transfer' => 0,
         'deposits voided' => 0,
+        'opening deposits' => 0,
         'opening charges cancelled' => 0,
         'returns in the month left' => 0,
         'returns the month after' => 0,
