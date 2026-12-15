@@ -1,5 +1,6 @@
 <?php
 
+use App\Platform\Files\Http\AppDownloadFile;
 use App\Platform\Identity\Http\AuthController;
 use App\Platform\Identity\Http\DevicesController;
 use App\Platform\Identity\Http\MeController;
@@ -31,6 +32,14 @@ Route::prefix('v1')->group(function (): void {
         Route::post('read-all', [InboxController::class, 'readAll'])->can('platform.inbox.view');
         Route::post('{notification}/read', [InboxController::class, 'read'])->can('platform.inbox.view');
     });
+
+    // A stored file the app opens from a short-lived link FileStore::appUrl() signed (plan F2, P10): no token, no
+    // session, no `can:`. The signature is the authority, minted only by an endpoint that checked its own permission;
+    // `signed` runs first, so an unsigned or altered link never reaches the school (SetSignedSchool). The parameter is
+    // `tenant`, not `school`: this is not a school route of a signed-in user.
+    Route::get('files/{tenant}/{file}', AppDownloadFile::class)
+        ->middleware(['signed', 'school.signed'])
+        ->name('platform.files.app');
 
     // Each module's v1 routes (app/Modules/<Module>/Routes/api_v1.php), in module order, each tagged with its module
     // so the route walker can require `module:<key>` on a switchable module's routes.

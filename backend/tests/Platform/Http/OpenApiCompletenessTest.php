@@ -41,7 +41,13 @@ function openApiOperations(): array
 }
 
 /**
- * The API's routes, keyed as the description's operations ("post /v1/...").
+ * The one API route kept out of the description, by name: the signed file link the app opens (plan F2, P49), which
+ * answers a file, not JSON, and takes no token. Only this name is skipped, so any other undescribed route still fails.
+ */
+const UNDESCRIBED_API_ROUTE = 'platform.files.app';
+
+/**
+ * The API's routes, keyed as the description's operations ("post /v1/..."), but for UNDESCRIBED_API_ROUTE.
  *
  * @return array<string, RoutingRoute>
  */
@@ -50,7 +56,7 @@ function apiRoutes(): array
     $routes = [];
 
     foreach (Route::getRoutes()->getRoutes() as $route) {
-        if (! str_starts_with($route->uri(), 'api/')) {
+        if (! str_starts_with($route->uri(), 'api/') || $route->getName() === UNDESCRIBED_API_ROUTE) {
             continue;
         }
         foreach ($route->methods() as $method) {

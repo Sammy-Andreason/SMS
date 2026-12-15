@@ -190,6 +190,26 @@ final readonly class FileStore
     }
 
     /**
+     * A link the app opens for $minutes with no token and no session (plan F2, P10): the signed route
+     * platform.files.app, which names the school by its id. The signature is the only authority there, so only an
+     * endpoint that has checked its own permission to see what the file belongs to mints one. A PDF or a picture is
+     * shown inline, anything else downloads.
+     */
+    public function appUrl(StoredFile $file, int $minutes = 5): string
+    {
+        $school = $this->school->require();
+
+        if ($file->school_id !== $school->id) {
+            throw new LogicException("The file [{$file->id}] is not the current school's.");
+        }
+
+        return URL::temporarySignedRoute('platform.files.app', now()->addMinutes($minutes), [
+            'tenant' => $school->id,
+            'file' => $file->id,
+        ]);
+    }
+
+    /**
      * @param  array<array-key, mixed>  $extensions  MIME => extension, the types this store may take
      */
     private function store(string $bytes, string $module, string $mime, string $name, int|string|null $userId, array $extensions): StoredFile
