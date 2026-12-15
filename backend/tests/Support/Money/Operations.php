@@ -21,10 +21,12 @@ use App\Modules\Fees\Actions\ApproveRefund;
 use App\Modules\Fees\Actions\CancelCharge;
 use App\Modules\Fees\Actions\GenerateDues;
 use App\Modules\Fees\Actions\Input\PaymentLineInput;
+use App\Modules\Fees\Actions\Input\RecordDepositInput;
 use App\Modules\Fees\Actions\Input\RecordPaymentInput;
 use App\Modules\Fees\Actions\MarkRefundPaid;
 use App\Modules\Fees\Actions\ProposeConcession;
 use App\Modules\Fees\Actions\PublishSchedule;
+use App\Modules\Fees\Actions\RecordDeposit;
 use App\Modules\Fees\Actions\RecordOpeningArrears;
 use App\Modules\Fees\Actions\RecordOpeningCredit;
 use App\Modules\Fees\Actions\RecordPayment;
@@ -194,6 +196,9 @@ final class Operations
     /** A payment's bank date in a closed month, without "post on today's date instead" (D19). */
     public const string PAYMENT_PERIOD_CLOSED = 'received_on|'.RecordPayment::PERIOD_CLOSED;
 
+    /** A deposit's bank date in a closed month, without "post on today's date instead" (pilot plan B2.2a). */
+    public const string DEPOSIT_PERIOD_CLOSED = 'received_on|'.RecordDeposit::PERIOD_CLOSED;
+
     /**
      * Each module's share of the steps, out of 100 (review I6 d): a step first draws its module by these shares, then an
      * operation of that module by the operations' weights, so adding operations to one module never starves another
@@ -243,6 +248,7 @@ final class Operations
                 new Operation('settle a returned student\'s months away', SettleAwayMonths::class, 3, self::settleAway(...)),
                 new Operation('record opening arrears', RecordOpeningArrears::class, 1, self::openingArrears(...)),
                 new Operation('record an opening credit', RecordOpeningCredit::class, 1, self::openingCredit(...)),
+                new Operation('take a deposit', RecordDeposit::class, 2, self::deposit(...)),
             ],
             'Ledger' => [
                 new Operation('post a manual journal', PostManualJournal::class, 2, self::manualJournal(...)),
@@ -516,6 +522,35 @@ final class Operations
             // is checked.
             $postOnToday ? [self::PERIOD_CLOSED] : [self::PAYMENT_PERIOD_CLOSED],
             $postOnToday ? null : $run->monthOf($on));
+    }
+
+    /**
+     * A security deposit taken by the accountant for one of the real school's students (pilot plan B2.2a, P24, recorded
+     * by deposited()), made up as the step is picked: up to Nu. 25,000, by transfer into the bank with its own journal
+     * number, or in cash; one time in four on the journal number of a standing fee payment into the bank, as "the same
+     * transfer" (R22), when there is one. On a day of the run's months up to today; its day in a closed month is a
+     * valid refusal. A replay sends the same form again and changes nothing.
+     */
+    private static function deposit(MoneyProperty $run): Step
+    {
+        $on = min($run->date(), CalendarDay::of(app(SchoolClock::class)->today()));
+        $student = $run->pick($run->enrolments)->student_id;
+        $amount = Money::chhetrum($run->rng->getInt(1, 2_500_000));
+        $id = (string) Str::uuid7();
+        $cash = $run->rng->getInt(0, 3) === 0;
+        $shared = null;
+        if (! $cash && $run->rng->getInt(1, 4) === 1) {
+            $shared = FeePayment::query()->whereKey(array_keys($run->payments))->whereNull('voided_at')->where('deposit_account_id', $run->bankAccountId)
+                ->where('method', '<>', PaymentMethod::Cheque->value)->whereNotNull('bank_ref')->orderBy('id')->value('bank_ref');
+        }
+        $ref = $cash ? null : (is_string($shared) ? $shared : 'BT-'.strtoupper(substr(str_replace('-', '', $id), -12)));
+        $in = new RecordDepositInput($id, $student, $amount, $on, $cash ? PaymentMethod::Cash : PaymentMethod::BankTransfer, $cash ? $run->cashAccountId : $run->bankAccountId, $ref, sameTransfer: is_string($shared));
+
+        return new Step('take a deposit', "deposit of {$amount->format()} for {$student} on {$on->toDateString()}".(is_string($shared) ? ", the same transfer as {$shared}" : ''), function () use ($run, $in): void {
+            $run->signInAccountant();
+            $run->deposited(app(RecordDeposit::class)->handle($in));
+            // On a fee payment's transfer, the student may hold a deposit of that transfer already.
+        }, is_string($shared) ? [self::DEPOSIT_PERIOD_CLOSED, 'bank_ref|fees.deposit.reference_used'] : [self::DEPOSIT_PERIOD_CLOSED], $run->monthOf($on));
     }
 
     /**

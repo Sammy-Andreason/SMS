@@ -623,7 +623,7 @@ it('refuses every owner screen, its row actions and its save to anyone but the p
  */
 it('grants the Fees approve permissions to exactly the same roles', function (): void {
     $registry = app(PermissionRegistry::class);
-    expect(FeesPermission::APPROVE)->toBe(['fees.concession.approve', 'fees.cancellation.approve', 'fees.writeoff.approve', 'fees.refund.approve']);
+    expect(FeesPermission::APPROVE)->toBe(['fees.concession.approve', 'fees.cancellation.approve', 'fees.writeoff.approve', 'fees.refund.approve', 'fees.deposit.approve']);
 
     $grants = [];
     foreach (FeesPermission::APPROVE as $permission) {

@@ -102,7 +102,7 @@ function demoTies(): void
 
     expect($receivable)->not->toBe([])->toBe($outstanding)
         ->and($advance)->toBe($held)
-        ->and(array_map(fn (SubledgerCheck $check): array => $check->run(), app(FeesSubledgerChecks::class)->checks()))->toBe([[], []]);
+        ->and(array_map(fn (SubledgerCheck $check): array => $check->run(), app(FeesSubledgerChecks::class)->checks()))->toBe([[], [], []]);
 }
 
 /** How many staff of the current school hold $role. */

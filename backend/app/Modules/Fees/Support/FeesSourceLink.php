@@ -7,11 +7,13 @@ namespace App\Modules\Fees\Support;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
+use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Posting\AdjustmentJournal;
 use App\Modules\Fees\Posting\AdvanceApplied;
 use App\Modules\Fees\Posting\ChargeIssued;
+use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Posting\RefundPaid;
 use App\Platform\Ui\Contracts\SourceLink;
@@ -21,7 +23,7 @@ use App\Platform\Ui\SourceIds;
 /**
  * Which Fees page shows a fee journal's source document (manifest `sourceLinks`, plan M1): a payment (and an opening
  * credit, posted as one) its receipt; a charge, an adjustment (a concession, a cancellation, a write-off), an
- * allocation (advance applied or released) and a refund the student's fees. A few reads per type in the current
+ * allocation (advance applied or released), a refund and a security deposit (pilot plan B2.2a) the student's fees. A few reads per type in the current
  * school; an id that is not one of its documents has no page.
  */
 final class FeesSourceLink implements SourceLink
@@ -42,6 +44,7 @@ final class FeesSourceLink implements SourceLink
                 AdjustmentJournal::SOURCE_TYPE => self::throughCharge(SourceIds::pluck(FeeChargeAdjustment::class, $ids, 'fee_charge_id')),
                 AdvanceApplied::SOURCE_TYPE => self::throughCharge(SourceIds::pluck(FeeAllocation::class, $ids, 'fee_charge_id')),
                 RefundPaid::SOURCE_TYPE => SourceIds::pluck(FeeRefund::class, $ids, 'student_id'),
+                DepositReceived::SOURCE_TYPE => SourceIds::pluck(FeeDeposit::class, $ids, 'student_id'),
                 default => [],
             };
             foreach ($students as $id => $student) {

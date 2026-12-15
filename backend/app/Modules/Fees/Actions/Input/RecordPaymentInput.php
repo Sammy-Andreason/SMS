@@ -11,7 +11,8 @@ use Carbon\CarbonImmutable;
  * What the payment form submits (design 7.4): its own id (a UUIDv7 made when the form mounts, design 5.3), the bank's
  * date, the method, the money account it was paid into, the bank journal number (or cheque number) as typed, who
  * paid and a note, and its lines by student. The payment's amount is the sum of its lines. `postOnToday` is the
- * clerk's "post on today's date instead" for a closed month (C7b, D19).
+ * clerk's "post on today's date instead" for a closed month (C7b, D19). `sameTransfer` is the clerk's "the same
+ * transfer" (pilot plan B2.2a, R22): the number may be on a standing security deposit of one transfer.
  */
 final readonly class RecordPaymentInput
 {
@@ -28,5 +29,6 @@ final readonly class RecordPaymentInput
         public ?string $note,
         public array $lines,
         public bool $postOnToday = false,
+        public bool $sameTransfer = false,
     ) {}
 }

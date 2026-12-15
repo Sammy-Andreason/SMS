@@ -56,6 +56,8 @@ it('shows every recipe\'s journal at the school\'s own accounts', function (): v
             ['P8', 'Advance applied', '1 Apr 2027: Advance applied: Tuition, April 2027', 'fees.allocation, applied', false, ['2100 Fees received in advance | the student | Nu. 6,000.00 | ', '1200 Fees receivable | the student |  | Nu. 6,000.00']],
             ['P9', 'An allocation released', '20 Mar 2027: Released: Tuition, March 2027', 'fees.allocation, released', false, ['1200 Fees receivable | the student | Nu. 14,000.00 | ', '2100 Fees received in advance | the student |  | Nu. 14,000.00']],
             ['P10', 'A refund paid', '26 Mar 2027: Refund RFD-2027-000001', 'fees.refund, paid', false, ['2100 Fees received in advance | the student | Nu. 6,000.00 | ', '1100 Bank of Bhutan |  |  | Nu. 6,000.00']],
+            // Pilot plan B2.2a: shown when the school has the fees.deposit mapping (ruling R88).
+            ['P24', 'A security deposit received', '12 Mar 2027: Security deposit DEP-2027-000001', 'fees.deposit, recorded', false, ['1100 Bank of Bhutan |  | Nu. 12,500.00 | ', '2400 Security deposits held | the student |  | Nu. 12,500.00']],
         ]);
     // Every example has its explanation (a missing key would show the key itself).
     foreach ($contents['examples'] as $example) {

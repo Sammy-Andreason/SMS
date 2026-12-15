@@ -48,6 +48,18 @@ enum PaymentMethod: string
     }
 
     /**
+     * The methods a security deposit may carry (pilot plan B2.2a, the `fee_deposits.method` CHECK): the ones a clerk
+     * records a payment by, and `opening` for one brought from the old books. Named one by one, so a method added to
+     * this enum later never widens the deposits' CHECK by itself.
+     *
+     * @return list<self>
+     */
+    public static function forDeposits(): array
+    {
+        return [self::Mbob, self::Mpay, self::BankTransfer, self::Cheque, self::Cash, self::Opening];
+    }
+
+    /**
      * The methods as a picker or filter offers them, labelled: every one, or ($receivedOnly) those a clerk records by.
      *
      * @return array<string, string> value => label

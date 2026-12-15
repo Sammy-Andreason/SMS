@@ -54,15 +54,18 @@ return [
         'fees.reminder.manage' => 'permission.fees.reminder.manage',
         'fees.reminder.schedule' => 'permission.fees.reminder.schedule',
         'fees.report.view' => 'permission.fees.report.view',
+        'fees.deposit.record' => 'permission.fees.deposit.record',
+        'fees.deposit.approve' => 'permission.fees.deposit.approve',
     ],
     'roleGrants' => [
         'accountant' => [
             'fees.setup.manage', 'fees.enrolment.manage', 'fees.status.view', 'fees.payment.record', 'fees.charge.adjust',
             'fees.concession.manage', 'fees.refund.request', 'fees.writeoff.request', 'fees.reminder.manage', 'fees.reminder.schedule', 'fees.report.view',
+            'fees.deposit.record',
         ],
         'principal' => [
             'fees.status.view', 'fees.payment.void', 'fees.concession.approve', 'fees.refund.approve', 'fees.writeoff.approve',
-            'fees.cancellation.approve', 'fees.reminder.schedule', 'fees.report.view',
+            'fees.cancellation.approve', 'fees.reminder.schedule', 'fees.report.view', 'fees.deposit.approve',
         ],
         // The reminder schedule is the money settings' too (design 6.1): fees.reminder.schedule opens its screen.
         'school_admin' => [...$view, 'fees.reminder.schedule'],
@@ -115,6 +118,10 @@ return [
         // (design 6.1, settings.money.manage), the opening balances' the accountant's (C15).
         'fees.receipt.format' => ['type' => 'string', 'default' => 'RCT-{FY}-{000000}', 'rules' => $numbered, 'permission' => PermissionRegistry::SETTINGS_MONEY],
         'fees.refund.format' => ['type' => 'string', 'default' => 'RF-{FY}-{000000}', 'rules' => $numbered, 'permission' => PermissionRegistry::SETTINGS_MONEY],
+        // The security deposit (pilot plan B2.2a, R39): the school's standard amount, which only pre-fills the form and
+        // drives the "no deposit yet" list (never billed, R8; not set by default), and the DEP- receipts' own format.
+        'fees.deposit.amount' => ['type' => 'money', 'default' => null, 'nullable' => true, 'permission' => PermissionRegistry::SETTINGS_MONEY],
+        'fees.deposit.format' => ['type' => 'string', 'default' => 'DEP-{FY}-{000000}', 'rules' => $numbered, 'permission' => PermissionRegistry::SETTINGS_MONEY],
         'fees.opening.format' => ['type' => 'string', 'default' => 'OPN-{FY}-{000000}', 'rules' => $numbered, 'permission' => 'fees.setup.manage'],
         // D53: opening arrears get no SMS reminder unless the school asks (set on the start page).
         'fees.opening_arrears_reminders' => ['type' => 'bool', 'default' => false, 'permission' => 'fees.setup.manage'],
@@ -160,13 +167,14 @@ return [
     ],
     // The approvals inbox lists each tab of the Fees approvals screen (plan M5).
     'approvals' => [ConcessionsQueue::class, AdjustmentsQueue::class, RefundsQueue::class],
-    // The Roles screen (Authorization\RoleRules, plan P4, P7). The four approve permissions share one approvals screen,
+    // The Roles screen (Authorization\RoleRules, plan P4, P7). The five approve permissions share one approvals screen,
     // so they are one tick (its first speaks for the set, R16). The reminder schedule follows whoever manages reminders
     // or the money settings. Each money control is [maker, approver]: the Action that proposes, cancels or requests
-    // and the approval rule that decides it, and the same-day void (SameDayRule) of a payment.
+    // and the approval rule that decides it, and the same-day void (SameDayRule) of a payment; and a security deposit
+    // recorded against its release's approval (pilot plan B2.2a).
     'roleRules' => [
         'together' => [
-            ['permissions' => ['fees.concession.approve', 'fees.cancellation.approve', 'fees.writeoff.approve', 'fees.refund.approve'], 'labelKey' => 'permission.fees.approve_all'],
+            ['permissions' => ['fees.concession.approve', 'fees.cancellation.approve', 'fees.writeoff.approve', 'fees.refund.approve', 'fees.deposit.approve'], 'labelKey' => 'permission.fees.approve_all'],
         ],
         'derived' => [
             'fees.reminder.schedule' => ['fees.reminder.manage', 'settings.money.manage'],
@@ -177,6 +185,7 @@ return [
             ['fees.writeoff.request', 'fees.writeoff.approve'],
             ['fees.refund.request', 'fees.refund.approve'],
             ['fees.payment.record', 'fees.payment.void'],
+            ['fees.deposit.record', 'fees.deposit.approve'],
         ],
     ],
     'provider' => FeesServiceProvider::class,

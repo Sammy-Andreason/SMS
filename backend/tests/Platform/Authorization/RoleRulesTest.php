@@ -105,7 +105,7 @@ it('never offers app.children.view, app.student.self, approvals.view, fees.remin
 
     // Every other permission is offered somewhere: school.roles.manage on the school admin, the rest on every role.
     $offered = rrOffered(rrBuiltIn(Role::SchoolAdmin));
-    $tiedOff = ['fees.cancellation.approve', 'fees.writeoff.approve', 'fees.refund.approve'];
+    $tiedOff = ['fees.cancellation.approve', 'fees.writeoff.approve', 'fees.refund.approve', 'fees.deposit.approve'];
     expect(array_values(array_diff(array_keys(app(PermissionRegistry::class)->permissions()), $offered)))
         ->toEqualCanonicalizing([...$never, ...$tiedOff])
         ->and(array_values(array_diff($offered, rrOffered(rrCustom()))))->toBe(['school.roles.manage']);
@@ -161,7 +161,7 @@ it('names every permission a tick stands for, a together set whole, and nothing 
     // The offered ticks, each in offered() order, with the Fees approvals set expanded in place after its first key.
     $expected = [];
     foreach (rrOffered(rrCustom()) as $tick) {
-        $expected = [...$expected, ...($tick === 'fees.concession.approve' ? ['fees.concession.approve', 'fees.cancellation.approve', 'fees.writeoff.approve', 'fees.refund.approve'] : [$tick])];
+        $expected = [...$expected, ...($tick === 'fees.concession.approve' ? ['fees.concession.approve', 'fees.cancellation.approve', 'fees.writeoff.approve', 'fees.refund.approve', 'fees.deposit.approve'] : [$tick])];
     }
 
     expect($custom)->toBe($expected)

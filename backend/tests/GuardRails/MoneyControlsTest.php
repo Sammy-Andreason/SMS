@@ -78,6 +78,9 @@ it('declares a money control pair for every approval rule in the app', function 
         ['fees.charge.adjust', 'fees.cancellation.approve'],
         ['fees.writeoff.request', 'fees.writeoff.approve'],
         ['fees.refund.request', 'fees.refund.approve'],
+        // A security deposit recorded against its release's approval (pilot plan B2.2a): declared with the
+        // permissions, before the release's approval rule exists (B2.4b).
+        ['fees.deposit.record', 'fees.deposit.approve'],
         ['payables.bill.manage', 'payables.bill.approve'],
         ['payables.bill.manage', 'payables.bill.approve_high'],
         // The principal's tier against the only one who may lift the limit above it (pilot plan B1.2, R49).
@@ -97,7 +100,7 @@ it('declares the four same-day void pairs and the three money settings pairs', f
         // must not also spend from the box (review I1).
         ['payables.pettycash.spend', 'settings.money.manage'],
         // Exact on purpose: a new pair in any manifest must bump this count and be named above.
-    )->and(mcPairs())->toHaveCount(16);
+    )->and(mcPairs())->toHaveCount(17);
 });
 
 it('declares a pair between each money limit setting and the maker it limits, for every permission that moves it', function (): void {

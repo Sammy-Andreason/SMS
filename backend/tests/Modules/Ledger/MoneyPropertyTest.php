@@ -76,6 +76,8 @@ const MONEY_REQUIRED_COUNTS = [
     'bills sent to the principal' => 'bill sent to the principal',
     // Pilot plan B1.1: one above the principal's limit, sent to the director (and so decided by them when it is).
     'bills sent to a director' => 'bill sent to a director',
+    // Pilot plan B2.2a: a security deposit carrying the journal number of a standing fee payment, as the same transfer.
+    'deposits on a fee payment\'s transfer' => 'deposit on a fee payment\'s transfer',
     'bills posted on today' => 'bill posted on today\'s date',
     // An approved bill voided by the principal, its journal reversed; one waiting withdrawn by its maker; an opening
     // bill recorded (P12), and one voided while the switch-over month was open (E2b).
@@ -171,7 +173,11 @@ function moneySeeds(): array
     // adjustments, manual journals reversed and months closed, which the five reach, and a bank adjustment posted on
     // today, which none of them does; seed 2 does (a survey of seeds 1 to 44: 2, 9, 10 and 43 do), so it joins
     // them as a sixth.
-    return ['seed 2' => [2, 160], 'seed 18' => [18, 160], 'seed 37' => [37, 160], 'seed 53' => [53, 160], 'seed 141' => [141, 160], 'seed 159' => [159, 160]];
+    // Pilot plan B2.2a added "take a deposit" (and the count of one on a fee payment's transfer), which moved every
+    // seed again: seeds 1 to 90 at 160 steps, each its own test, all pass; 1, 8, 14, 30, 36 and 90 between them do
+    // every operation and count (a split instalment, a bill payment posted on today and a bill payment void reversed on
+    // today are the rarest: 2 seeds of the 90 each).
+    return ['seed 1' => [1, 160], 'seed 8' => [8, 160], 'seed 14' => [14, 160], 'seed 30' => [30, 160], 'seed 36' => [36, 160], 'seed 90' => [90, 160]];
 }
 
 /**

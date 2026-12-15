@@ -9,9 +9,11 @@ use App\Modules\Fees\Actions\RecordOpeningCredit;
 use App\Modules\Fees\Actions\ReverseAdjustment;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Actions\VoidRefund;
+use App\Modules\Fees\DepositKind;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
+use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\PaymentMethod;
@@ -19,10 +21,12 @@ use App\Modules\Fees\Posting\AdjustmentJournal;
 use App\Modules\Fees\Posting\AdvanceApplied;
 use App\Modules\Fees\Posting\AllocationReleased;
 use App\Modules\Fees\Posting\ChargeIssued;
+use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Posting\RefundPaid;
 use App\Modules\Fees\Queries\ReceiptRegister;
 use App\Modules\Fees\RefundStatus;
+use App\Modules\Fees\Support\DepositNumbers;
 use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Platform\Numbering\NumberFormat;
 use App\Platform\Numbering\Numbering;
@@ -33,7 +37,8 @@ use App\Platform\Settings\Settings;
  * what it did: 5, every fee document has exactly one journal per event and every journal of a Fees source type its
  * document (read through the Ledger's SourceJournals::counts(), per source type); and 6, the receipt numbers have no
  * gaps (the receipt register's counts: nothing missing, duplicated or unread, in every year), nor the opening credits'
- * and the refund vouchers' (each year's numbers 1 to what its counter handed out, each once). The current school's.
+ * and the refund vouchers' and the security deposit receipts' (each year's numbers 1 to what its counter handed out,
+ * each once). The current school's.
  */
 final class FeeDocumentChecks
 {
@@ -132,8 +137,15 @@ final class FeeDocumentChecks
             };
         }
 
+        // A security deposit (pilot plan B2.2a): its P24 journal (B2.3 adds its void's reversal).
+        $deposits = [];
+        foreach (FeeDeposit::query()->get(['id']) as $deposit) {
+            $deposits[$deposit->id] = [$events(DepositReceived::EVENT)];
+        }
+
         return [
             ChargeIssued::SOURCE_TYPE => $charges,
+            DepositReceived::SOURCE_TYPE => $deposits,
             AdjustmentJournal::SOURCE_TYPE => $adjustments,
             PaymentRecorded::SOURCE_TYPE => $payments,
             AdvanceApplied::SOURCE_TYPE => $allocations,
@@ -165,7 +177,10 @@ final class FeeDocumentChecks
         $problems = [...$problems, ...self::counted('opening credit', RecordOpeningCredit::COUNTER, RecordOpeningCredit::FORMAT, $opening)];
         $vouchers = FeeRefund::query()->whereNotNull('voucher_no')->pluck('voucher_no')->all();
 
-        return [...$problems, ...self::counted('refund voucher', MarkRefundPaid::COUNTER, MarkRefundPaid::FORMAT, $vouchers)];
+        $problems = [...$problems, ...self::counted('refund voucher', MarkRefundPaid::COUNTER, MarkRefundPaid::FORMAT, $vouchers)];
+        $deposits = FeeDeposit::query()->where('kind', DepositKind::Received)->pluck('receipt_no')->all();
+
+        return [...$problems, ...self::counted('deposit receipt', DepositNumbers::COUNTER, DepositNumbers::FORMAT, $deposits)];
     }
 
     /**

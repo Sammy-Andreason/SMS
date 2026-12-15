@@ -119,6 +119,10 @@
                         @foreach ($warnings as $warning)
                             <p class="ui-note ui-note-warn m-0" role="status">{{ $warning }}</p>
                         @endforeach
+                        {{-- The number is on a security deposit: the fees and the deposit may be one transfer (R22). --}}
+                        @if ($offerSameTransfer)
+                            <x-ui::field.toggle name="sameTransfer" :label="__('fees.payments.record.same_transfer')" :hint="__('fees.payments.record.same_transfer_hint')" />
+                        @endif
                     </div>
                 @endif
                 <x-ui::field.date name="receivedOn" :label="__('fees.payments.record.received_on')" required />

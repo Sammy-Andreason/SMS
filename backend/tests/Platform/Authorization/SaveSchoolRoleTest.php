@@ -142,7 +142,7 @@ it('creates a custom role holding exactly the ticked permissions', function (): 
 
     // A together set ticked as its first permission is stored whole; what follows from it (approvals.view) too.
     $approver = ssrSave(['name' => 'Fee approver', 'permissions' => ['fees.concession.approve']]);
-    expect($approver->grantedKeys())->toBe(['approvals.view', 'fees.cancellation.approve', 'fees.concession.approve', 'fees.refund.approve', 'fees.writeoff.approve', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view']);
+    expect($approver->grantedKeys())->toBe(['approvals.view', 'fees.cancellation.approve', 'fees.concession.approve', 'fees.deposit.approve', 'fees.refund.approve', 'fees.writeoff.approve', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view']);
 });
 
 it('refuses anyone without school.roles.manage, support included', function (): void {
@@ -382,9 +382,9 @@ it('deletes an unheld custom role and its permission rows, audited', function ()
     $deleted = AuditEvent::query()->where('subject_id', $custom->id)->where('action', 'platform.school_role.deleted')->sole();
     expect(SchoolRole::query()->find($custom->id))->toBeNull()
         ->and(SchoolRolePermission::query()->where('role_id', $custom->id)->count())->toBe(0)
-        // Every row goes, the false ones too (R29): one per offered tick, three more for the Fees approvals set, and
+        // Every row goes, the false ones too (R29): one per offered tick, four more for the Fees approvals set, and
         // every staff role's three (platform.files.download, platform.inbox.view, school.calendar.view).
-        ->and(count($rows))->toBe(count(app(RoleRules::class)->offeredKeys($custom)) + 6)
+        ->and(count($rows))->toBe(count(app(RoleRules::class)->offeredKeys($custom)) + 7)
         ->and(AuditEvent::query()->whereIn('subject_id', $rows)->where('action', 'platform.school_role_permission.deleted')->count())->toBe(count($rows))
         ->and($deleted->actor_user_id)->toBe($admin->id)
         ->and($deleted->before['name'] ?? null)->toBe('Website editor')

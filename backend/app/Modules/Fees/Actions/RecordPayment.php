@@ -204,6 +204,10 @@ final readonly class RecordPayment
             if ($first !== null) {
                 throw DuplicateBankReference::of($first);
             }
+            $deposit = $payment->sameTransfer ? null : DuplicateReference::standingDeposits($payment->depositAccountId, $payment->bankRefKey)->first();
+            if ($deposit !== null) {
+                throw new FieldError('bank_ref', 'fees.payment.reference_on_deposit', DuplicateReference::depositDetails($deposit));
+            }
         }
     }
 

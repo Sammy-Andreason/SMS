@@ -10,6 +10,7 @@ use App\Modules\Fees\Actions\RecordPayment;
 use App\Modules\Fees\Actions\RenderReceipt;
 use App\Modules\Fees\Calculation\Allocator;
 use App\Modules\Fees\Calculation\OpenCharge;
+use App\Modules\Fees\DuplicateWarningKind;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\PaymentMethod;
@@ -124,6 +125,16 @@ class Record extends Component
     /** @var list<string> the duplicate check's warnings for the journal number, which refuse nothing */
     #[Locked]
     public array $warnings = [];
+
+    /**
+     * Whether the number typed is on a standing security deposit (a warning of the kind Deposit), so the form offers
+     * "the same transfer" (pilot plan B2.2a, R22). Set only by checkReference().
+     */
+    #[Locked]
+    public bool $offerSameTransfer = false;
+
+    /** The clerk's "the same transfer": the fees and the deposit paid in one transfer. Sent only while offered. */
+    public bool $sameTransfer = false;
 
     /** Whether the clerk typed the amount or a part (then ticking a sibling shares it out rather than replacing it). */
     #[Locked]
@@ -335,6 +346,9 @@ class Record extends Component
     {
         $this->resetErrorBag('bankRef');
         $this->warnings = [];
+        // Another number, method or account: the tick is asked again (never carried over to another number).
+        $this->offerSameTransfer = false;
+        $this->sameTransfer = false;
         $method = PaymentMethod::tryFrom($this->method);
         if ($method === null || ! Str::isUuid($this->depositAccount) || trim($this->bankRef) === '') {
             return;
@@ -345,6 +359,7 @@ class Record extends Component
             $this->addError('bankRef', $finding->refusal->message());
         }
         $this->warnings = array_map(fn (DuplicateWarning $warning): string => $warning->message(), $finding->warnings);
+        $this->offerSameTransfer = array_any($finding->warnings, fn (DuplicateWarning $warning): bool => $warning->kind === DuplicateWarningKind::Deposit);
     }
 
     /** Save and print (from a statement line, Save: the receipt is printed from the Reconcile screen, live re-test N7). */
@@ -381,6 +396,7 @@ class Record extends Component
                 null,
                 $this->lines(),
                 $this->postOnToday,
+                $this->offerSameTransfer && $this->sameTransfer,
             ), $fromLine);
         }, fields: fn (): array => $this->lineFields($this->lineStudents()));
 
@@ -460,7 +476,7 @@ class Record extends Component
     /** A clean form: a new id, nobody chosen, today's date, the clerk's last method and its account. */
     private function fresh(): void
     {
-        $this->reset('search', 'highlight', 'studentId', 'ticked', 'bankRef', 'warnings', 'checkedFor');
+        $this->reset('search', 'highlight', 'studentId', 'ticked', 'bankRef', 'warnings', 'offerSameTransfer', 'sameTransfer', 'checkedFor');
         $this->clearAllocation();
         $this->clearPostOnToday();
         $this->formId = (string) Str::uuid7();

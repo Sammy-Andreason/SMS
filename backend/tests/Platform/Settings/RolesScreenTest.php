@@ -169,9 +169,9 @@ it('creates a role from grouped ticks and shows it in the list', function (): vo
     $role = SchoolRole::query()->where('name', 'Website editor')->firstOrFail();
     expect($role->description)->toBe('Keeps the school website up to date.')
         ->and($role->isBuiltIn())->toBeFalse()
-        // The one Fees approve tick stands for the four; approvals.view follows; every staff role downloads files.
+        // The one Fees approve tick stands for the five; approvals.view follows; every staff role downloads files.
         ->and($role->grantedKeys())->toBe([
-            'approvals.view', 'fees.cancellation.approve', 'fees.concession.approve', 'fees.refund.approve', 'fees.writeoff.approve',
+            'approvals.view', 'fees.cancellation.approve', 'fees.concession.approve', 'fees.deposit.approve', 'fees.refund.approve', 'fees.writeoff.approve',
             'people.student.view', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view',
         ]);
 

@@ -36,7 +36,7 @@ afterEach(function (): void {
  */
 function drWarnings(DuplicateFinding $finding): array
 {
-    return array_map(fn (DuplicateWarning $w): array => [$w->kind->value, $w->payment->receipt_no, $w->message()], $finding->warnings);
+    return array_map(fn (DuplicateWarning $w): array => [$w->kind->value, $w->document->receipt_no, $w->message()], $finding->warnings);
 }
 
 it('shows the first receipt for a number already used on that account', function (): void {

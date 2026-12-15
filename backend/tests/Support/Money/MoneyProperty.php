@@ -17,6 +17,7 @@ use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
+use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeeScheduleVersion;
@@ -24,6 +25,7 @@ use App\Modules\Fees\Posting\AdvanceApplied;
 use App\Modules\Fees\Posting\AllocationReleased;
 use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Posting\ConcessionApplied;
+use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Posting\RefundPaid;
 use App\Modules\Fees\Queries\Outstanding;
@@ -122,6 +124,9 @@ final class MoneyProperty
     /** @var array<string, true> the allocations of advance applied after receipt (P8) the run has seen, by id */
     public array $applied = [];
 
+    /** @var array<string, true> the security deposits the run has seen recorded, by id (pilot plan B2.2a) */
+    public array $deposits = [];
+
     /** @var array<string, true> the refunds the run has asked for, by id */
     public array $refunds = [];
 
@@ -184,6 +189,8 @@ final class MoneyProperty
         'paid refunds voided' => 0,
         'opening arrears' => 0,
         'opening credits' => 0,
+        'deposits' => 0,
+        'deposits on a fee payment\'s transfer' => 0,
         'opening charges cancelled' => 0,
         'returns in the month left' => 0,
         'returns the month after' => 0,
@@ -639,6 +646,22 @@ final class MoneyProperty
         $this->counts['sibling payments'] += $payment->lines()->count() > 1 ? 1 : 0;
         $this->counts['payments with advance'] += $allocated < $payment->amount->chhetrum ? 1 : 0;
         $this->counts['payments posted on today'] += $payment->entry_date->equalTo($payment->received_on) ? 0 : 1;
+    }
+
+    /**
+     * Records a security deposit taken (again, when replayed: then nothing is new): its P24 journal, and what the
+     * student holds (the run's own record, tied to Security deposits held by RunSubledger).
+     */
+    public function deposited(FeeDeposit $deposit): void
+    {
+        if (isset($this->deposits[$deposit->id])) {
+            return;
+        }
+        $this->deposits[$deposit->id] = true;
+        $this->expectedJournals[DepositReceived::SOURCE_TYPE." {$deposit->id} ".DepositReceived::EVENT] = 1;
+        $this->subledger->held[$deposit->student_id] = ($this->subledger->held[$deposit->student_id] ?? 0) + $deposit->amount->chhetrum;
+        $this->counts['deposits']++;
+        $this->counts['deposits on a fee payment\'s transfer'] += $deposit->same_transfer ? 1 : 0;
     }
 
     /**
