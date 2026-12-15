@@ -212,11 +212,14 @@ it('refuses a bank account change without people.staff.private, and on a record 
         ->and($error?->messageKey)->toBe('people.staff.role_beyond_own')
         ->and(inSchool($a, fn (): int => StaffBankAccount::query()->where('staff_id', $admin->id)->count()))->toBe(0);
 
-    // The form shows the refusal on the form itself.
-    Livewire::test(BankAccountForm::class, ['staff' => $admin])
+    // The form shows the refusal on the form itself, once, at its top above the fields (P3-m2), as the staff page
+    // shows a refusal about the record above the page.
+    $refused = Livewire::test(BankAccountForm::class, ['staff' => $admin])
         ->set('bank', 'bob')->set('accountNo', '101234567890')
-        ->call('save')
-        ->assertHasErrors(['formError']);
+        ->call('save');
+    $refused->assertHasErrors(['formError']);
+    $refused->assertSeeInOrder([__('people.staff.role_beyond_own'), __('people.staff.bank.bank')]);
+    expect(substr_count($refused->html(), e(__('people.staff.role_beyond_own'))))->toBe(1);
 
     // The school admin may.
     ActsInSchool::setupAdmin($a);

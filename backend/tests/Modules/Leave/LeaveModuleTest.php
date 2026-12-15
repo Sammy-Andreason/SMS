@@ -163,9 +163,9 @@ it('labels every new permission, problem code, type and setting in lang/en.json'
         'leave.notice.request_decided.note' => ' Note: :note',
         'leave.notice.request_decided.subject' => 'Your leave request was decided',
         'people.notice.staff_contract_ending.title' => 'Contract ends soon: :name',
-        'people.notice.staff_contract_ending.body' => ":name's contract ends on :date, in :days days. Renew it or record the change on the staff page.",
+        'people.notice.staff_contract_ending.body' => ":name's contract ends on :date, :when. Renew it or record the change on the staff page.",
         'people.notice.staff_probation_ending.title' => 'Probation ends soon: :name',
-        'people.notice.staff_probation_ending.body' => ":name's probation ends on :date, in :days days.",
+        'people.notice.staff_probation_ending.body' => ":name's probation ends on :date, :when.",
     ];
     foreach ($notices as $key => $text) {
         expect($strings[$key] ?? null)->toBe($text, "{$key}");

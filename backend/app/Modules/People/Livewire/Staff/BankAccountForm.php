@@ -21,12 +21,15 @@ use Livewire\Component;
  * `/staff/{staff}/bank`: a staff member's salary account from a date (ChangeStaffBankAccount, P3). people.staff.manage
  * and people.staff.private, both checked on every request. The stored number is never component state: the form
  * starts with the bank in force, a blank number and the school's today. A refusal on a record stronger than the actor
- * (T10) shows on the form itself.
+ * (T10) shows on the form itself, above its fields.
  */
 #[Layout('ui::layouts.school')]
 class BankAccountForm extends Component
 {
     use HandlesFieldErrors, RequiresPermission;
+
+    /** The refusal on a record stronger than the actor (WithinOwnRoles, field `roles`) is the form's own (P3-m2). */
+    private const array FIELDS = ['roles' => 'formError'];
 
     #[Locked]
     public string $recordId = '';
@@ -63,7 +66,7 @@ class BankAccountForm extends Component
             'bank' => $this->bank,
             'account_no' => $this->accountNo,
             'effective_from' => $this->effectiveFrom,
-        ]));
+        ]), fields: self::FIELDS);
 
         if ($saved !== null) {
             $this->accountNo = '';

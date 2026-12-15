@@ -170,7 +170,7 @@ it('reminds at once for an end date set 10 days ahead, and never for a past date
     endingStaff($a, ['name' => 'Sonam Choden', 'contract_ends_on' => '2027-01-12']);
     remindStaffEnds($a);
     expect(endReminderInbox($a))->toHaveCount(2)
-        ->and(implode("\n", endReminderInbox($a)))->toContain("Sonam Choden's contract ends on 12 Jan 2027, in 0 days.");
+        ->and(implode("\n", endReminderInbox($a)))->toContain("Sonam Choden's contract ends on 12 Jan 2027, today.");
 });
 
 it('reminds again when the end date is changed, and not twice for the same date', function (): void {
@@ -210,7 +210,7 @@ it('does the same for probation, and skips an archived staff member', function (
 
     expect(endReminderInbox($a))->toBe([
         "people.staff_contract_ending {$ugyen}: Contract ends soon: Karma Wangchuk / Karma Wangchuk's contract ends on 11 Feb 2027, in 30 days. Renew it or record the change on the staff page.",
-        "people.staff_probation_ending {$ugyen}: Probation ends soon: Karma Wangchuk / Karma Wangchuk's probation ends on 13 Jan 2027, in 1 days.",
+        "people.staff_probation_ending {$ugyen}: Probation ends soon: Karma Wangchuk / Karma Wangchuk's probation ends on 13 Jan 2027, in 1 day.",
     ]);
     $kinds = inSchool($a, fn (): array => StaffEndReminder::query()->orderBy('kind')->get()
         ->map(fn (StaffEndReminder $r): string => "{$r->staff_id} {$r->kind->value} {$r->ends_on->toDateString()}")->all());
@@ -247,15 +247,20 @@ it('puts no name in the push', function (): void {
         ->and(str_contains($payload, '20 Jan'))->toBeFalse();
 });
 
-it('schedules the reminders daily at 07:00 for every active school', function (): void {
+it('schedules the reminders every hour, queued for each active school at 07:00 in its own time zone', function (): void {
     [$a, $b] = twoSchools();
     Queue::fake();
 
     $event = collect(app(Schedule::class)->events())->first(fn (Event $event): bool => $event->description === RemindStaffEndDates::SCHEDULE);
     expect($event)->toBeInstanceOf(CallbackEvent::class)
-        ->and($event?->expression)->toBe('0 7 * * *');
+        ->and($event?->expression)->toBe('0 * * * *');
 
-    $event?->run(app());
+    // 06:00 in Thimphu (00:00 UTC): none; 08:00: none; 07:00 (01:00 UTC, ruling T86): every active school.
+    foreach (['2027-01-12 06:00', '2027-01-12 08:00', '2027-01-12 07:00'] as $at) {
+        Carbon::setTestNow(CarbonImmutable::parse($at, 'Asia/Thimphu'));
+        $event?->run(app());
+    }
     $schools = Queue::pushed(RemindStaffEndDates::class)->map(fn (mixed $job): string => $job instanceof RemindStaffEndDates ? $job->schoolId : '')->all();
-    expect($schools)->toContain($a->id, $b->id);
+    expect($schools)->toContain($a->id, $b->id)
+        ->and($schools)->toHaveCount(count(array_unique($schools)));
 });

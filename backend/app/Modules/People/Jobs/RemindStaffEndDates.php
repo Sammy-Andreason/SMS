@@ -17,7 +17,7 @@ use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 
 /**
- * Daily, in one school (routes/console.php, every active school): reminds the principals of each contract and
+ * Daily at SEND_HOUR in the school's own time zone (routes/console.php, every active school): reminds the principals of each contract and
  * probation end of a not-archived staff member from the school's today to DAYS_AHEAD days ahead (P5, T13).
  *
  * Once per staff member, kind and end date: the first run within the window writes its staff_end_reminders row
@@ -36,8 +36,22 @@ final class RemindStaffEndDates extends SchoolJob
 
     public const int DAYS_AHEAD = 30;
 
+    /** The hour of the school's own day the reminders go out: the principals' morning (ruling T86). */
+    public const int SEND_HOUR = 7;
+
     /** The inbox notice's target: the app opens the staff member. */
     public const string TARGET_KIND = 'people.staff';
+
+    /**
+     * Whether this hour is SEND_HOUR in the current school's time zone: the hourly schedule queues the job once a day,
+     * in the school's morning, whatever its zone. A missed hour is caught the next day (see above).
+     */
+    public static function isDue(): bool
+    {
+        $clock = app(SchoolClock::class);
+
+        return $clock->local($clock->now())->hour === self::SEND_HOUR;
+    }
 
     public function handle(SchoolClock $clock, Notifier $notifier, Audiences $audiences): void
     {
@@ -77,11 +91,13 @@ final class RemindStaffEndDates extends SchoolJob
             return;
         }
 
+        // From the two dates as written, each at midnight UTC: whole days, as the staff page counts them (T64).
+        $days = (int) CarbonImmutable::parse($today, 'UTC')->diffInDays(CarbonImmutable::parse($date, 'UTC'));
         $values = [
             'name' => $member->name,
             'date' => CarbonImmutable::parse($date, 'UTC')->translatedFormat('j M Y'),
-            // From the two dates as written, each at midnight UTC: whole days, as the staff page counts them (T64).
-            'days' => (int) CarbonImmutable::parse($today, 'UTC')->diffInDays(CarbonImmutable::parse($date, 'UTC')),
+            // "today", "in 1 day" or "in N days", as the staff page words it (P5-m1).
+            'when' => trans_choice('people.staff.ends_in', $days, ['days' => $days]),
         ];
         $notice = new AppNotice(
             __("people.notice.staff_{$kind->value}_ending.title", $values),

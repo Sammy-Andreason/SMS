@@ -27,8 +27,9 @@ Schedule::call(fn (): int => ForEachSchool::dispatch(PruneInbox::class))->daily(
 // people:expire-imports: one ExpireStudentImports job per active school.
 Schedule::command(ExpireStudentImportsCommand::class, ['--all-schools'])->daily();
 // One RemindStaffEndDates per active school (People is core, always on): the principals reminded of each contract and
-// probation end within 30 days, once per staff member, kind and date (P5). 07:00 UTC is 13:00 in Bhutan (ruling T83).
-Schedule::call(fn (): int => ForEachSchool::dispatch(RemindStaffEndDates::class))->dailyAt('07:00')->name(RemindStaffEndDates::SCHEDULE);
+// probation end within 30 days, once per staff member, kind and date (P5). Every hour, queued where it is 07:00 in the
+// school's own time zone (ruling T86), as the fee jobs pick their hour, so the principals read it in their morning.
+Schedule::call(fn (): int => ForEachSchool::dispatch(RemindStaffEndDates::class, when: RemindStaffEndDates::isDue(...)))->hourly()->name(RemindStaffEndDates::SCHEDULE);
 // One ExpireOpeningImports per active school (fees on or not: an import may wait while fees are off): opening balances
 // imports not committed within 7 days, their rows and upload purged (C15 review I2).
 Schedule::call(fn (): int => ForEachSchool::dispatch(ExpireOpeningImports::class))->daily()->name(ExpireOpeningImports::SCHEDULE);
