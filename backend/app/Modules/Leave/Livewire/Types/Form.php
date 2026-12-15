@@ -67,7 +67,7 @@ class Form extends Component
         $this->isPaid = $type->is_paid;
         $this->counting = $type->counting->value;
 
-        $this->thisYearOpened = $policies->for($type, $year)?->used_at !== null;
+        $this->thisYearOpened = $policies->isOpened($type, $year);
         if ($this->thisYearOpened) {
             $this->effectiveYear = (string) ($year + 1);
         }

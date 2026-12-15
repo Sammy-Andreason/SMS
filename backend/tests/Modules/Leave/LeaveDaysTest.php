@@ -85,3 +85,12 @@ it('counts a half day as 0.5', function (): void {
             ->and(leaveDaysOf(LeaveCounting::SchoolDays, '2027-03-02', '2027-03-02'))->toBe(1.0);
     });
 });
+
+it('shows days without a trailing .0', function (): void {
+    expect(LeaveDays::label(0.5))->toBe('half a day')
+        ->and(LeaveDays::label(1.0))->toBe('1 day')
+        ->and(LeaveDays::label(10.0))->toBe('10 days')
+        ->and(LeaveDays::label(2.5))->toBe('2.5 days')
+        ->and(LeaveDays::label(0.0))->toBe('0 days')
+        ->and(LeaveDays::label(1.5))->toBe('1.5 days');
+});

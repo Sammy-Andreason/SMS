@@ -90,7 +90,9 @@ it('seeds the five starting types with their yearly days when the Leave types sc
     // Opened again, and once every type is archived: nothing more (archived types count as the school's own).
     Livewire::test(Index::class)->assertOk();
     LeaveType::query()->get()->each(fn (LeaveType $type): LeaveType => app(ArchiveLeaveType::class)->handle($type));
-    Livewire::test(Index::class)->assertOk();
+    // Archived types are under the filter, not in the list as it opens.
+    Livewire::test(Index::class)->assertOk()->assertDontSee('Casual leave')
+        ->set('filterValues.status', 'archived')->assertSee('Casual leave')->assertSee('Maternity leave');
     expect(app(StartingLeaveTypes::class)->seedIfNone())->toBeFalse()
         ->and(LeaveType::query()->count())->toBe(5)
         ->and(LeavePolicyVersion::query()->count())->toBe(5);
@@ -211,6 +213,15 @@ it('changes this year\'s days while unused and refuses once the year was opened,
     // The form offers next year once this year is opened, and says so.
     Livewire::test(Form::class, ['type' => $type])->assertSet('effectiveYear', '2028')->assertSet('yearlyDays', '14')
         ->assertSee(__('leave.policy.this_year_opened'));
+
+    // A used version carried from an earlier year is not this year's: the form and the Action both leave 2027 open.
+    $carried = LeaveType::factory()->create();
+    LeavePolicyVersion::factory()->create(['leave_type_id' => $carried->id, 'effective_year' => 2026, 'yearly_days' => 4])->forceFill(['used_at' => now()])->save();
+    Livewire::test(Form::class, ['type' => $carried])->assertSet('effectiveYear', '2027')->assertSet('yearlyDays', '4')
+        ->assertDontSee(__('leave.policy.this_year_opened'));
+    expect($policies->isOpened($carried, 2026))->toBeTrue()
+        ->and($policies->isOpened($carried, 2027))->toBeFalse()
+        ->and($policies->for(saveLeaveType(['name' => 'Carried', 'yearly_days' => '5'], $carried), 2027)?->yearly_days)->toBe(5.0);
 });
 
 it('reads the version in force for a year, the latest at or before it', function (): void {

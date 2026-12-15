@@ -40,6 +40,9 @@ it('gives 12 months to a joiner with no date or one before the year starts, and 
         ->and(LeaveYear::monthsLeft(CarbonImmutable::parse('2026-12-31'), 2027, 1))->toBe(12)
         ->and(LeaveYear::monthsLeft(CarbonImmutable::parse('2019-05-04'), 2027, 7))->toBe(12)
         ->and(LeaveYear::monthsLeft(CarbonImmutable::parse('2027-07-01'), 2027, 7))->toBe(12)
+        // A time of day changes nothing at either edge.
+        ->and(LeaveYear::monthsLeft(CarbonImmutable::parse('2027-01-01 18:30:00'), 2027, 1))->toBe(12)
+        ->and(LeaveYear::monthsLeft(CarbonImmutable::parse('2027-12-31 23:59:59'), 2027, 1))->toBe(1)
         ->and(LeaveYear::monthsLeft(CarbonImmutable::parse('2028-01-01'), 2027, 1))->toBe(0)
         ->and(LeaveYear::monthsLeft(CarbonImmutable::parse('2028-07-01'), 2027, 7))->toBe(0)
         ->and(LeaveYear::monthsLeft(CarbonImmutable::parse('2031-02-01'), 2027, 7))->toBe(0);

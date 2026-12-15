@@ -27,6 +27,15 @@ final readonly class LeavePolicies
             ->first();
     }
 
+    /**
+     * Whether $type's own version for exactly $year was used by a year opening: SaveLeaveType then refuses to change
+     * that year's policy. A version carried from an earlier year does not count.
+     */
+    public function isOpened(LeaveType $type, int $year): bool
+    {
+        return LeavePolicyVersion::query()->where('leave_type_id', $type->id)->where('effective_year', $year)->whereNotNull('used_at')->exists();
+    }
+
     /** The month the school's leave year starts on the first of. */
     public function startMonth(): int
     {

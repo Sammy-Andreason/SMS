@@ -100,7 +100,8 @@ class Index extends Component
     /** @return list<SelectFilter> */
     protected function filters(): array
     {
-        return [SelectFilter::archived('leave.types.status', 'leave.types.status_active', 'leave.types.status_archived')];
+        // In use by default: archived types are under the filter.
+        return [SelectFilter::archived('leave.types.status', 'leave.types.status_active', 'leave.types.status_archived')->default('active')];
     }
 
     /** @return list<RowAction> */
