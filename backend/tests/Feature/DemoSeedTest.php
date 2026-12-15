@@ -11,6 +11,7 @@ use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeConcession;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
+use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Posting\ChargeIssued;
@@ -20,6 +21,8 @@ use App\Modules\Fees\RefundStatus;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\SubledgerCheck;
+use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\Payables\Models\Bill;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\Guardian;
@@ -41,6 +44,7 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Identity\Models\UserIdentifier;
 use App\Platform\Money\Money;
 use App\Platform\Settings\SchoolModules;
+use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\Models\School;
 use Database\Seeders\DemoSeeder;
 use Illuminate\Database\Eloquent\Model;
@@ -202,6 +206,121 @@ function demoMoneySide(School $pilot, School $second): void
     expect(inSchool($second, fn (): int => FeeCharge::query()->count()))->toBe(0);
 }
 
+/**
+ * The accounts the pilot's chart carries beyond the standard one: the expense headings the pilot school's accountant
+ * sent on 15 December 2026 (her sections A to D and F) and, as fixed assets, her capital items (section E).
+ * Written out here, not read from the seeder, as code => [name, type, parent group's code, postable]. PHP keeps a
+ * key of digits as an integer.
+ *
+ * @return array<int, array{string, string, string|null, bool}>
+ */
+function demoPilotChart(): array
+{
+    return [
+        // E. Capital expenditure: assets, not expenses.
+        '1550' => ['Sports equipment', 'asset', '1500', true],
+        '1560' => ['Musical instruments', 'asset', '1500', true],
+        '1570' => ['Science lab equipment', 'asset', '1500', true],
+        '1580' => ['Safe drinking water station', 'asset', '1500', true],
+        '1585' => ['Disaster management equipment', 'asset', '1500', true],
+        // A. Personnel cost.
+        '5050' => ['Retreat and planning', 'expense', '5000', true],
+        // B. Academic expenses.
+        '5150' => ['Subscription and professional fees', 'expense', '5100', true],
+        '5160' => ['Visa fees and work permit renewal', 'expense', '5100', true],
+        '5170' => ['Outdoor education including transport', 'expense', '5100', true],
+        '5180' => ['Library collections', 'expense', '5100', true],
+        '5190' => ['Trophies and prizes', 'expense', '5100', true],
+        // C. Administrative expenses.
+        '5435' => ['Transport fuel', 'expense', '5400', true],
+        '5470' => ['Public relations and advertising', 'expense', '5400', true],
+        '5480' => ['Tea and refreshment', 'expense', '5400', true],
+        // D. Co-curricular activities.
+        '5700' => ['Co-curricular activities', 'expense', null, false],
+        '5701' => ['Annual concert (Ling Gesar)', 'expense', '5700', true],
+        '5702' => ['Music recital and extravaganza', 'expense', '5700', true],
+        '5703' => ['Facilitators\' Day and Children\'s Day', 'expense', '5700', true],
+        '5704' => ['Sports day', 'expense', '5700', true],
+        '5705' => ['Sports tournament', 'expense', '5700', true],
+        '5706' => ['Science exhibitions and STEAM day', 'expense', '5700', true],
+        '5707' => ['Clubs and theme-based learning', 'expense', '5700', true],
+        '5708' => ['Scout', 'expense', '5700', true],
+        '5709' => ['Health and safety', 'expense', '5700', true],
+        '5710' => ['Dzongkha inter-school quiz competition', 'expense', '5700', true],
+        '5711' => ['Rimdro', 'expense', '5700', true],
+        // F. Other expenses.
+        '5800' => ['Other expenses', 'expense', null, false],
+        '5810' => ['Insurance', 'expense', '5800', true],
+        '5820' => ['Strategy planning', 'expense', '5800', true],
+    ];
+}
+
+/**
+ * The pilot follows what the pilot school's accountant answered on 15 December 2026
+ * (docs/accountant-answers-2026-12-15.md); the second school keeps the system's defaults. Seeded on 18 November 2026.
+ */
+function demoPilotRules(School $pilot, School $second): void
+{
+    $banks = fn (): array => LedgerAccount::query()->whereIn('code', ['1100', '1110'])->orderBy('code')->pluck('name')->all();
+    $unused = fn (): array => LedgerAccount::query()->whereIn('code', ['4040', '4050', '5300', '5310', '5320'])->whereNull('archived_at')->orderBy('code')->pluck('code')->all();
+    $heads = fn (): array => FeeHead::query()->whereIn('code', ['HOS', 'MES'])->whereNull('archived_at')->orderBy('code')->pluck('code')->all();
+    $limit = fn (): string => app(Settings::class)->fresh(Bill::APPROVAL_LIMIT_SETTING)->money(Bill::APPROVAL_LIMIT_SETTING)->format();
+    $own = demoPilotChart();
+    // The live accounts among $codes, as demoPilotChart() writes them.
+    $chart = function (array $codes): array {
+        $codeOf = LedgerAccount::query()->pluck('code', 'id');
+
+        return LedgerAccount::query()->whereIn('code', $codes)->whereNull('archived_at')->orderBy('code')->get()
+            ->mapWithKeys(fn (LedgerAccount $account): array => [$account->code => [$account->name, $account->type->value, $account->parent_id === null ? null : $codeOf[$account->parent_id], $account->is_postable]])->all();
+    };
+    $names = fn (array $codes): array => LedgerAccount::query()->whereIn('code', $codes)->orderBy('code')->pluck('name', 'code')->all();
+    $liveAccounts = fn (): int => LedgerAccount::query()->whereNull('archived_at')->count();
+
+    inSchool($pilot, function () use ($banks, $limit, $unused, $heads, $own, $chart, $names, $liveAccounts): void {
+        $school = LedgerAccount::query()->where('code', '1100')->sole();
+        $enrichment = LedgerAccount::query()->where('code', '1110')->sole();
+        $charge = FeeCharge::query()->where('source', 'ad_hoc')->sole();
+        $paid = FeePayment::query()->where('deposit_account_id', $enrichment->id)->get();
+        $principalApproved = Bill::query()->whereColumn('decided_by_user_id', '<>', 'submitted_by_user_id')->get();
+
+        // Answer 11: two accounts with one bank, the school's own and the enrichment program's.
+        expect($banks())->toBe(['BNB School Account', 'BNB Enrichment Program'])
+            // Answer 5 and the owner, 15 December: no hostel and no mess, so their fee heads and expense accounts are
+            // archived. The two income accounts stay: an account a fee head points at, archived or not, cannot be.
+            ->and($heads())->toBe([])
+            ->and($unused())->toBe(['4040', '4050'])
+            // Answer 12: the principal approves bills above Nu. 50,000; the rest are approved at submit.
+            ->and($limit())->toBe('Nu. 50,000.00')
+            ->and($principalApproved->map(fn (Bill $bill): string => $bill->total_amount->format())->all())->toBe(['Nu. 64,800.00'])
+            ->and(Bill::query()->where('total_amount', '>', 10_000_00)->where('total_amount', '<=', 50_000_00)->count())->toBeGreaterThan(0)
+            // Answer 8: a child who joins the enrichment program mid-month pays for the days left in it: 13 of
+            // November's 30 days at Nu. 3,000 a month. The money goes to the program's own account, and only that does.
+            ->and($charge->amount->format())->toBe('Nu. 1,300.00')
+            ->and($charge->description)->toBe('Enrichment program, 18 to 30 November (13 of 30 days)')
+            ->and($paid->map(fn (FeePayment $payment): string => $payment->amount->format())->all())->toBe(['Nu. 1,300.00'])
+            ->and(FeePayment::query()->where('deposit_account_id', $school->id)->count())->toBeGreaterThan(3)
+            // Answer 1, her own list of 15 December: her expense headings are accounts under the groups they belong
+            // to, two of them new groups; her capital items are fixed assets. Three standard accounts take her wording.
+            ->and($chart(array_keys($own)))->toBe($own)
+            ->and($names(['5020', '5110', '5220']))->toBe(['5020' => 'Allowances (travel and DSA)', '5110' => 'Text books', '5220' => 'Utilities'])
+            // The standard 64 and the second bank, less the three archived, and her 29 (27 accounts, 2 groups).
+            ->and(count($own))->toBe(29)
+            ->and($liveAccounts())->toBe(65 - 3 + 29)
+            ->and(LedgerAccount::query()->whereIn('code', array_keys($own))->get()->map(fn (LedgerAccount $account): ?string => $account->cash_flow_activity?->value)->unique()->sort()->values()->all())->toBe(['investing', 'operating'])
+            ->and(LedgerAccount::query()->where('type', 'asset')->whereIn('code', array_keys($own))->where('cash_flow_activity', '<>', 'investing')->count())->toBe(0)
+            ->and(LedgerAccount::query()->where('type', 'expense')->whereIn('code', array_keys($own))->where('cash_flow_activity', '<>', 'operating')->count())->toBe(0);
+    });
+    inSchool($second, function () use ($banks, $limit, $unused, $own, $names, $liveAccounts): void {
+        expect($banks())->toBe(['Bank of Bhutan', 'Bhutan National Bank'])
+            ->and($unused())->toBe(['4040', '4050', '5300', '5310', '5320'])
+            ->and($limit())->toBe('Nu. 10,000.00')
+            // None of the pilot's own accounts, by code or by name, and the standard names unchanged.
+            ->and(LedgerAccount::query()->whereIn('code', array_keys($own))->orWhereIn('name', array_column($own, 0))->count())->toBe(0)
+            ->and($names(['5020', '5110', '5220']))->toBe(['5020' => 'Allowances', '5110' => 'Books and learning materials', '5220' => 'Electricity and water'])
+            ->and($liveAccounts())->toBe(65);
+    });
+}
+
 /** Exactly the five definer functions, and sms_app cannot bypass RLS. */
 function demoDefinersAndRls(): void
 {
@@ -257,6 +376,7 @@ it('the seeded demo: two usable schools, the pilot\'s money side tied and nothin
 
     demoUsableSchools($pilot, $second);
     demoMoneySide($pilot, $second);
+    demoPilotRules($pilot, $second);
     demoDefinersAndRls();
     demoSeedsOnce();
     demoIsolation($pilot, $second);

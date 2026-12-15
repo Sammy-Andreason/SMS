@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Database\Seeders;
 
+use App\Modules\Fees\Actions\AddAdHocCharge;
 use App\Modules\Fees\Actions\ApproveConcession;
+use App\Modules\Fees\Actions\ArchiveFeeHead;
 use App\Modules\Fees\Actions\CreateFeeCalendar;
 use App\Modules\Fees\Actions\GenerateDues;
 use App\Modules\Fees\Actions\Input\PaymentLineInput;
@@ -26,6 +28,7 @@ use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\DuesContext;
 use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Ledger\Actions\ArchiveAccount;
 use App\Modules\Ledger\Actions\CompleteBooksSetup;
 use App\Modules\Ledger\BudgetStatus;
 use App\Modules\Ledger\Models\Budget;
@@ -53,8 +56,10 @@ use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
+use Closure;
 use Database\Seeders\Demo\ActsAs;
 use Database\Seeders\Demo\DemoBooks;
+use Database\Seeders\Demo\PilotChart;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
@@ -112,8 +117,20 @@ class DemoSeeder extends Seeder
     /** The bank reference of the pilot's last fee payment, written before the books. */
     public const string LAST_PAYMENT_REF = 'MP-DEMO-2002';
 
-    /** Each school's banks, named in Books setup: 1100 and 1110. */
+    /** The second school's banks, named in Books setup: 1100 and 1110. */
     public const array BANKS = ['Bank of Bhutan', 'Bhutan National Bank'];
+
+    /**
+     * The pilot's banks (1100 and 1110), as the pilot school's accountant described them on 15 December 2026: two
+     * accounts with one bank, the school's own and the enrichment program's. Names only; no real account number.
+     */
+    public const array PILOT_BANKS = ['BNB School Account', 'BNB Enrichment Program'];
+
+    /** The enrichment program's invented monthly fee, in ngultrum; a joiner pays for the days left in the month. */
+    public const int ENRICHMENT_MONTHLY = 3_000;
+
+    /** The pilot student (by index) who joins the enrichment program on the seed day. */
+    private const int ENRICHMENT_JOINER = 16;
 
     private const int STUDENTS = 20;
 
@@ -289,8 +306,11 @@ class DemoSeeder extends Seeder
     {
         $start = CarbonImmutable::parse($year->starts_on->toDateString());
         $today = app(SchoolClock::class)->today();
-        app(CompleteBooksSetup::class)->handle($start->startOfYear(), $start, self::BANKS);
+        app(CompleteBooksSetup::class)->handle($start->startOfYear(), $start, self::PILOT_BANKS);
         app(SwitchFeesOn::class)->handle($start);
+        $this->withoutHostelAndMess();
+        // The school's own expense headings and capital items, as its accountant sent them on 15 December 2026.
+        PilotChart::apply();
         app(CreateFeeCalendar::class)->handle($year, null);
         $draft = FeeScheduleVersion::query()->where('academic_year_id', $year->id)->with(['lines', 'terms'])->sole();
         $lines = array_map(fn (array $line): array => ['head_id' => $line['head_id'], 'class_id' => $line['class_id'], 'amount' => $line['amount']], $draft->priceLines());
@@ -318,22 +338,61 @@ class DemoSeeder extends Seeder
             app(GenerateDues::class)->handle($enrolment->id, $today, $context);
         }
 
-        $accounts = LedgerAccount::query()->whereIn('name', ['Bank of Bhutan', 'Bhutan National Bank'])->orWhere('code', '1010')->get();
-        $bob = $accounts->firstWhere('name', 'Bank of Bhutan')->id ?? throw new LogicException('no Bank of Bhutan account');
-        $bnb = $accounts->firstWhere('name', 'Bhutan National Bank')->id ?? throw new LogicException('no Bhutan National Bank account');
-        $cash = $accounts->firstWhere('code', '1010')->id ?? throw new LogicException('no cash on hand account');
+        // School fees go to the school's account (1100) or the cash box; only the enrichment program's to its own (1110).
+        $accounts = LedgerAccount::query()->whereIn('code', ['1100', '1110', '1010'])->pluck('id', 'code');
+        $bank = $accounts['1100'] ?? throw new LogicException('no school bank account');
+        $enrichment = $accounts['1110'] ?? throw new LogicException('no enrichment program bank account');
+        $cash = $accounts['1010'] ?? throw new LogicException('no cash on hand account');
         $owed = Outstanding::perStudent();
         $pay = fn (PaymentMethod $method, string $account, ?string $ref, array $lines) => app(RecordPayment::class)->handle(new RecordPaymentInput(
             (string) Str::uuid7(), $today, $method, $account, $ref, null, null,
             array_map(fn (array $line): PaymentLineInput => new PaymentLineInput($enrolments[$line[0]]->student_id, $line[1]), $lines),
         ));
-        $pay(PaymentMethod::Mbob, $bob, 'MB-DEMO-1001', [[12, Money::ngultrum(28_000)]]);
-        $pay(PaymentMethod::Mpay, $bnb, 'MP-DEMO-2001', [[13, Money::ngultrum(42_000)]]);
+        $pay(PaymentMethod::Mbob, $bank, 'MB-DEMO-1001', [[12, Money::ngultrum(28_000)]]);
+        $pay(PaymentMethod::Mpay, $bank, 'MP-DEMO-2001', [[13, Money::ngultrum(42_000)]]);
         $pay(PaymentMethod::Cash, $cash, null, [[14, Money::ngultrum(14_000)]]);
         // One payment for a sibling pair, shared between them.
         [$sibling] = self::SIBLING_FIRSTS;
-        $pay(PaymentMethod::Mbob, $bob, 'MB-DEMO-1002', [[$sibling, Money::ngultrum(14_000)], [$sibling + 1, Money::ngultrum(14_000)]]);
+        $pay(PaymentMethod::Mbob, $bank, 'MB-DEMO-1002', [[$sibling, Money::ngultrum(14_000)], [$sibling + 1, Money::ngultrum(14_000)]]);
+        $this->enrichment($enrolments[self::ENRICHMENT_JOINER], $owed, $today, $bank, $enrichment, $pay);
         // Everything owed and Nu. 4,000 more: held in advance. Written last: it marks the seed finished (seeded()).
-        $pay(PaymentMethod::Mpay, $bnb, self::LAST_PAYMENT_REF, [[15, ($owed[$enrolments[15]->student_id] ?? Money::zero())->plus(Money::ngultrum(4_000))]]);
+        $pay(PaymentMethod::Mpay, $bank, self::LAST_PAYMENT_REF, [[15, ($owed[$enrolments[15]->student_id] ?? Money::zero())->plus(Money::ngultrum(4_000))]]);
+    }
+
+    /**
+     * The pilot school has no hostel and no mess (the accountant's answer 5; the owner, 15 December 2026): their fee
+     * heads are archived, then their expense accounts and the group over them. Their income accounts (4040, 4050) stay:
+     * ArchiveAccount refuses an account a fee head points at, an archived head too.
+     */
+    private function withoutHostelAndMess(): void
+    {
+        foreach (FeeHead::query()->whereIn('code', ['HOS', 'MES'])->get() as $head) {
+            app(ArchiveFeeHead::class)->handle($head, 'The school has no hostel and no mess');
+        }
+        foreach (['5310', '5320', '5300'] as $code) {
+            app(ArchiveAccount::class)->handle(LedgerAccount::query()->where('code', $code)->sole());
+        }
+    }
+
+    /**
+     * A student joins the enrichment program today (the accountant's answer 8: a joiner mid-month pays for the days
+     * left in the month). Their school fees are settled into the school's account first, so the program's fee, paid
+     * into the program's own account, is the one thing that payment settles.
+     *
+     * @param  array<string, Money>  $owed  what each student owes, by student id
+     * @param  Closure(PaymentMethod, string, ?string, list<array{int, Money}>): mixed  $pay
+     */
+    private function enrichment(Enrolment $enrolment, array $owed, CarbonImmutable $today, string $bank, string $program, Closure $pay): void
+    {
+        $due = $owed[$enrolment->student_id] ?? Money::zero();
+        if ($due->isPositive()) {
+            $pay(PaymentMethod::Mbob, $bank, 'MB-DEMO-1003', [[self::ENRICHMENT_JOINER, $due]]);
+        }
+        $days = $today->daysInMonth;
+        $left = $days - $today->day + 1;
+        $fee = Money::ngultrum((int) round(self::ENRICHMENT_MONTHLY * $left / $days));
+        app(AddAdHocCharge::class)->handle($enrolment->student_id, $enrolment->id, FeeHead::query()->where('code', 'ENR')->firstOrFail()->id, $fee, $today,
+            sprintf('Enrichment program, %d to %d %s (%d of %d days)', $today->day, $days, $today->format('F'), $left, $days), $today->startOfMonth(), $today->endOfMonth());
+        $pay(PaymentMethod::Mpay, $program, 'MP-DEMO-2003', [[self::ENRICHMENT_JOINER, $fee]]);
     }
 }
