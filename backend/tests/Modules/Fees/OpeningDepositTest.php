@@ -11,7 +11,9 @@ use App\Modules\Fees\Actions\VoidDeposit;
 use App\Modules\Fees\DepositKind;
 use App\Modules\Fees\Livewire\OpeningBalances;
 use App\Modules\Fees\Models\FeeDeposit;
+use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\PaymentMethod;
+use App\Modules\Fees\PeriodKind;
 use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\Queries\DepositsHeld;
 use App\Modules\Ledger\Actions\PostOpeningJournal;
@@ -27,6 +29,8 @@ use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Ledger\Queries\OpeningReads;
 use App\Modules\Ledger\Support\SecurityDepositsAccount;
+use App\Modules\People\Actions\EnrolStudent;
+use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\Student;
 use App\Modules\School\Models\Section;
@@ -294,4 +298,46 @@ it('voids an opening deposit, reversing P25, and then takes a new one', function
     Livewire::test(OpeningBalances::class)->assertSee('OPN-2026-000002')->assertDontSeeHtml('askVoidOf')
         ->call('askVoidOf', $again->id)->assertForbidden();
     expect($received->refresh()->voided_at)->toBeNull();
+});
+
+/** A student enrolled in $section from March who has left on 1 March 2026 (marked left in People by the school admin). */
+function odLeaver(School $school, Section $section): Enrolment
+{
+    $tashi = Student::factory()->create(['first_name' => 'Tashi', 'last_name' => 'Wangmo']);
+    $enrolment = app(EnrolStudent::class)->handle($tashi, $section, CarbonImmutable::parse('2026-03-01'));
+    $accountant = auth()->user() ?? throw new LogicException('No one is signed in.');
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::SchoolAdmin));
+    app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-03-01'], $tashi);
+    ActsInSchool::signedIn($school, $accountant);
+
+    return $enrolment;
+}
+
+it('marks a leaver\'s fee enrolment not billed when a deposit is entered with not billed, and refuses not billed for an active student (R104)', function (): void {
+    ['school' => $school, 'section' => $section, 'karma' => $karma] = odSchool();
+    $leaver = odLeaver($school, $section);
+    $accountant = auth()->user() ?? throw new LogicException('No one is signed in.');
+
+    $deposit = app(RecordOpeningDeposit::class)->handle($leaver->student_id, Money::ngultrum(12_500), null, true);
+
+    $fees = FeeEnrolment::query()->where('enrolment_id', $leaver->id)->sole();
+    expect([$fees->period_kind, $fees->confirmed_by_user_id])->toBe([PeriodKind::NotBilled, $accountant->getAuthIdentifier()])
+        ->and(AuditEvent::query()->where('action', RecordOpeningDeposit::AUDIT)->where('subject_id', $deposit->id)->sole()->after)->toMatchArray(['not_billed' => true]);
+
+    // An active student is never marked not billed: refused, and nothing written.
+    expect(refusedWith(fn () => app(RecordOpeningDeposit::class)->handle($karma->student_id, Money::ngultrum(12_500), null, true)))->toBe('not_billed|fees.opening.not_billed_active')
+        ->and(FeeDeposit::query()->where('student_id', $karma->student_id)->count())->toBe(0)
+        ->and(FeeEnrolment::query()->where('enrolment_id', $karma->id)->value('period_kind'))->not->toBe(PeriodKind::NotBilled->value);
+});
+
+it('offers a security deposit in the Balance choice only while the school has the fees.deposit mapping', function (): void {
+    odSchool();
+
+    expect(Livewire::test(OpeningBalances::class)->assertOk()->viewData('kindOptions'))->toHaveKey('deposit');
+
+    AccountMapping::query()->where('mapping_key', SecurityDepositsAccount::HELD)->sole()->delete();
+    expect(Livewire::test(OpeningBalances::class)->assertOk()->viewData('kindOptions'))->toBe([
+        'arrears' => __('fees.opening.kind.arrears'),
+        'credit' => __('fees.opening.kind.credit'),
+    ]);
 });

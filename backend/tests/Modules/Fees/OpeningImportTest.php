@@ -25,12 +25,15 @@ use App\Modules\Fees\PeriodKind;
 use App\Modules\Fees\Queries\DepositsHeld;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\PostingRefused;
+use App\Modules\Ledger\Models\AccountMapping;
 use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Ledger\Support\SecurityDepositsAccount;
 use App\Modules\People\Actions\EnrolStudent;
 use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\Student;
 use App\Modules\School\Models\Section;
+use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\Role;
 use App\Platform\Money\Money;
@@ -733,4 +736,47 @@ it('takes the opening numbers before any journal number when a file has arrears 
     expect($import->status)->toBe(OpeningImportStatus::Committed)
         ->and(array_values(array_unique($counters)))->toBe(['opening', 'journal'])
         ->and(FeeDeposit::query()->sole()->receipt_no)->toBe('OPN-2026-000001');
+});
+
+it('marks a leaver not billed from a row with only a deposit, and once from a row with arrears and a deposit (R104)', function (): void {
+    ['school' => $school, 'section' => $section] = oiSchool();
+    $accountant = auth()->user() ?? throw new LogicException('No one is signed in.');
+    $leavers = [];
+    foreach (['Tashi', 'Dawa'] as $name) {
+        $student = Student::factory()->create(['first_name' => $name, 'last_name' => 'Wangmo']);
+        $leavers[] = app(EnrolStudent::class)->handle($student, $section, CarbonImmutable::parse('2026-03-01'));
+        ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::SchoolAdmin));
+        app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-03-01'], $student);
+        ActsInSchool::signedIn($school, $accountant);
+    }
+    [$onlyDeposit, $both] = $leavers;
+
+    $import = oiCommit(oiImport([
+        ['admission_no' => oiNo($onlyDeposit), 'deposit' => 12500, 'not_billed' => 'Yes'],
+        ['admission_no' => oiNo($both), 'owed_amount' => 900, 'original_due_on' => '2026-02-10', 'deposit' => 5000, 'not_billed' => 'Yes'],
+    ]));
+
+    expect($import->status)->toBe(OpeningImportStatus::Committed);
+    foreach ($leavers as $leaver) {
+        expect(FeeEnrolment::query()->where('enrolment_id', $leaver->id)->sole()->period_kind)->toBe(PeriodKind::NotBilled);
+    }
+    // The row with both is marked by its first write (its deposit) only: the arrears after it carry no mark of their own.
+    $deposit = FeeDeposit::query()->where('student_id', $both->student_id)->sole();
+    $charge = FeeCharge::query()->where('student_id', $both->student_id)->sole();
+    expect(AuditEvent::query()->where('action', RecordOpeningDeposit::AUDIT)->where('subject_id', $deposit->id)->sole()->after)->toMatchArray(['not_billed' => true])
+        ->and(AuditEvent::query()->where('action', RecordOpeningArrears::AUDIT)->where('subject_id', $charge->id)->sole()->after)->toMatchArray(['not_billed' => false]);
+});
+
+it('refuses a deposit column while the school has no fees.deposit mapping, and a deposit below nothing', function (): void {
+    ['karma' => $karma, 'sonam' => $sonam] = oiSchool();
+
+    expect(oiErrors(oiImport([['admission_no' => oiNo($karma), 'deposit' => '-500']])))->toBe([2 => [oiError('deposit', 'fees.opening.import.error.amount')]]);
+
+    AccountMapping::query()->where('mapping_key', SecurityDepositsAccount::HELD)->sole()->delete();
+    $import = oiImport([
+        ['admission_no' => oiNo($karma), 'deposit' => 12500],
+        ['admission_no' => oiNo($sonam), 'credit_amount' => 100],
+    ]);
+    expect(oiErrors($import))->toBe([2 => [oiError('deposit', 'fees.deposit.not_set_up')]])
+        ->and($import->status)->not->toBe(OpeningImportStatus::Validated);
 });

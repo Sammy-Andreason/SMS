@@ -15,8 +15,10 @@ use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Import\OpeningSheetReader;
 use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeeOpeningImport;
+use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\Queries\OpeningBalances as OpeningEntries;
 use App\Modules\Fees\Support\OpeningBalancesLock;
+use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Settings\SchoolModules;
@@ -235,6 +237,8 @@ class OpeningBalances extends Component
         // Not read on every poll while a job works on the import: the entries cannot change until it is done.
         $entries = $import?->status->inProgress() === true ? [] : OpeningEntries::entries(self::SHOWN);
 
+        $kinds = ['arrears' => (string) __('fees.opening.kind.arrears'), 'credit' => (string) __('fees.opening.kind.credit'), 'deposit' => (string) __('fees.opening.kind.deposit')];
+
         return view('fees::livewire.opening-balances', [
             'switchOver' => $switchOver,
             'locked' => $lock->isLocked($switchOver),
@@ -248,7 +252,10 @@ class OpeningBalances extends Component
             // A credit's number leads to its page (where it is voided) for whoever may see payments (re-review R1).
             'canSeePayments' => $this->may(FeesPermission::STATUS_VIEW),
             'school' => app(CurrentSchool::class)->require(),
-            'kinds' => ['arrears' => (string) __('fees.opening.kind.arrears'), 'credit' => (string) __('fees.opening.kind.credit'), 'deposit' => (string) __('fees.opening.kind.deposit')],
+            'kinds' => $kinds,
+            // A deposit is offered only while the school has an account for deposits (RecordOpeningDeposit refuses
+            // otherwise, fees.deposit.not_set_up); the entries list still names one entered before.
+            'kindOptions' => app(ChartAccounts::class)->idForMapping(DepositReceived::HELD) === null ? array_diff_key($kinds, ['deposit' => true]) : $kinds,
         ])->title(__('fees.opening.title'));
     }
 }

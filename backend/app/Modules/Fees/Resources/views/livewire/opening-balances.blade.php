@@ -30,7 +30,7 @@
             <p class="mt-0 mb-4 text-muted">{{ __('fees.opening.form_intro') }}</p>
             <x-ui::form submit="save" :submit-label="__('fees.opening.save')">
                 <x-ui::field.text name="admissionNo" :label="__('fees.opening.admission_no')" required />
-                <x-ui::field.select name="kind" :label="__('fees.opening.kind_label')" :options="$kinds" :placeholder="false" live required />
+                <x-ui::field.select name="kind" :label="__('fees.opening.kind_label')" :options="$kindOptions" :placeholder="false" live required />
                 <x-ui::field.money name="amount" :label="__('fees.opening.amount')" required />
                 @if ($kind === 'arrears')
                     <x-ui::field.date name="originalDueOn" :label="__('fees.opening.original_due_on')" :hint="__('fees.opening.original_due_on_hint')" required />
