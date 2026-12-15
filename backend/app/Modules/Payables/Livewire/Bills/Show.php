@@ -56,7 +56,7 @@ class Show extends Component
     /** Opens the photo of the bill: a link signed now, for a few minutes. */
     public function openPhoto(): void
     {
-        abort_unless($this->may(PayablesPermission::BILL_MANAGE) || $this->may(PayablesPermission::BILL_APPROVE), 403);
+        abort_unless($this->may(PayablesPermission::BILL_MANAGE) || $this->may(PayablesPermission::BILL_APPROVE) || $this->may(PayablesPermission::BILL_APPROVE_HIGH), 403);
         $photo = $this->bill()->photo ?? abort(404);
 
         $this->openFileInTab($photo);
@@ -145,7 +145,7 @@ class Show extends Component
             // An approved bill is voided (its journal reversed); a draft or one waiting is withdrawn.
             'voidLabel' => $bill->status === BillStatus::Approved ? __('payables.bills.void') : __('payables.bills.withdraw'),
             'voidConfirm' => __($bill->status === BillStatus::Approved ? 'payables.bills.void_confirm' : 'payables.bills.withdraw_confirm', ['amount' => $bill->total_amount->format()]),
-            'canPhoto' => $canPhoto = $manages || $this->may(PayablesPermission::BILL_APPROVE),
+            'canPhoto' => $canPhoto = $manages || $this->may(PayablesPermission::BILL_APPROVE) || $this->may(PayablesPermission::BILL_APPROVE_HIGH),
             // A picture shows in the page, linked to the full file in a new tab (live test M6); a PDF opens in one.
             'photoUrl' => $canPhoto && $bill->photo !== null && str_starts_with($bill->photo->mime, 'image/')
                 ? app(FileStore::class)->temporaryUrl($bill->photo, self::PHOTO_MINUTES, inline: true) : null,

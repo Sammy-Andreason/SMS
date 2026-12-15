@@ -16,6 +16,12 @@ final class PayablesPermission
     /** Deciding a bill above the approval limit (D40, E2a): the principal's, never the maker's. */
     public const string BILL_APPROVE = 'payables.bill.approve';
 
+    /**
+     * Deciding a bill above the principal's limit (pilot plan B1.1; payables.bill.principal_limit): a director's,
+     * never the maker's. No built-in role holds it: a school gives it through a role of its own (the Roles screen).
+     */
+    public const string BILL_APPROVE_HIGH = 'payables.bill.approve_high';
+
     /** Paying bills (E3): the accountant's. */
     public const string BILL_PAY = 'payables.bill.pay';
 

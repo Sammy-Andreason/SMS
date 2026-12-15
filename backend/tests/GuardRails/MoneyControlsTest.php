@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
+use App\Modules\Payables\BillApprovalTier;
+use App\Modules\Payables\Models\Bill;
 use App\Platform\Approvals\Approvable;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\RoleRules;
@@ -38,14 +40,22 @@ it('declares a money control pair for every approval rule in the app', function 
 
             continue;
         }
+        if ($class === Bill::class) {
+            // Its rule is its tier's (pilot plan B1.1): each tier a bill may wait in.
+            foreach (BillApprovalTier::cases() as $tier) {
+                $approvers[$class.':'.$tier->value] = (new Bill)->forceFill(['approval_tier' => $tier])->approvalRule()->permission;
+            }
+
+            continue;
+        }
         $approvers[$class] = (new $class)->approvalRule()->permission;
     }
 
     // Exact on purpose: a new approval rule must bump this count and add its pair below.
-    expect($approvers)->toHaveCount(7)
+    expect($approvers)->toHaveCount(8)
         ->and(array_values(array_unique($approvers)))->toEqualCanonicalizing([
             'ledger.control.override', 'ledger.budget.approve', 'fees.concession.approve', 'fees.cancellation.approve',
-            'fees.writeoff.approve', 'fees.refund.approve', 'payables.bill.approve',
+            'fees.writeoff.approve', 'fees.refund.approve', 'payables.bill.approve', 'payables.bill.approve_high',
         ]);
 
     $declared = array_column(mcPairs(), 1);
@@ -62,6 +72,7 @@ it('declares a money control pair for every approval rule in the app', function 
         ['fees.writeoff.request', 'fees.writeoff.approve'],
         ['fees.refund.request', 'fees.refund.approve'],
         ['payables.bill.manage', 'payables.bill.approve'],
+        ['payables.bill.manage', 'payables.bill.approve_high'],
     );
 });
 
@@ -77,7 +88,7 @@ it('declares the four same-day void pairs and the three money settings pairs', f
         // must not also spend from the box (review I1).
         ['payables.pettycash.spend', 'settings.money.manage'],
         // Exact on purpose: a new pair in any manifest must bump this count and be named above.
-    )->and(mcPairs())->toHaveCount(14);
+    )->and(mcPairs())->toHaveCount(15);
 });
 
 it('declares a pair between each money limit setting and the maker it limits, for every permission that moves it', function (): void {
@@ -85,6 +96,7 @@ it('declares a pair between each money limit setting and the maker it limits, fo
     // and its pair declared, or a person could move the limit and then act under it unchecked.
     $limits = [
         'payables.bill.approval_limit' => 'payables.bill.manage',
+        'payables.bill.principal_limit' => 'payables.bill.manage',
         'payables.petty_cash.voucher_limit' => 'payables.pettycash.spend',
         'payables.petty_cash.float' => 'payables.pettycash.spend',
         'ledger.manual_journal.needs_approval' => 'ledger.journal.post',

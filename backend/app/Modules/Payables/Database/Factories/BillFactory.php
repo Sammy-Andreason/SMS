@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Database\Factories;
 
+use App\Modules\Payables\BillApprovalTier;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Platform\Approvals\ApprovalDecision;
@@ -39,6 +40,17 @@ class BillFactory extends Factory
             'photo_file_id' => null,
             'status' => BillStatus::Draft,
         ];
+    }
+
+    /**
+     * The bills the approval guard rail runs (ApprovalsTest): a bill's rule is its tier's (pilot plan B1.1), so one of
+     * each, the plain one standard.
+     *
+     * @return list<static>
+     */
+    public function approvalVariants(): array
+    {
+        return [$this, $this->state(['approval_tier' => BillApprovalTier::High])];
     }
 
     /**

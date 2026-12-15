@@ -73,7 +73,7 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
         'fees.charge.adjust', 'fees.concession.manage', 'fees.concession.approve', 'fees.refund.request',
         'fees.writeoff.request', 'fees.refund.approve', 'fees.writeoff.approve', 'fees.cancellation.approve',
         'fees.reminder.manage', 'fees.reminder.schedule', 'fees.report.view',
-        'payables.supplier.manage', 'payables.bill.manage', 'payables.bill.approve', 'payables.bill.pay', 'payables.pettycash.spend', 'payables.report.view',
+        'payables.supplier.manage', 'payables.bill.manage', 'payables.bill.approve', 'payables.bill.approve_high', 'payables.bill.pay', 'payables.pettycash.spend', 'payables.report.view',
         'banking.account.manage', 'banking.transfer.create', 'banking.transfer.void', 'banking.statement.import', 'banking.reconcile', 'banking.report.view',
         'website.manage',
         'platform.inbox.view',

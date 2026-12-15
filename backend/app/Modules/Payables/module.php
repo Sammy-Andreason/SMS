@@ -29,6 +29,8 @@ return [
         'payables.supplier.manage' => 'permission.payables.supplier.manage',
         'payables.bill.manage' => 'permission.payables.bill.manage',
         'payables.bill.approve' => 'permission.payables.bill.approve',
+        // A director's (pilot plan B1.1): in no built-in role's grants, given through a role of the school's own.
+        'payables.bill.approve_high' => 'permission.payables.bill.approve_high',
         'payables.bill.pay' => 'permission.payables.bill.pay',
         'payables.pettycash.spend' => 'permission.payables.pettycash.spend',
         'payables.report.view' => 'permission.payables.report.view',
@@ -52,6 +54,9 @@ return [
     'settings' => [
         // D40: a bill above this waits for the principal (SubmitBill, E2a); a bill needs its photo.
         'payables.bill.approval_limit' => ['type' => 'money', 'default' => 10_000_00, 'permission' => PermissionRegistry::SETTINGS_MONEY],
+        // Pilot plan B1.1: a bill above this waits for a holder of payables.bill.approve_high instead of the principal
+        // (BillApprovalTier, set on the bill at submit). Not set (the default): one tier, as before.
+        'payables.bill.principal_limit' => ['type' => 'money', 'default' => null, 'nullable' => true, 'permission' => PermissionRegistry::SETTINGS_MONEY],
         'payables.bill.photo_required' => ['type' => 'bool', 'default' => true, 'permission' => PermissionRegistry::SETTINGS_MONEY],
         // D41: the petty cash float, and the most one voucher may spend (E4).
         'payables.petty_cash.float' => ['type' => 'money', 'default' => 10_000_00, 'permission' => PermissionRegistry::SETTINGS_MONEY],
@@ -87,6 +92,8 @@ return [
     'roleRules' => [
         'moneyControls' => [
             ['payables.bill.manage', 'payables.bill.approve'],
+            // A bill above the principal's limit and its director's approval (pilot plan B1.1).
+            ['payables.bill.manage', 'payables.bill.approve_high'],
             ['payables.bill.pay', 'payables.bill.approve'],
             ['payables.pettycash.spend', 'payables.bill.approve'],
             ['payables.bill.manage', 'settings.money.manage'],

@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Models;
 
+use App\Modules\Payables\BillApprovalTier;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Database\Factories\BillFactory;
-use App\Modules\Payables\PayablesPermission;
 use App\Platform\Approvals\Approvable;
 use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Approvals\ApprovalRule;
@@ -46,6 +46,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property Money $total_amount its lines' sum
  * @property string|null $photo_file_id the paper bill, photographed
  * @property BillStatus $status
+ * @property BillApprovalTier $approval_tier who decides it, set at submit from its amount (pilot plan B1.1), standard by default
  * @property CarbonImmutable|null $entry_date the day it posted, once approved
  * @property bool $is_opening owed at the switch-over (E2b)
  * @property string|null $created_by_user_id its author (null only for a bill written before it was kept)
@@ -61,7 +62,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $voided_by_user_id
  * @property string|null $void_reason
  * @property bool $confirmation_required an opening bill that is not paid until it is confirmed (phase E review I1)
- * @property string|null $confirmed_by_user_id who confirmed it, a holder of payables.bill.approve none of its makers
+ * @property string|null $confirmed_by_user_id who confirmed it, a holder of its tier's permission none of its makers
  * @property CarbonImmutable|null $confirmed_at
  * @property-read Collection<int, BillLine> $lines
  * @property-read Collection<int, BillPaymentAllocation> $allocations what payments put on it (E3), voided ones' too
@@ -82,18 +83,27 @@ class Bill extends Model implements Approvable
     /** D40: above this the principal decides; at or below it a bill is approved when it is submitted. */
     public const string APPROVAL_LIMIT_SETTING = 'payables.bill.approval_limit';
 
+    /**
+     * Pilot plan B1.1: above this a bill's tier is high, decided by a holder of payables.bill.approve_high instead of the
+     * principal (BillApprovalTier::for()). Not set: every bill is standard.
+     */
+    public const string PRINCIPAL_LIMIT_SETTING = 'payables.bill.principal_limit';
+
     /** D40: a bill is submitted only with its photo while this is on. */
     public const string PHOTO_REQUIRED_SETTING = 'payables.bill.photo_required';
 
     protected $table = 'bills';
 
-    /** A new bill has no editors yet, as the column's default says. */
-    protected $attributes = ['editor_user_ids' => '[]'];
+    /** A new bill has no editors yet and is of the standard tier, as the columns' defaults say. */
+    protected $attributes = ['editor_user_ids' => '[]', 'approval_tier' => 'standard'];
 
-    /** Decided by a holder of payables.bill.approve above the limit, never by its maker (design 6.3, D34, D40). */
+    /**
+     * Decided above the approval limit by a holder of its tier's permission (payables.bill.approve, or
+     * payables.bill.approve_high above the principal's limit: pilot plan B1.1), never by its maker (design 6.3, D34, D40).
+     */
     public function approvalRule(): ApprovalRule
     {
-        return new ApprovalRule(PayablesPermission::BILL_APPROVE, self::APPROVAL_LIMIT_SETTING);
+        return new ApprovalRule($this->approval_tier->permission(), self::APPROVAL_LIMIT_SETTING);
     }
 
     /**
@@ -120,7 +130,7 @@ class Bill extends Model implements Approvable
 
     /**
      * Whether it is an opening bill still waiting to be confirmed (phase E review I1): approved and posted, but not paid
-     * until a holder of payables.bill.approve who is none of its makers confirms it (ConfirmOpeningBill). PayBills
+     * until a holder of its tier's permission who is none of its makers confirms it (ConfirmOpeningBill). PayBills
      * refuses it; awaitingDecisionBy() lists it.
      */
     public function awaitsConfirmation(): bool
@@ -129,20 +139,23 @@ class Bill extends Model implements Approvable
     }
 
     /**
-     * The bills waiting for $userId: submitted and waiting for a decision, or an opening bill waiting to be confirmed
-     * (awaitsConfirmation(), phase E review I1); never one they made, as makers() counts them (its submitter, author,
-     * last editor or any editor; D34). The one query for the approvals screen and E5's approvals count. Whether
-     * $userId may decide at all (payables.bill.approve) is the caller's to ask.
+     * The bills of the tiers $tiers waiting for $userId: submitted and waiting for a decision, or an opening bill waiting
+     * to be confirmed (awaitsConfirmation(), phase E review I1); never one they made, as makers() counts them (its
+     * submitter, author, last editor or any editor; D34). The one query for the approvals screens and the approvals
+     * counts. No tier matches nothing. Whether $userId may decide those tiers (each tier's permission) is the caller's to
+     * ask (BillApprovals).
      *
      * @param  Builder<self>  $query
+     * @param  list<BillApprovalTier>  $tiers
      */
     #[Scope]
-    protected function awaitingDecisionBy(Builder $query, string $userId): void
+    protected function awaitingDecisionBy(Builder $query, string $userId, array $tiers): void
     {
-        $query->where(fn (Builder $waiting) => $waiting
-            ->where(fn (Builder $submitted) => $submitted->where('bills.status', BillStatus::Submitted)->where('bills.submitted_by_user_id', '!=', $userId))
-            ->orWhere(fn (Builder $opening) => $opening->where('bills.status', BillStatus::Approved)->where('bills.is_opening', true)
-                ->where('bills.confirmation_required', true)->whereNull('bills.confirmed_at')))
+        $query->whereIn('bills.approval_tier', array_map(fn (BillApprovalTier $tier): string => $tier->value, $tiers))
+            ->where(fn (Builder $waiting) => $waiting
+                ->where(fn (Builder $submitted) => $submitted->where('bills.status', BillStatus::Submitted)->where('bills.submitted_by_user_id', '!=', $userId))
+                ->orWhere(fn (Builder $opening) => $opening->where('bills.status', BillStatus::Approved)->where('bills.is_opening', true)
+                    ->where('bills.confirmation_required', true)->whereNull('bills.confirmed_at')))
             ->where(fn (Builder $mine) => $mine->whereNull('bills.created_by_user_id')->orWhere('bills.created_by_user_id', '!=', $userId))
             ->where(fn (Builder $mine) => $mine->whereNull('bills.updated_by_user_id')->orWhere('bills.updated_by_user_id', '!=', $userId))
             ->whereJsonDoesntContain('bills.editor_user_ids', $userId);
@@ -215,6 +228,7 @@ class Bill extends Model implements Approvable
             'due_on' => 'immutable_date',
             'total_amount' => MoneyCast::class,
             'status' => BillStatus::class,
+            'approval_tier' => BillApprovalTier::class,
             'entry_date' => 'immutable_date',
             'is_opening' => 'boolean',
             'confirmation_required' => 'boolean',

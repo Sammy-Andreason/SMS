@@ -103,6 +103,7 @@ use App\Modules\Payables\Actions\SubmitBill;
 use App\Modules\Payables\Actions\VoidBill;
 use App\Modules\Payables\Actions\VoidBillPayment;
 use App\Modules\Payables\Actions\VoidPettyCashVoucher;
+use App\Modules\Payables\BillApprovalTier;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillPayment;
@@ -149,8 +150,9 @@ use Tests\Support\Pdf;
  * and returns in the month left, the month after or later; L3 a manual journal posted and reversed; L4 the opening
  * journal posted from typed figures and reversed, valid only while the switch-over month is open (with a bank's
  * outstanding items at switch-over recorded and voided, Phase F review I-3); E2a a supplier's bill
- * added (saved and submitted: at, below or above the approval limit), approved by the principal or rejected; E2b a bill
- * voided (an approved one by the principal, its journal reversed; one waiting by the accountant who made it) and a
+ * added (saved and submitted: at, below or above the approval limit), approved by the principal or rejected (by the
+ * director instead above the principal's limit, pilot plan B1.1); E2b a bill voided (an approved one by its tier's
+ * decider, its journal reversed; one waiting by the accountant who made it) and a
  * supplier's opening bill (P12), valid only while the switch-over month is open; E3 bills paid (one, several, a part,
  * with tax deducted, by transfer, cheque or cash, a closed month posted on today) and a bill payment voided (a paid
  * bill's void is then a valid refusal until its payment is voided); E4 petty cash spent (up to a little above the voucher
@@ -1311,7 +1313,8 @@ final class Operations
      * A supplier's bill by the accountant (E2a): one or two lines on BILL_ACCOUNTS, at the approval limit, below it or
      * above it (each a third of the time), dated in one of the run's months, with its photo; saved, then submitted. At
      * or below the limit it is approved at once (P11, on its bill date while that month is open, else today); above it,
-     * it waits for the principal. The bill is made once: a replay submits it again, refused as no longer a draft. A date
+     * it waits for the principal, or above the principal's limit (three times the approval limit in the property school,
+     * pilot plan B1.1) for the director. The bill is made once: a replay submits it again, refused as no longer a draft. A date
      * after today is a valid refusal (it then stays a draft), and so is a closed month for today too.
      */
     private static function addBill(MoneyProperty $run): Step
@@ -1353,13 +1356,13 @@ final class Operations
                 $run->counts['bills approved on submit']++;
                 self::billApproved($run, $bill);
             } else {
-                $run->counts['bills sent to the principal']++;
+                $run->counts[$bill->approval_tier === BillApprovalTier::High ? 'bills sent to a director' : 'bills sent to the principal']++;
             }
         }, [self::PERIOD_CLOSED, 'form|payables.bill.not_a_draft', 'bill_date|payables.bill.date_future'], null);
     }
 
     /**
-     * One of the run's bills waiting for the principal, approved by them (E2a): P11, on its bill date while that month
+     * One of the run's bills waiting for a decision, approved by the decider of its tier (E2a; pilot plan B1.1): P11, on its bill date while that month
      * is open, else today. None while none waits. Decided already (a replay) is a valid refusal; so is a closed month
      * for today too.
      */
@@ -1371,12 +1374,13 @@ final class Operations
         }
 
         return new Step('approve a bill', "approve bill {$billId}", function () use ($run, $billId): void {
-            $run->signInPrincipal();
-            self::billApproved($run, app(ApproveBill::class)->handle(Bill::query()->findOrFail($billId)));
+            $bill = Bill::query()->findOrFail($billId);
+            $run->signInDeciderOf($bill);
+            self::billApproved($run, app(ApproveBill::class)->handle($bill));
         }, [self::PERIOD_CLOSED, 'decision|payables.bill.not_submitted'], null);
     }
 
-    /** One of the run's bills waiting for the principal, rejected by them with a reason (E2a). Nothing posts. */
+    /** One of the run's bills waiting for a decision, rejected by the decider of its tier with a reason (E2a). Nothing posts. */
     private static function rejectBill(MoneyProperty $run): ?Step
     {
         $billId = self::billWaiting($run);
@@ -1386,13 +1390,14 @@ final class Operations
         $month = $run->monthOf(Bill::query()->findOrFail($billId)->bill_date);
 
         return new Step('reject a bill', "reject bill {$billId}", function () use ($run, $billId): void {
-            $run->signInPrincipal();
-            app(RejectBill::class)->handle(Bill::query()->findOrFail($billId), 'Not what was ordered');
+            $bill = Bill::query()->findOrFail($billId);
+            $run->signInDeciderOf($bill);
+            app(RejectBill::class)->handle($bill, 'Not what was ordered');
         }, ['decision|payables.bill.not_submitted'], $month);
     }
 
     /**
-     * One of the run's bills voided (E2b), with a reason: an approved one (an opening bill too) by the principal, none
+     * One of the run's bills voided (E2b), with a reason: an approved one (an opening bill too) by its tier's decider, none
      * of its makers, its journal reversed under `voided`, on its day while that month is open, else today (ruling I1:
      * an opening bill's too), checked here; a draft or one waiting withdrawn by the accountant who made it, posting
      * nothing (review m3). None while no bill is approved, waiting or a draft. Void already (a replay) is a valid
@@ -1409,7 +1414,7 @@ final class Operations
         return new Step('void a bill', "void bill {$billId}", function () use ($run, $billId): void {
             $bill = Bill::query()->findOrFail($billId);
             $approved = $bill->status === BillStatus::Approved;
-            $approved ? $run->signInPrincipal() : $run->signInAccountant();
+            $approved ? $run->signInDeciderOf($bill) : $run->signInAccountant();
             // Design 3.14: the reversal lands on the journal's day while its month is open, else on today.
             $original = $bill->entry_date;
             $expected = $original !== null && app(Periods::class)->isOpen($original) ? $original->toDateString() : app(SchoolClock::class)->today()->toDateString();
@@ -1519,7 +1524,7 @@ final class Operations
 
     /**
      * One of the run's opening bills waiting to be confirmed (review I1: above the limit, recorded by the accountant),
-     * confirmed by the principal, none of its makers: it posts nothing, and it can be paid from then on. None while no
+     * confirmed by the decider of its tier (the principal, or the director above the principal's limit), none of its makers: it posts nothing, and it can be paid from then on. None while no
      * opening bill waits. Confirmed already (a replay) or voided meanwhile is a valid refusal.
      */
     private static function confirmOpeningBill(MoneyProperty $run): ?Step
@@ -1532,8 +1537,9 @@ final class Operations
         $billId = $run->pick($waiting);
 
         return new Step('confirm an opening bill', "confirm opening bill {$billId}", function () use ($run, $billId): void {
-            $run->signInPrincipal();
-            app(ConfirmOpeningBill::class)->handle(Bill::query()->findOrFail($billId));
+            $bill = Bill::query()->findOrFail($billId);
+            $run->signInDeciderOf($bill);
+            app(ConfirmOpeningBill::class)->handle($bill);
             $run->counts['opening bills confirmed']++;
         }, ['form|payables.opening.not_awaiting_confirmation'], null);
     }

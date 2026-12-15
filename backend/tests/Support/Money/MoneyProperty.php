@@ -36,6 +36,9 @@ use App\Modules\Ledger\Contracts\MoneyKind;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Payables\Actions\SaveSupplier;
+use App\Modules\Payables\BillApprovalTier;
+use App\Modules\Payables\Models\Bill;
+use App\Modules\Payables\PayablesPermission;
 use App\Modules\People\Actions\EnrolStudent;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\Student;
@@ -47,10 +50,13 @@ use App\Platform\Http\FieldError;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SwitchModule;
+use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Settings\SchoolModules;
+use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 use PHPUnit\Framework\AssertionFailedError;
@@ -189,6 +195,7 @@ final class MoneyProperty
         'bills at the limit' => 0,
         'bills approved on submit' => 0,
         'bills sent to the principal' => 0,
+        'bills sent to a director' => 0,
         'bills posted on today' => 0,
         'openings settled at the close' => 0,
         'approved bills voided' => 0,
@@ -242,6 +249,9 @@ final class MoneyProperty
 
     private User $principal;
 
+    /** A staff member whose role (the school's own) holds only payables.bill.approve_high (pilot plan B1.1). */
+    private User $director;
+
     private function __construct(public readonly int $seed)
     {
         $this->rng = new Randomizer(new Mt19937($seed));
@@ -272,6 +282,7 @@ final class MoneyProperty
         $this->school = School::factory()->create();
         $this->accountant = ActsInSchool::userWithRole($this->school, Role::Accountant);
         $this->principal = ActsInSchool::userWithRole($this->school, Role::Principal);
+        $this->director = ActsInSchool::userWithCustomRole($this->school, [PayablesPermission::BILL_APPROVE_HIGH]);
         ActsInSchool::as($this->school);
         app(ApplyChartTemplate::class)->handle();
         app(CreateFiscalYear::class)->handle(CarbonImmutable::parse('2027-01-01'));
@@ -335,12 +346,17 @@ final class MoneyProperty
 
     /**
      * Payables switched on (E2a), with two suppliers the bill operations pick from; worked in February, as the fees. The
+     * principal's limit of bills (pilot plan B1.1, R44) is three times the approval limit, written by nobody signed in (so
+     * no maker ever last changed it): a bill above it, or an opening bill, waits for the director instead. The
      * petty cash float (E4) holds FLOAT from the switch-over date: a manual journal from the bank, never reversed by the
      * run, since the checker holds the float at or above nothing and only what is guarded may spend from it (vouchers, and
      * from F1 transfers out of it and the voids of top-ups, refused when they would overdraw it).
      */
     private function setUpPayables(): void
     {
+        Auth::guard('web')->forgetUser();
+        $limit = app(Settings::class)->money(Bill::APPROVAL_LIMIT_SETTING);
+        SchoolSetting::query()->create(['key' => Bill::PRINCIPAL_LIMIT_SETTING, 'value' => $limit->chhetrum * 3]);
         $this->signInAccountant();
         app(SwitchModule::class)->switchOnAtSetup('payables');
         foreach (['Druk Stationers' => 0, 'Tashi Hardware' => 30] as $name => $terms) {
@@ -759,5 +775,16 @@ final class MoneyProperty
     public function signInPrincipal(): void
     {
         ActsInSchool::signedIn($this->school, $this->principal);
+    }
+
+    public function signInDirector(): void
+    {
+        ActsInSchool::signedIn($this->school, $this->director);
+    }
+
+    /** Signs in whoever decides $bill's tier: the director for a high bill, else the principal (pilot plan B1.1). */
+    public function signInDeciderOf(Bill $bill): void
+    {
+        $bill->approval_tier === BillApprovalTier::High ? $this->signInDirector() : $this->signInPrincipal();
     }
 }

@@ -9,6 +9,8 @@ use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Modules\People\Models\Student;
 use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\Models\SchoolRole;
+use App\Platform\Authorization\Models\SchoolRolePermission;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
@@ -181,6 +183,29 @@ final class ActsInSchool
             } else {
                 throw new LogicException("No school record gives the [{$role->value}] role.");
             }
+        });
+
+        $identifier = Identifier::parse($email) ?? throw new LogicException("Not an email: {$email}");
+
+        return app(IdentityBinder::class)->onVerified($identifier);
+    }
+
+    /**
+     * A staff member of $school holding only a role of the school's own (a custom role, as the Roles screen makes one)
+     * granted exactly $permissions, bound the real way as userWithRole() binds. Call outside any school and transaction.
+     *
+     * @param  list<string>  $permissions
+     */
+    public static function userWithCustomRole(School $school, array $permissions, string $name = 'Director'): User
+    {
+        $email = 'r'.Str::lower(Str::random(12)).'@example.com';
+        app(CurrentSchool::class)->run($school, function () use ($permissions, $name, $email): void {
+            $role = SchoolRole::query()->where('name', $name)->first() ?? SchoolRole::factory()->create(['name' => $name]);
+            foreach ($permissions as $permission) {
+                SchoolRolePermission::query()->firstOrCreate(['role_id' => $role->id, 'permission' => $permission], ['granted' => true]);
+            }
+            $staff = Staff::factory()->create(['email' => $email]);
+            StaffRole::factory()->forRole($role)->create(['staff_id' => $staff->id]);
         });
 
         $identifier = Identifier::parse($email) ?? throw new LogicException("Not an email: {$email}");

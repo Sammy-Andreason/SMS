@@ -2833,6 +2833,7 @@
     "permission.payables.supplier.manage": "Keep the list of suppliers and switch Payables on",
     "permission.payables.bill.manage": "Enter and submit supplier bills",
     "permission.payables.bill.approve": "Approve supplier bills above the limit",
+    "permission.payables.bill.approve_high": "Approve bills above the principal's limit",
     "permission.payables.bill.pay": "Pay supplier bills",
     "permission.payables.pettycash.spend": "Spend from petty cash",
     "permission.payables.report.view": "See the payables reports",

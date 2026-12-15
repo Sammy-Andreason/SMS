@@ -3,12 +3,15 @@
 declare(strict_types=1);
 
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
+use App\Modules\Payables\Models\Bill;
 use App\Platform\Approvals\Approvable;
 use App\Platform\Approvals\ApprovalGuard;
 use App\Platform\Approvals\ApprovalRefused;
 use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
+use App\Platform\Authorization\RoleRules;
 use App\Platform\Database\BlueprintMacros;
 use App\Platform\Database\SchemaInspector;
 use App\Platform\Identity\Models\User;
@@ -57,6 +60,18 @@ function decideAs(User $user, array $roles): void
 {
     Auth::guard('web')->setUser($user);
     app()->instance(AccessContext::class, new AccessContext($user->id, $roles, null, [], null, app(PermissionRegistry::class)));
+}
+
+/**
+ * Signs $user in as a staff member holding exactly $granted (a custom role on the Roles screen): how a permission no
+ * built-in role grants is held (N4).
+ *
+ * @param  list<string>  $granted
+ */
+function decideWith(User $user, array $granted): void
+{
+    Auth::guard('web')->setUser($user);
+    app()->instance(AccessContext::class, new AccessContext($user->id, [], null, [], null, app(PermissionRegistry::class), granted: $granted, staff: true));
 }
 
 /**
@@ -130,8 +145,9 @@ it('runs every approvable model through maker, permission and threshold', functi
         }
     }
 
-    // A fee adjustment request's rule is its kind's: both kinds are run.
-    expect($rules[FeeAdjustmentRequest::class] ?? [])->toBe(['fees.cancellation.approve', 'fees.writeoff.approve']);
+    // A fee adjustment request's rule is its kind's: both kinds are run. A bill's is its tier's (pilot plan B1.1).
+    expect($rules[FeeAdjustmentRequest::class] ?? [])->toBe(['fees.cancellation.approve', 'fees.writeoff.approve'])
+        ->and($rules[Bill::class] ?? [])->toBe(['payables.bill.approve', 'payables.bill.approve_high']);
 });
 
 /**
@@ -172,7 +188,12 @@ function assertApprovalRules(string $class, Factory $factory): string
 
     $granting = array_values(array_filter(Role::cases(), fn (Role $role): bool => $permissions->allows($role, $rule->permission)));
     $others = array_values(array_filter(Role::cases(), fn (Role $role): bool => ! in_array($role, $granting, true)));
-    $approver = $granting[0] ?? throw new LogicException("nobody holds {$rule->permission}");
+    // A permission no built-in role grants (a bill's high tier, N4) is held only through a role of the school's own: it
+    // must then be offered as a tick on the Roles screen, or nobody could ever hold it.
+    $customOnly = $granting === [];
+    if ($customOnly && ! in_array($rule->permission, app(RoleRules::class)->offeredKeys(SchoolRole::factory()->make()), true)) {
+        throw new LogicException("nobody holds {$rule->permission}");
+    }
 
     // Threshold: put the limit just below the document's amount, then at it (D-number limits are settings).
     $setLimit = function (Money $limit) use ($rule): void {
@@ -189,16 +210,25 @@ function assertApprovalRules(string $class, Factory $factory): string
 
     expect(app(ApprovalGuard::class)->needsApproval($document, []))->toBeTrue();
 
-    // Maker: refused even holding every role that grants the permission, and every other role.
-    decideAs($maker, Role::cases());
+    // Maker: refused even holding every role that grants the permission, and every other role (and, for a permission
+    // no built-in role grants, the permission itself too).
+    if ($customOnly) {
+        decideWith($maker, array_keys($permissions->permissions()));
+    } else {
+        decideAs($maker, Role::cases());
+    }
     expect(Approvals::refusal($document))->toBe(ApprovalRefused::MAKER);
 
-    // Permission: someone else holding every role but the granting ones is refused.
+    // Permission: someone else holding every role but the granting ones (every role, when none grants it) is refused.
     decideAs(User::factory()->create(), $others);
     expect(Approvals::refusal($document))->toBe(ApprovalRefused::PERMISSION);
 
-    // Someone else with a granting role may decide.
-    decideAs(User::factory()->create(), [$approver]);
+    // Someone else with a granting role (or, when none grants it, a staff role holding exactly the permission) may decide.
+    if ($customOnly) {
+        decideWith(User::factory()->create(), [$rule->permission]);
+    } else {
+        decideAs(User::factory()->create(), [$granting[0]]);
+    }
     expect(Approvals::refusal($document))->toBeNull();
 
     if ($rule->thresholdSetting !== null) {

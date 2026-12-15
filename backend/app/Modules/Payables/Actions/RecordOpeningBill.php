@@ -7,6 +7,7 @@ namespace App\Modules\Payables\Actions;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Payables\Actions\Concerns\DecidesBills;
+use App\Modules\Payables\BillApprovalTier;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\Supplier;
@@ -47,7 +48,9 @@ use InvalidArgumentException;
  * Above the school's approval limit, or recorded by the user who last changed that limit (M9; ApprovalGuard::needsApproval
  * with its makers, as SubmitBill asks), it is marked `confirmation_required` (phase E review I1): it posts at once all the
  * same, and PayBills refuses it until a holder of payables.bill.approve who is none of its makers has confirmed it
- * (ConfirmOpeningBill).
+ * (ConfirmOpeningBill). Its tier is set before it is written, as SubmitBill sets a bill's (pilot plan B1.1): high above
+ * the principal's limit, so only a holder of payables.bill.approve_high confirms it; and a high one, or one recorded by
+ * whoever last changed the principal's limit, is marked `confirmation_required` too (SubmitBill::waits()).
  *
  * Locks (plan lock order): the settings (step 1, Settings::lockWrites), the supplier FOR UPDATE, the switch-over month (OpeningBillsLock::lockOpen, taken before
  * the other checks so a close that gets there first is `form|payables.opening.locked`, review m8), then the Poster's.
@@ -125,10 +128,12 @@ final readonly class RecordOpeningBill
                 'created_by_user_id' => $userId,
                 'updated_by_user_id' => $userId,
                 'editor_user_ids' => [$userId],
+                'approval_tier' => BillApprovalTier::for($amount, $this->settings->moneyOrNull(Bill::PRINCIPAL_LIMIT_SETTING)),
             ]);
-            // Above the approval limit, or recorded by whoever last changed it (M9), it is paid only once confirmed by
-            // someone else (phase E review I1; ConfirmOpeningBill): the one rule of SubmitBill, asked the same way.
-            $bill->confirmation_required = $this->guard->needsApproval($bill, $bill->makers());
+            // Above the approval limit, or recorded by whoever last changed it (M9), high, or recorded by whoever last
+            // changed the principal's limit, it is paid only once confirmed by someone else (phase E review I1;
+            // ConfirmOpeningBill): the one rule of SubmitBill, asked the same way.
+            $bill->confirmation_required = SubmitBill::waits($this->guard, $this->settings, $bill);
             $bill->save();
             self::writeLines($bill, [['expense_account_id' => $equity, 'description' => $description, 'amount' => $amount]]);
             self::markApproved($bill, $userId, $switchOver);

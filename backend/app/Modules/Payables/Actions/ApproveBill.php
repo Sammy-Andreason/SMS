@@ -19,8 +19,9 @@ use Carbon\CarbonImmutable;
 use LogicException;
 
 /**
- * Approves a bill waiting above the school's limit (design 6.3; D37, D40; plan E2a): by a holder of
- * payables.bill.approve who is none of its makers (its author, an editor or its submitter), even one holding both
+ * Approves a bill waiting above the school's limit (design 6.3; D37, D40; plan E2a): by a holder of its tier's
+ * permission (payables.bill.approve, or payables.bill.approve_high for a high bill: Bill::approvalRule(), pilot plan
+ * B1.1; asked by the guard under the bill's lock) who is none of its makers (its author, an editor or its submitter), even one holding both
  * roles (ApprovalGuard, D34; the ruling on makers). Refused unless it still
  * waits (`decision|payables.bill.not_submitted`). Posts P11 on the bill date while its month is open, else on today
  * (ruling 5; DecidesBills::approve(), then post()); Auditable writes `payables.bill.approved`. Locks: the supplier FOR UPDATE, the

@@ -74,6 +74,8 @@ const MONEY_REQUIRED_COUNTS = [
     'bills at the limit' => 'bill at the approval limit',
     'bills approved on submit' => 'bill approved when it was submitted',
     'bills sent to the principal' => 'bill sent to the principal',
+    // Pilot plan B1.1: one above the principal's limit, sent to the director (and so decided by them when it is).
+    'bills sent to a director' => 'bill sent to a director',
     'bills posted on today' => 'bill posted on today\'s date',
     // An approved bill voided by the principal, its journal reversed; one waiting withdrawn by its maker; an opening
     // bill recorded (P12), and one voided while the switch-over month was open (E2b).

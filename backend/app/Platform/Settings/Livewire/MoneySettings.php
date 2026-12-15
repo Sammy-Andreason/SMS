@@ -148,7 +148,9 @@ class MoneySettings extends Component
                 continue;
             }
             foreach ($manifest->settings as $definition) {
-                if ($definition->permissions === [PermissionRegistry::SETTINGS_MONEY] && ! in_array($definition->type, [SettingType::List, SettingType::Date], true)) {
+                // A nullable setting (the principal's limit of bills, pilot plan B1.1) has no field here until the page
+                // learns a blank "not set" value (pilot plan B1.2).
+                if ($definition->permissions === [PermissionRegistry::SETTINGS_MONEY] && ! $definition->nullable && ! in_array($definition->type, [SettingType::List, SettingType::Date], true)) {
                     $groups[$manifest->key][] = $definition;
                 }
             }
