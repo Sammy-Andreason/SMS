@@ -45,6 +45,18 @@ function underCounter(School $school, Closure $work): mixed
     }));
 }
 
+it('refuses to run outside a transaction', function (): void {
+    [$f, $session, $absent] = applyMarkDay();
+
+    inSchool($f['school'], function () use ($f, $session, $absent): void {
+        $mark = AttendanceMark::query()->where('session_id', $session)->where('enrolment_id', $f['tashi']->id)->firstOrFail();
+        $event = AttendanceMarkEvent::query()->findOrFail($absent);
+
+        // The test's own wrapping transaction is the baseline: at its level the caller holds no transaction of its own.
+        expect(fn () => app(ApplyMark::class)->handle($mark, $event))->toThrow(LogicException::class, 'ApplyMark::handle()');
+    });
+});
+
 it('refuses defaults that are saved, of another session, or carry an event', function (): void {
     [$f, $session, $absent] = applyMarkDay();
 
