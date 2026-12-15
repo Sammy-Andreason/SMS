@@ -15,6 +15,8 @@ use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Staff;
+use App\Modules\People\Models\StaffBankAccount;
+use App\Modules\People\Models\StaffPosition;
 use App\Modules\People\Models\StaffRole;
 use App\Modules\People\Models\Student;
 use App\Modules\People\Models\StudentEmergencyContact;
@@ -83,6 +85,8 @@ class PeopleServiceProvider extends ServiceProvider
         Relation::morphMap([
             'people.staff' => Staff::class,
             'people.staff_role' => StaffRole::class,
+            'people.staff_position' => StaffPosition::class,
+            'people.staff_bank_account' => StaffBankAccount::class,
             'people.guardian' => Guardian::class,
             'people.student' => Student::class,
             'people.guardian_student' => GuardianStudent::class,

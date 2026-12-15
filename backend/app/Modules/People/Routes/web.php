@@ -15,6 +15,9 @@ Route::livewire('/staff/create', Staff\Form::class)->middleware('can:people.staf
 // After /staff/create, which it would otherwise take for a staff member.
 Route::livewire('/staff/{staff}', Staff\Show::class)->middleware('can:people.staff.view')->name('people.staff.show');
 Route::livewire('/staff/{staff}/edit', Staff\Form::class)->middleware('can:people.staff.manage')->name('people.staff.edit');
+Route::livewire('/staff/{staff}/position', Staff\PositionForm::class)->middleware('can:people.staff.manage')->name('people.staff.position');
+// Both: the account is a private detail (T5); the screen checks people.staff.private again on every request.
+Route::livewire('/staff/{staff}/bank', Staff\BankAccountForm::class)->middleware(['can:people.staff.manage', 'can:people.staff.private'])->name('people.staff.bank');
 
 Route::livewire('/students', Students\Index::class)->middleware('can:people.student.view')->name('people.students');
 Route::livewire('/students/create', Students\Create::class)->middleware('can:people.student.manage')->name('people.students.create');

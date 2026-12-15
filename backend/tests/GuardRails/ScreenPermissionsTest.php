@@ -43,8 +43,10 @@ use App\Modules\Payables\Livewire\PettyCash\Voucher as PettyCashVoucherForm;
 use App\Modules\Payables\Livewire\Start as PayablesStart;
 use App\Modules\Payables\Livewire\Suppliers\Form as SupplierForm;
 use App\Modules\People\Livewire\GuardiansWithoutEmail;
+use App\Modules\People\Livewire\Staff\BankAccountForm as StaffBankAccountForm;
 use App\Modules\People\Livewire\Staff\Form as StaffForm;
 use App\Modules\People\Livewire\Staff\Index as StaffIndex;
+use App\Modules\People\Livewire\Staff\PositionForm as StaffPositionForm;
 use App\Modules\People\Livewire\Staff\Show as StaffShow;
 use App\Modules\People\Livewire\Students\ChangeSection as ChangeSectionForm;
 use App\Modules\People\Livewire\Students\Create as StudentCreate;
@@ -354,7 +356,11 @@ it('refuses mount and save on every form screen without its permission', functio
         PettyCashVoucherForm::class => 'payables.pettycash.spend',
         PayablesStart::class => 'payables.supplier.manage',
         SupplierForm::class => 'payables.supplier.manage',
+        // A staff member's bank account (P3): the route also needs people.staff.private, and the screen checks both on
+        // every request (StaffBankAccountTest walks a manager without it, which no built-in role is).
+        StaffBankAccountForm::class => 'people.staff.manage',
         StaffForm::class => 'people.staff.manage',
+        StaffPositionForm::class => 'people.staff.manage',
         ChangeSectionForm::class => 'people.student.manage',
         StudentCreate::class => 'people.student.manage',
         StudentEdit::class => 'people.student.manage',

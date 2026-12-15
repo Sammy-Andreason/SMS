@@ -12,6 +12,7 @@ use App\Platform\Database\DataClass;
 use App\Platform\Identity\ReconcilesLogins;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\BelongsToSchool;
+use App\Platform\Tenancy\SchoolClock;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Attributes\Scope;
@@ -45,6 +46,8 @@ use Illuminate\Support\Carbon;
  * @property string|null $qualifications free text, at most 2,000 characters
  * @property Carbon|null $archived_at
  * @property-read Collection<int, StaffRole> $roles
+ * @property-read Collection<int, StaffPosition> $positions
+ * @property-read Collection<int, StaffBankAccount> $bankAccounts
  */
 #[Fillable([
     'name', 'email', 'phone', 'staff_no', 'joined_on', 'archived_at',
@@ -71,6 +74,40 @@ class Staff extends Model
     public function roles(): HasMany
     {
         return $this->hasMany(StaffRole::class);
+    }
+
+    /**
+     * Every dated position, the history (P3, T8).
+     *
+     * @return HasMany<StaffPosition, $this>
+     */
+    public function positions(): HasMany
+    {
+        return $this->hasMany(StaffPosition::class);
+    }
+
+    /**
+     * Every dated bank account, the history (P3, T8). Its number is people.staff.private's alone to see (last four).
+     *
+     * @return HasMany<StaffBankAccount, $this>
+     */
+    public function bankAccounts(): HasMany
+    {
+        return $this->hasMany(StaffBankAccount::class);
+    }
+
+    /** The position in force on the school's today: the latest dated on or before it; null when none is yet. */
+    public function currentPosition(): ?StaffPosition
+    {
+        return $this->positions()->where('effective_from', '<=', app(SchoolClock::class)->today()->toDateString())
+            ->orderByDesc('effective_from')->first();
+    }
+
+    /** The bank account in force on the school's today: the latest dated on or before it; null when none is yet. */
+    public function currentBankAccount(): ?StaffBankAccount
+    {
+        return $this->bankAccounts()->where('effective_from', '<=', app(SchoolClock::class)->today()->toDateString())
+            ->orderByDesc('effective_from')->first();
     }
 
     /**

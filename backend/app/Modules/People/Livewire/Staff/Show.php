@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\People\Livewire\Staff;
 
 use App\Modules\People\Models\Staff;
+use App\Modules\People\Models\StaffBankAccount;
+use App\Modules\People\Models\StaffPosition;
 use App\Modules\People\Models\StaffRole;
 use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\SchoolRoles;
@@ -21,9 +23,11 @@ use Livewire\Component;
 /**
  * `/staff/{staff}`: a staff member's record to read, for anyone who may view staff (a manager also gets Edit).
  * Details (staff number, contacts, roles, employment type, joined, the contract and probation end with "in N days"
- * within 30 days of it, ruling T64) and Qualifications. The CID shows in full only to people.staff.private holders;
- * others see the mask and its last four characters (T5), or the mask alone for a CID of four or fewer (T63). Nothing
- * private is component state: each render reads the record.
+ * within 30 days of it, ruling T64), Qualifications, Position (the one in force, and its history newest first, P3)
+ * and Bank account (P3). The CID shows in full only to people.staff.private holders; others see the mask and its last
+ * four characters (T5), or the mask alone for a CID of four or fewer (T63). The bank account shows to
+ * people.staff.private holders only, as the bank and the account's last four digits; to anyone else the section is not
+ * there at all. Nothing private is component state: each render reads the record.
  *
  * People is core and names no feature module's route, so there is no link to Leave here (T54).
  */
@@ -34,6 +38,9 @@ class Show extends Component
 
     /** The mask shown before a CID's last four characters. */
     public const string MASK = '•••••••';
+
+    /** The mask shown before a bank account's last four digits. */
+    public const string ACCOUNT_MASK = '••••';
 
     /** An end date this many days away or fewer shows how many days are left. */
     public const int SOON_DAYS = 30;
@@ -125,6 +132,41 @@ class Show extends Component
         return $shown;
     }
 
+    /**
+     * Every position, newest first, and which is in force.
+     *
+     * @return array{current: ?string, rows: list<array{id: string, title: string, department: ?string, from: string}>}
+     */
+    private static function positions(Staff $staff): array
+    {
+        $current = $staff->currentPosition();
+        $rows = array_values($staff->positions()->orderByDesc('effective_from')->get()
+            ->map(fn (StaffPosition $row): array => ['id' => $row->id, 'title' => $row->title, 'department' => $row->department, 'from' => $row->effective_from->toDateString()])
+            ->all());
+
+        return ['current' => $current?->id, 'rows' => $rows];
+    }
+
+    /**
+     * Every bank account as shown (the bank and the last four only), newest first, and which is in force.
+     *
+     * @return array{current: ?string, rows: list<array{id: string, bank: string, account: string, from: string}>}
+     */
+    private static function bankAccounts(Staff $staff): array
+    {
+        $current = $staff->currentBankAccount();
+        $rows = array_values($staff->bankAccounts()->orderByDesc('effective_from')->get(['id', 'bank', 'account_last4', 'effective_from'])
+            ->map(fn (StaffBankAccount $row): array => [
+                'id' => $row->id,
+                'bank' => $row->bank->label(),
+                'account' => self::ACCOUNT_MASK.' '.$row->account_last4,
+                'from' => $row->effective_from->toDateString(),
+            ])
+            ->all());
+
+        return ['current' => $current?->id, 'rows' => $rows];
+    }
+
     private function record(): Staff
     {
         return $this->loaded ??= Staff::query()->whereKey($this->recordId)->firstOrFail();
@@ -134,11 +176,18 @@ class Show extends Component
     {
         $staff = $this->record();
         $school = app(CurrentSchool::class)->require();
+        $manage = $this->may('people.staff.manage');
+        $private = $this->may('people.staff.private');
 
         return view('people::livewire.staff-show', [
             'staff' => $staff,
             'details' => $this->details($staff),
-            'editUrl' => $this->may('people.staff.manage') ? route('people.staff.edit', ['school' => $school, 'staff' => $staff]) : null,
+            'positions' => self::positions($staff),
+            // Nothing of the account to anyone without people.staff.private, not even that there is one.
+            'bankAccounts' => $private ? self::bankAccounts($staff) : null,
+            'editUrl' => $manage ? route('people.staff.edit', ['school' => $school, 'staff' => $staff]) : null,
+            'positionUrl' => $manage ? route('people.staff.position', ['school' => $school, 'staff' => $staff]) : null,
+            'bankUrl' => $manage && $private ? route('people.staff.bank', ['school' => $school, 'staff' => $staff]) : null,
             'backUrl' => route('people.staff', ['school' => $school]),
         ])->title($staff->name);
     }
