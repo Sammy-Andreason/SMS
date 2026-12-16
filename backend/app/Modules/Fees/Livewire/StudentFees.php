@@ -7,26 +7,37 @@ namespace App\Modules\Fees\Livewire;
 use App\Modules\Fees\Actions\AddAdHocCharge;
 use App\Modules\Fees\Actions\ApplyAdvance;
 use App\Modules\Fees\Actions\CancelCharge;
+use App\Modules\Fees\Actions\Input\RecordDepositInput;
 use App\Modules\Fees\Actions\PrintStatement;
+use App\Modules\Fees\Actions\RecordDeposit;
+use App\Modules\Fees\Actions\RecordOpeningDeposit;
+use App\Modules\Fees\Actions\RequestDepositRelease;
 use App\Modules\Fees\Actions\RequestRefund;
 use App\Modules\Fees\Actions\RequestWriteOff;
+use App\Modules\Fees\Actions\VoidDeposit;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\Calculation\ChargeStatus;
 use App\Modules\Fees\Calculation\HeldAdvance;
 use App\Modules\Fees\Calculation\MonthRange;
 use App\Modules\Fees\ChargeState;
+use App\Modules\Fees\DepositKind;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
+use App\Modules\Fees\Models\FeeDeposit;
+use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\Models\FeeRefund;
+use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\ChargeFactsReader;
+use App\Modules\Fees\Queries\DepositsHeld;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\Queries\StudentFeeSummary;
 use App\Modules\Fees\RefundStatus;
+use App\Modules\Fees\Support\DepositAccounts;
 use App\Modules\Fees\Support\FeeEnrolmentView;
 use App\Modules\Fees\Support\MonthLabels;
 use App\Modules\People\Models\Student;
@@ -38,6 +49,7 @@ use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
+use App\Platform\Ui\Forms\OffersPostOnToday;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
 use Carbon\CarbonImmutable;
@@ -67,11 +79,20 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * when the student holds advance free to use and owes a charge issued by today (freed by a refund rejected or voided,
  * or an allocation released: carry 3, no auto-apply), "advance could be applied" with Apply (ApplyAdvance,
  * fees.charge.adjust, as Needs attention offers it). fees.status.view.
+ *
+ * The security deposit (pilot plan B2.6), while the school has a `fees.deposit` account or the student a deposit: what
+ * the books hold of it beside the balance; with fees.deposit.record, Record deposit (RecordDeposit; the amount
+ * pre-filled with `fees.deposit.amount`; "the same transfer" offered once the Action refused the number for being on a
+ * fee receipt or another student's deposit, and dropped when the number changes, R101; "post on today's date" once it
+ * refused a closed month) and Release deposit (RequestDepositRelease: three parts and a reason, beside what is held and
+ * what is owed now); and the history of the student's deposits (each with its number, status, the receipt to print,
+ * and Void, VoidDeposit, where VoidDeposit::allows() says so: the principal voids an opening one after its day) and
+ * releases (each with its status and RF- number).
  */
 #[Layout('ui::layouts.school')]
 class StudentFees extends Component
 {
-    use AsksToConfirm, HandlesFieldErrors, RequiresPermission;
+    use AsksToConfirm, HandlesFieldErrors, OffersPostOnToday, RequiresPermission;
 
     #[Locked]
     public string $recordId = '';
@@ -120,6 +141,51 @@ class StudentFees extends Component
 
     /** The refund dialog's amount, as typed (what the payment holds in advance, to start with; C10b). */
     public string $refundAmount = '';
+
+    /** The Record deposit form is open (pilot plan B2.6). */
+    public bool $depositing = false;
+
+    /** The deposit's id, made as the form opens (design 5.3): a save sent again is the same deposit (RecordDeposit, FormId). */
+    #[Locked]
+    public string $depositFormId = '';
+
+    /** The Record deposit form, as typed: the amount, the bank's date, the method (a PaymentMethod value), the account, the number, who paid, a note. */
+    public string $depositAmount = '';
+
+    public string $depositOn = '';
+
+    public string $depositMethod = '';
+
+    public string $depositAccount = '';
+
+    public string $depositRef = '';
+
+    public string $depositPayer = '';
+
+    public string $depositNote = '';
+
+    /** "The same transfer" (R22), ticked. */
+    public bool $depositSameTransfer = false;
+
+    /** Set once the Action refused the number for being on a fee receipt or another student's deposit: the tick is offered. */
+    #[Locked]
+    public bool $offerSameTransfer = false;
+
+    /** The Release deposit form is open (pilot plan B2.6). */
+    public bool $releasing = false;
+
+    /** The release's id, made as the form opens: a save sent again is the same release (RequestDepositRelease, FormId). */
+    #[Locked]
+    public string $releaseFormId = '';
+
+    /** The Release deposit form, as typed: the three parts (blank is nothing) and the reason. */
+    public string $releaseRefund = '';
+
+    public string $releaseDamages = '';
+
+    public string $releaseFees = '';
+
+    public string $releaseReason = '';
 
     public function mount(Student $student): void
     {
@@ -283,6 +349,138 @@ class StudentFees extends Component
         return FeeCharge::query()->where('student_id', $this->recordId)->whereKey(Str::isUuid($chargeId) ? $chargeId : [])->firstOrFail();
     }
 
+    /**
+     * Opens the Record deposit form (fees.deposit.record): a new form id, the school's standard amount when it has one,
+     * today, by mBoB.
+     */
+    public function openDeposit(): void
+    {
+        $this->requirePermission(FeesPermission::DEPOSIT_RECORD);
+        $this->closeDepositForms();
+        $this->depositing = true;
+        $this->depositFormId = (string) Str::uuid7();
+        $this->depositAmount = app(Settings::class)->moneyOrNull('fees.deposit.amount')?->formatPlain() ?? '';
+        $this->depositOn = app(SchoolClock::class)->today()->toDateString();
+        $this->depositMethod = PaymentMethod::Mbob->value;
+        // The method's first account, once render() has the options.
+        $this->depositAccount = '';
+        $this->depositRef = '';
+        $this->depositPayer = '';
+        $this->depositNote = '';
+        $this->depositSameTransfer = false;
+        $this->offerSameTransfer = false;
+        $this->clearPostOnToday();
+    }
+
+    /** Closes the deposit and release forms. */
+    public function closeDepositForms(): void
+    {
+        $this->depositing = false;
+        $this->releasing = false;
+        $this->resetErrorBag();
+    }
+
+    /** A number changed is unchecked again: neither the tick nor its offer carries to it (R101). */
+    public function updatedDepositRef(): void
+    {
+        $this->offerSameTransfer = false;
+        $this->depositSameTransfer = false;
+    }
+
+    /** Another date is another month: "post on today's date" is no longer asked or offered. */
+    public function updatedDepositOn(): void
+    {
+        $this->clearPostOnToday();
+    }
+
+    /** Records the deposit the form holds (RecordDeposit, which checks everything again). */
+    public function saveDeposit(): void
+    {
+        $this->requirePermission(FeesPermission::DEPOSIT_RECORD);
+
+        $deposit = $this->handleFieldErrors(function (): FeeDeposit {
+            $amount = $this->money('depositAmount');
+            if (! FieldInput::isDate($this->depositOn)) {
+                throw new FieldError('received_on', 'fees.student.deposit_form.date_invalid');
+            }
+            $method = PaymentMethod::tryFrom($this->depositMethod) ?? throw new FieldError('method', 'fees.deposit.method_invalid');
+
+            return app(RecordDeposit::class)->handle(new RecordDepositInput($this->depositFormId, $this->recordId, $amount, CarbonImmutable::parse($this->depositOn), $method,
+                $this->depositAccount, $this->depositRef, $this->depositSameTransfer, $this->postOnToday, $this->depositPayer, $this->depositNote));
+        }, fields: [
+            'amount' => 'depositAmount', 'received_on' => 'depositOn', 'method' => 'depositMethod', 'deposit_account_id' => 'depositAccount', 'bank_ref' => 'depositRef',
+            'payer_name' => 'depositPayer', 'note' => 'depositNote', 'student_id' => 'formError', 'form' => 'formError',
+        ]);
+
+        if ($deposit === null) {
+            $this->offerPostOnTodayAfter(RecordDeposit::PERIOD_CLOSED);
+            $this->offerSameTransfer = $this->offerSameTransfer || in_array($this->refusedKey, ['fees.deposit.reference_on_receipt', 'fees.deposit.reference_on_deposit'], true);
+
+            return;
+        }
+        $this->depositing = false;
+        session()->flash('status', __('fees.student.deposit_form.recorded', ['receipt' => $deposit->receipt_no, 'amount' => $deposit->amount->format()]));
+    }
+
+    /** Opens the Release deposit form (fees.deposit.record): a new form id, every part blank. */
+    public function openRelease(): void
+    {
+        $this->requirePermission(FeesPermission::DEPOSIT_RECORD);
+        $this->closeDepositForms();
+        $this->releasing = true;
+        $this->releaseFormId = (string) Str::uuid7();
+        $this->releaseRefund = '';
+        $this->releaseDamages = '';
+        $this->releaseFees = '';
+        $this->releaseReason = '';
+    }
+
+    /** Asks the principal to release the parts typed (RequestDepositRelease; blank is nothing). */
+    public function saveRelease(): void
+    {
+        $this->requirePermission(FeesPermission::DEPOSIT_RECORD);
+
+        $release = $this->handleFieldErrors(fn (): FeeDepositRelease => app(RequestDepositRelease::class)->handle($this->recordId,
+            $this->moneyOrNull('releaseRefund') ?? Money::zero(), $this->moneyOrNull('releaseDamages') ?? Money::zero(), $this->moneyOrNull('releaseFees') ?? Money::zero(),
+            $this->releaseReason, $this->releaseFormId),
+            fields: ['refund_amount' => 'releaseRefund', 'damages_amount' => 'releaseDamages', 'fees_amount' => 'releaseFees', 'reason' => 'releaseReason', 'form' => 'formError', 'student_id' => 'formError']);
+
+        if ($release !== null) {
+            $this->releasing = false;
+            session()->flash('status', __('fees.student.release.requested'));
+        }
+    }
+
+    /** Opens the void dialog for one of the student's deposits, for whoever VoidDeposit lets void it now. */
+    public function askVoidDeposit(string $depositId): void
+    {
+        $deposit = $this->ownDeposit($depositId);
+        abort_unless(app(VoidDeposit::class)->allows($deposit), 403);
+        $this->ask('void_deposit', $deposit->id);
+    }
+
+    /** Voids the deposit the dialog is open for, with the reason typed (VoidDeposit, which checks who again). */
+    public function confirmVoidDeposit(): void
+    {
+        $depositId = $this->asked('void_deposit');
+        if ($depositId === null) {
+            return;
+        }
+        $deposit = $this->ownDeposit($depositId);
+        abort_unless(app(VoidDeposit::class)->allows($deposit), 403);
+
+        if ($this->attempt(fn () => app(VoidDeposit::class)->handle($deposit, $this->reason), fields: ['reason' => 'reason', 'deposit' => 'formError'])) {
+            $this->stopAsking();
+            session()->flash('status', __('fees.student.deposits.voided_now', ['receipt' => $deposit->receipt_no]));
+        }
+    }
+
+    /** One of this page's student's deposits (an id from the browser, so checked). */
+    private function ownDeposit(string $depositId): FeeDeposit
+    {
+        return FeeDeposit::query()->where('student_id', $this->recordId)->whereKey(Str::isUuid($depositId) ? $depositId : [])->firstOrFail();
+    }
+
     /** The statement's period, `Y-m-d` each, as typed: blank from the first row, blank to today (review M9). */
     public string $statementFrom = '';
 
@@ -362,6 +560,7 @@ class StudentFees extends Component
         if ($this->adding && ! isset($enrolmentOptions[$this->chargeEnrolment])) {
             $this->chargeEnrolment = (string) array_key_first($enrolmentOptions);
         }
+        $deposit = $this->deposit($student->id, $today);
         $heads = $this->adding ? FeeHead::query()->chargeable()->orderBy('position')->get(['id', 'name', 'basis'])->keyBy('id') : null;
 
         return view('fees::livewire.student-fees', [
@@ -383,8 +582,69 @@ class StudentFees extends Component
             'enrolmentOptions' => $enrolmentOptions,
             'headOptions' => $heads?->map(fn (FeeHead $head): string => $head->name)->all() ?? [],
             'onceHead' => $heads?->get($this->chargeHead)?->basis->isOnce() ?? false,
+            'deposit' => $deposit,
             'studentUrl' => $this->may('people.student.view') ? route('people.students.show', ['school' => $school, 'student' => $student]) : null,
         ])->title($student->fullName());
+    }
+
+    /**
+     * The security deposit's part of the page (pilot plan B2.6): whether it is shown at all (the school has a
+     * `fees.deposit` account, or the student a deposit), what the books hold, the buttons by permission, the open
+     * form's options, and the history: each deposit (its number, kind, day, method and number, amount, status, the
+     * receipt to print for one received, and Void where VoidDeposit allows it now) and each release.
+     *
+     * @return array{shown: bool, held: string, canRecord: bool, canRelease: bool, available: string, owedNow: string, methodOptions: array<string, string>, accountOptions: array<string, string>, isCheque: bool, needsReference: bool, deposits: list<array<string, mixed>>, releases: list<array<string, mixed>>, asked: array{receipt: string, amount: string}|null}
+     */
+    private function deposit(string $studentId, CarbonImmutable $today): array
+    {
+        $setUp = app(RecordOpeningDeposit::class)->isSetUp();
+        $deposits = FeeDeposit::query()->where('student_id', $studentId)->orderByDesc('received_on')->orderByDesc('id')->get();
+        $releases = FeeDepositRelease::query()->where('student_id', $studentId)->orderByDesc('requested_on')->orderByDesc('id')->get();
+        $available = DepositsHeld::available($studentId);
+        $canRecord = $setUp && $this->may(FeesPermission::DEPOSIT_RECORD);
+        $school = app(CurrentSchool::class)->require();
+        $void = app(VoidDeposit::class);
+
+        $method = PaymentMethod::tryFrom($this->depositMethod);
+        $accounts = $this->depositing ? app(DepositAccounts::class)->forMethod($method) : [];
+        if ($this->depositing && ! isset($accounts[$this->depositAccount])) {
+            $this->depositAccount = (string) array_key_first($accounts);
+        }
+        $asked = $this->asking === 'void_deposit' ? $deposits->firstWhere('id', $this->askingAbout) : null;
+
+        return [
+            'shown' => $setUp || $deposits->isNotEmpty(),
+            'held' => (DepositsHeld::perStudent([$studentId])[$studentId] ?? Money::zero())->format(),
+            'canRecord' => $canRecord,
+            'canRelease' => $canRecord && $available->isPositive(),
+            'available' => $available->format(),
+            'owedNow' => $this->releasing ? (Outstanding::owedNow([$studentId], $today)[$studentId] ?? Money::zero())->format() : '',
+            'methodOptions' => PaymentMethod::options(receivedOnly: true),
+            'accountOptions' => $accounts,
+            'isCheque' => $method === PaymentMethod::Cheque,
+            'needsReference' => $method?->needsReference() ?? false,
+            'deposits' => array_values($deposits->map(fn (FeeDeposit $row): array => [
+                'id' => $row->id,
+                'number' => $row->receipt_no,
+                'kind' => (string) __('fees.student.deposits.kind.'.$row->kind->value),
+                'date' => $row->received_on->translatedFormat(Column::DATE_FORMAT),
+                'method' => (string) __('fees.payment.method.'.$row->method->value).($row->bank_ref === null ? '' : ' · '.$row->bank_ref),
+                'amount' => $row->amount->format(),
+                'voided' => $row->voided_at !== null,
+                'printUrl' => $row->kind === DepositKind::Received ? route('fees.deposits.print', ['school' => $school, 'deposit' => $row]) : null,
+                'canVoid' => $row->voided_at === null && $void->allows($row),
+            ])->all()),
+            'releases' => array_values($releases->map(fn (FeeDepositRelease $row): array => [
+                'asked' => $row->requested_on->translatedFormat(Column::DATE_FORMAT),
+                'refund' => $row->refund_amount->format(),
+                'damages' => $row->damages_amount->format(),
+                'fees' => $row->fees_amount->format(),
+                'status' => (string) __('fees.student.deposits.release_status.'.$row->status->value),
+                'number' => $row->refund_no ?? '',
+                'reason' => $row->reason,
+            ])->all()),
+            'asked' => $asked instanceof FeeDeposit ? ['receipt' => $asked->receipt_no, 'amount' => $asked->amount->format()] : null,
+        ];
     }
 
     /**

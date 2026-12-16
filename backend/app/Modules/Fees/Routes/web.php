@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Http\PrintDepositReceipt;
 use App\Modules\Fees\Http\PrintReceipt;
 use App\Modules\Fees\Livewire\Approvals;
 use App\Modules\Fees\Livewire\Calendar;
@@ -63,6 +64,8 @@ Route::prefix('fees')->name('fees.')->middleware(['can:fees.status.view', 'modul
     Route::livewire('/payments', Payments\Index::class)->name('payments');
     Route::livewire('/payments/{payment}/receipt', Payments\Receipt::class)->name('payments.receipt');
     Route::get('/payments/{payment}/receipt/print', PrintReceipt::class)->name('payments.print');
+    // A security deposit's receipt to print (pilot plan B2.6), from the student's deposit history.
+    Route::get('/deposits/{deposit}/receipt/print', PrintDepositReceipt::class)->name('deposits.print');
 
     // Fee status (design 7.1, C12): school, class, section and student, read only, with Export. Not a facilitator's (D33).
     Route::livewire('/status', FeeStatus::class)->name('status');
@@ -96,6 +99,10 @@ Route::prefix('fees')->name('fees.')->middleware(['can:fees.refund.approve', 'mo
 // The releases of security deposits waiting (pilot plan B2.4b): the principal's (fees.deposit.approve).
 Route::prefix('fees')->name('fees.')->middleware(['can:fees.deposit.approve', 'module:fees'])->group(function (): void {
     Route::livewire('/approvals/deposits', Approvals\DepositReleases::class)->name('approvals.deposits');
+    // Every release with its status (pilot plan B2.6): the accountant's list on the principal's own route, so the
+    // principal voids a release paid on an earlier day (VoidDepositRelease, D20); the same screen as
+    // fees.refunds.deposits (ScreenPermissions::MULTI_ROUTE_SCREENS).
+    Route::livewire('/approvals/deposits/all', Refunds\DepositReleases::class)->name('approvals.deposits.all');
 });
 
 // Refunds and write-offs (design 7.1, C10b): the refunds asked for, with their status, "Mark paid" for an approved one
@@ -103,6 +110,12 @@ Route::prefix('fees')->name('fees.')->middleware(['can:fees.deposit.approve', 'm
 Route::prefix('fees')->name('fees.')->middleware(['can:fees.refund.request', 'module:fees'])->group(function (): void {
     Route::livewire('/refunds', Refunds\Index::class)->name('refunds');
     Route::livewire('/refunds/write-offs', Refunds\WriteOffs::class)->name('refunds.write-offs');
+});
+// The releases of security deposits with their status (pilot plan B2.6): Mark paid on an approved one with a refund
+// part, and Void where VoidDepositRelease allows it. The accountant's (fees.deposit.record); the principal opens the
+// same screen on fees.approvals.deposits.all.
+Route::prefix('fees')->name('fees.')->middleware(['can:fees.deposit.record', 'module:fees'])->group(function (): void {
+    Route::livewire('/refunds/deposits', Refunds\DepositReleases::class)->name('refunds.deposits');
 });
 
 // The Needs attention worklist (design 7.1, 4.3; C11): leavers to settle, re-admitted students' months to re-issue,

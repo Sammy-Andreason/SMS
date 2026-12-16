@@ -7,6 +7,8 @@ namespace App\Modules\Fees\Queries;
 use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeeDepositRelease;
+use App\Modules\People\EnrolmentStatus;
+use App\Modules\People\Models\Enrolment;
 use App\Platform\Money\Money;
 
 /**
@@ -22,21 +24,56 @@ use App\Platform\Money\Money;
  */
 final class DepositsHeld
 {
-    /** @return array<string, Money> by student id, only students holding something */
-    public static function perStudent(): array
+    /**
+     * @param  list<string>|null  $studentIds  only these students (the student's fees tab asks for one); null: all
+     * @return array<string, Money> by student id, only students holding something
+     */
+    public static function perStudent(?array $studentIds = null): array
     {
-        $held = [];
-        foreach (FeeDeposit::query()->whereNull('voided_at')->groupBy('student_id')->selectRaw('student_id, sum(amount)::bigint as held')->get() as $row) {
-            $held[$row->student_id] = self::int($row->getAttribute('held'));
+        $held = array_map(fn (array $figures): Money => $figures['received']->minusAllowingNegative($figures['released']), self::ledger($studentIds));
+
+        return array_filter($held, fn (Money $amount): bool => ! $amount->isZero());
+    }
+
+    /**
+     * Each student who holds or ever held a deposit (one not voided), with what the books took in (`received`: the
+     * deposits not voided) and gave out (`released`: the damages and fees parts of the releases approved or paid, P21
+     * and P22, and the refund part of those paid, P20, B2.5): what perStudent() holds is the one less the other. The
+     * "Security deposits held" report's rows (pilot plan B2.6).
+     *
+     * @param  list<string>|null  $studentIds  only these students; null: all
+     * @return array<string, array{received: Money, released: Money}>
+     */
+    public static function ledger(?array $studentIds = null): array
+    {
+        $rows = [];
+        $deposits = FeeDeposit::query()->whereNull('voided_at')->when($studentIds !== null, fn ($query) => $query->whereIn('student_id', $studentIds ?? []));
+        foreach ($deposits->groupBy('student_id')->selectRaw('student_id, sum(amount)::bigint as held')->get() as $row) {
+            $rows[$row->student_id] = ['received' => Money::chhetrum(self::int($row->getAttribute('held'))), 'released' => Money::zero()];
         }
         // A paid release's refund has left the books too (P20, B2.5).
-        $released = FeeDepositRelease::query()->whereIn('status', array_column(DepositReleaseStatus::posted(), 'value'))
+        $released = FeeDepositRelease::query()->whereIn('status', array_column(DepositReleaseStatus::posted(), 'value'))->when($studentIds !== null, fn ($query) => $query->whereIn('student_id', $studentIds ?? []))
             ->groupBy('student_id')->selectRaw('student_id, sum(damages_amount + fees_amount + case when status = ? then refund_amount else 0 end)::bigint as released', [DepositReleaseStatus::Paid->value])->get();
         foreach ($released as $row) {
-            $held[$row->student_id] = ($held[$row->student_id] ?? 0) - self::int($row->getAttribute('released'));
+            $rows[$row->student_id] ??= ['received' => Money::zero(), 'released' => Money::zero()];
+            $rows[$row->student_id]['released'] = Money::chhetrum(self::int($row->getAttribute('released')));
         }
 
-        return array_map(Money::chhetrum(...), array_filter($held, fn (int $chhetrum): bool => $chhetrum !== 0));
+        return $rows;
+    }
+
+    /**
+     * The students with an active enrolment and no deposit (none, or every one voided): the "no deposit yet" list of
+     * the "Security deposits held" report (pilot plan B2.6), in admission order.
+     *
+     * @return list<string> student ids
+     */
+    public static function activeWithNone(): array
+    {
+        return array_values(Enrolment::query()->where('enrolments.status', EnrolmentStatus::Active)
+            ->whereNotIn('enrolments.student_id', FeeDeposit::query()->whereNull('voided_at')->select('student_id'))
+            ->join('students', 'students.id', '=', 'enrolments.student_id')->orderBy('students.admission_no')->orderBy('students.id')
+            ->pluck('enrolments.student_id')->map(fn (mixed $id): string => is_string($id) ? $id : '')->unique()->all());
     }
 
     /** What $studentId holds that a release may still take. */

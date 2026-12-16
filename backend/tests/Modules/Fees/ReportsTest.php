@@ -3,14 +3,18 @@
 declare(strict_types=1);
 
 use App\Modules\Fees\Actions\CancelCharge;
+use App\Modules\Fees\Actions\Input\RecordDepositInput;
+use App\Modules\Fees\Actions\RecordDeposit;
 use App\Modules\Fees\Actions\RejectRefund;
 use App\Modules\Fees\Actions\RequestWriteOff;
+use App\Modules\Fees\Actions\VoidDeposit;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Actions\VoidRefund;
 use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\Livewire\Reports as ReportsScreen;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentLine;
@@ -22,6 +26,7 @@ use App\Modules\Fees\Queries\Defaulters;
 use App\Modules\Fees\RefundStatus;
 use App\Modules\Fees\ReminderOutcome;
 use App\Modules\Fees\Reports\FeeReports;
+use App\Modules\Fees\Reports\SecurityDepositsHeld;
 use App\Modules\Ledger\Contracts\AccountTotals;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
@@ -51,8 +56,10 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
+use Tests\Support\DepositReleases as DepositReleaseFixtures;
 use Tests\Support\FeeCancellations;
 use Tests\Support\FeeConcessions;
 use Tests\Support\FeeDues;
@@ -716,4 +723,58 @@ it('never names a defaulter\'s class from a void enrolment (phase C review M5)',
     $row = Defaulters::on(CarbonImmutable::parse('2026-11-15'))->sole();
 
     expect([$row->student_id, $row->class])->toBe([$pema->student_id, 'V']);
+});
+
+it('lists every student\'s deposit in "Security deposits held", with the total tied to the books and a difference of nothing', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema, 'karma' => $karma, 'dawa' => $dawa] = rpSchool();
+    $principal = FeeConcessions::userWith($school, Role::Principal);
+    ActsInSchool::signedIn($school, $accountant);
+    $deposit = fn (string $studentId, int $amount, string $ref): FeeDeposit => app(RecordDeposit::class)->handle(new RecordDepositInput((string) Str::uuid7(), $studentId, Money::ngultrum($amount), rpDay('2026-11-14'), PaymentMethod::BankTransfer, FeePayments::account(), $ref));
+    $deposit($pema->student_id, 12_500, 'BT-8001');
+    // Karma's is released in full: Nu. 10,000 back to the family and Nu. 2,500 kept for damages.
+    $deposit($karma->student_id, 12_500, 'BT-8002');
+    DepositReleaseFixtures::markPaid(DepositReleaseFixtures::approved($school, $karma->student_id, $principal, $accountant, 10_000, 2_500, 0));
+    // Dawa's was entered in error and voided: no row.
+    app(VoidDeposit::class)->handle($deposit($dawa->student_id, 5_000, 'BT-8003'), 'Entered against the wrong student');
+
+    $rows = rpRows(FeeReports::DEPOSITS_HELD);
+    // The students in admission order (the factory's numbers), then the total, the books and the difference.
+    expect(array_slice(array_column($rows, 'name'), 0, 2))->toEqualCanonicalizing(['Pema Dorji', 'Karma Dorji'])
+        ->and(array_slice(array_column($rows, 'name'), 2))->toBe([__('fees.reports.deposits_held.total'), __('fees.reports.deposits_held.books'), __('fees.reports.deposits_held.difference')])
+        ->and(array_map(rpCell(...), rpRow($rows, 'Pema Dorji')))->toMatchArray(['class' => 'V', 'received' => 'Nu. 12,500.00', 'released' => 'Nu. 0.00', 'held' => 'Nu. 12,500.00'])
+        ->and(array_map(rpCell(...), rpRow($rows, 'Karma Dorji')))->toMatchArray(['received' => 'Nu. 12,500.00', 'released' => 'Nu. 12,500.00', 'held' => 'Nu. 0.00'])
+        ->and(rpCell(rpRow($rows, __('fees.reports.deposits_held.total'))['held']))->toBe('Nu. 12,500.00')
+        ->and(rpCell(rpRow($rows, __('fees.reports.deposits_held.books'))['held']))->toBe('Nu. 12,500.00')
+        ->and(rpCell(rpRow($rows, __('fees.reports.deposits_held.difference'))['held']))->toBe('Nu. 0.00');
+
+    // On screen, for whoever sees the fee reports; no "show" choice while the school has no standard amount.
+    ActsInSchool::signedIn($school, $principal);
+    Livewire::withQueryParams(['report' => FeeReports::DEPOSITS_HELD])->test(ReportsScreen::class)->assertOk()
+        ->assertSee(__('fees.reports.deposits_held.title'))->assertSee('Pema Dorji')->assertSee('Nu. 12,500.00')->assertSet('show', 'held')
+        ->assertDontSeeHtml('wire:model.live="show"');
+});
+
+it('lists the students with no deposit yet while the school has a standard amount, and offers no such choice otherwise', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema] = rpSchool();
+    app(RecordDeposit::class)->handle(new RecordDepositInput((string) Str::uuid7(), $pema->student_id, Money::ngultrum(12_500), rpDay('2026-11-14'), PaymentMethod::BankTransfer, FeePayments::account(), 'BT-8001'));
+
+    // No standard amount: "none" is not a choice, and asking for it gives the deposits held.
+    expect(SecurityDepositsHeld::choices())->toBe([SecurityDepositsHeld::HELD])
+        ->and(array_column(rpRows(FeeReports::DEPOSITS_HELD, ['show' => 'none']), 'name'))->toContain('Pema Dorji')
+        ->and(FeeReports::resolve(FeeReports::DEPOSITS_HELD, ['show' => 'none']))->toBe(['show' => 'held']);
+
+    ActsInSchool::signedIn($school, FeeConcessions::userWith($school, Role::Principal));
+    app(SaveSetting::class)->handle('fees.deposit.amount', 12_500_00);
+    ActsInSchool::signedIn($school, $accountant);
+
+    $rows = rpRows(FeeReports::DEPOSITS_HELD, ['show' => 'none']);
+    expect(array_slice(array_column($rows, 'name'), 0, 2))->toEqualCanonicalizing(['Karma Dorji', 'Dawa Dorji'])
+        ->and(array_column($rows, 'name')[2])->toBe(__('fees.reports.total'))
+        ->and(rpRow($rows, 'Dawa Dorji'))->not->toHaveKey('held')
+        ->and(array_map(rpCell(...), rpRow($rows, 'Dawa Dorji')))->toMatchArray(['class' => 'V', 'expected' => 'Nu. 12,500.00'])
+        ->and(array_map(rpCell(...), rpRow($rows, __('fees.reports.total'))))->toMatchArray(['admission_no' => '2', 'expected' => 'Nu. 25,000.00']);
+
+    Livewire::withQueryParams(['report' => FeeReports::DEPOSITS_HELD, 'show' => 'none'])->test(ReportsScreen::class)->assertOk()
+        ->assertSeeHtml('wire:model.live="show"')->assertSee(__('fees.reports.deposits_held.show.none'))->assertSee('Karma Dorji')->assertDontSee('Pema Dorji')
+        ->call('export', 'xlsx')->assertOk();
 });

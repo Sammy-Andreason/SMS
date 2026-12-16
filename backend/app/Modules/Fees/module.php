@@ -16,6 +16,7 @@ use App\Modules\Fees\Reports\FeeStatusReport;
 use App\Modules\Fees\Reports\OutstandingAsOf;
 use App\Modules\Fees\Reports\OutstandingByClass;
 use App\Modules\Fees\Reports\ReceiptRegister;
+use App\Modules\Fees\Reports\SecurityDepositsHeld;
 use App\Modules\Fees\Reports\VoidedReceipts;
 use App\Modules\Fees\Support\AttentionHomeCard;
 use App\Modules\Fees\Support\FeesReady;
@@ -152,7 +153,7 @@ return [
     'reports' => [
         FeeStatusReport::class, DailyCollection::class, CollectionsByPeriod::class, OutstandingByClass::class, Defaulters::class,
         ConcessionsRefundsWriteOffs::class, VoidedReceipts::class, ReceiptRegister::class, FeeIncomeTiedToLedger::class,
-        OutstandingAsOf::class,
+        OutstandingAsOf::class, SecurityDepositsHeld::class,
     ],
     // The money settings page links the reminder schedule, which has its own screen and checks (E1 review I2).
     'settingsLinks' => [

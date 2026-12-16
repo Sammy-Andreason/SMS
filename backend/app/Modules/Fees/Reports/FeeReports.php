@@ -34,10 +34,12 @@ final class FeeReports
 
     public const string OUTSTANDING_AS_OF = 'fees.outstanding_as_of';
 
+    public const string DEPOSITS_HELD = 'fees.deposits_held';
+
     /** @var list<string> */
     public const array KEYS = [
         self::DAILY_COLLECTION, self::COLLECTIONS, self::OUTSTANDING_BY_CLASS, self::DEFAULTERS,
-        self::ADJUSTMENTS, self::VOIDED_RECEIPTS, self::RECEIPT_REGISTER, self::INCOME, self::OUTSTANDING_AS_OF,
+        self::ADJUSTMENTS, self::VOIDED_RECEIPTS, self::RECEIPT_REGISTER, self::INCOME, self::OUTSTANDING_AS_OF, self::DEPOSITS_HELD,
     ];
 
     /** The params each report reads (the screen's filters; nothing else is passed to an export). */
@@ -51,6 +53,7 @@ final class FeeReports
         self::RECEIPT_REGISTER => ['year'],
         self::INCOME => ['from', 'to'],
         self::OUTSTANDING_AS_OF => ['day'],
+        self::DEPOSITS_HELD => ['show'],
     ];
 
     /**
@@ -78,6 +81,9 @@ final class FeeReports
         }
         if (in_array('year', $names, true)) {
             $resolved['year'] = (string) ReceiptRegister::year($params);
+        }
+        if (in_array('show', $names, true)) {
+            $resolved['show'] = SecurityDepositsHeld::show($params);
         }
 
         return $resolved;

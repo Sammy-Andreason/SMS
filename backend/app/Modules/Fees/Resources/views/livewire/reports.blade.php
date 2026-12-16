@@ -44,6 +44,16 @@
                         </select>
                     </label>
                 @endif
+                @if (in_array('show', $params, true) && count($shows) > 1)
+                    {{-- "Students with no deposit yet" only while the school has a standard amount (pilot plan B2.6). --}}
+                    <label class="ui-label">{{ __('fees.reports.deposits_held.show') }}
+                        <select class="ui-input" wire:model.live="show">
+                            @foreach ($shows as $value => $label)
+                                <option value="{{ $value }}">{{ $label }}</option>
+                            @endforeach
+                        </select>
+                    </label>
+                @endif
                 @if (in_array('year', $params, true))
                     <label class="ui-label">{{ __('fees.reports.param.year') }}
                         <select class="ui-input" wire:model.live="year">

@@ -6,16 +6,22 @@ namespace Database\Seeders;
 
 use App\Modules\Fees\Actions\AddAdHocCharge;
 use App\Modules\Fees\Actions\ApproveConcession;
+use App\Modules\Fees\Actions\ApproveDepositRelease;
 use App\Modules\Fees\Actions\ArchiveFeeHead;
 use App\Modules\Fees\Actions\CreateFeeCalendar;
 use App\Modules\Fees\Actions\GenerateDues;
 use App\Modules\Fees\Actions\Input\PaymentLineInput;
+use App\Modules\Fees\Actions\Input\RecordDepositInput;
 use App\Modules\Fees\Actions\Input\RecordPaymentInput;
+use App\Modules\Fees\Actions\MarkDepositReleasePaid;
 use App\Modules\Fees\Actions\ProposeConcession;
 use App\Modules\Fees\Actions\PublishSchedule;
+use App\Modules\Fees\Actions\RecordDeposit;
 use App\Modules\Fees\Actions\RecordOpeningArrears;
 use App\Modules\Fees\Actions\RecordOpeningCredit;
+use App\Modules\Fees\Actions\RecordOpeningDeposit;
 use App\Modules\Fees\Actions\RecordPayment;
+use App\Modules\Fees\Actions\RequestDepositRelease;
 use App\Modules\Fees\Actions\SaveFeeHead;
 use App\Modules\Fees\Actions\SetPlanForMany;
 use App\Modules\Fees\Actions\SwitchFeesOn;
@@ -23,12 +29,15 @@ use App\Modules\Fees\ConcessionMethod;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Models\FeeConcession;
 use App\Modules\Fees\Models\FeeConcessionType;
+use App\Modules\Fees\Models\FeeDeposit;
+use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\DuesContext;
 use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Fees\RefundMethod;
 use App\Modules\Ledger\Actions\ArchiveAccount;
 use App\Modules\Ledger\Actions\CompleteBooksSetup;
 use App\Modules\Ledger\BudgetStatus;
@@ -54,6 +63,7 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Identity\Models\UserIdentifier;
 use App\Platform\Money\Money;
 use App\Platform\Owner\Actions\CreateSchool;
+use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
@@ -150,6 +160,16 @@ class DemoSeeder extends Seeder
     private const int ENRICHMENT_JOINER = 16;
 
     private const int STUDENTS = 20;
+
+    /** The school's standard security deposit, in ngultrum (pilot plan B2.6). */
+    public const int DEPOSIT = 12_500;
+
+    /** The students (by admission order) whose deposit is received today, those whose came from the old books, and the leaver whose is released. */
+    private const array DEPOSITS_RECEIVED = [1, 3, 5];
+
+    private const array DEPOSITS_OPENING = [7, 8];
+
+    private const int DEPOSIT_LEAVER = 17;
 
     /** Students (by index) who share their guardian with the next index: two sibling pairs. */
     private const array SIBLING_FIRSTS = [0, 2];
@@ -386,8 +406,39 @@ class DemoSeeder extends Seeder
         [$sibling] = self::SIBLING_FIRSTS;
         $pay(PaymentMethod::Mbob, $bank, 'MB-DEMO-1002', [[$sibling, Money::ngultrum(12_500)], [$sibling + 1, Money::ngultrum(12_500)]]);
         $this->enrichment($enrolments[self::ENRICHMENT_JOINER], $owed, $today, $bank, $enrichment, $pay);
+        $this->deposits($school, $enrolments, $today, $bank, $accountant, $principal);
         // Everything owed and Nu. 4,000 more: held in advance. Written last: it marks the seed finished (seeded()).
         $pay(PaymentMethod::Mpay, $bank, self::LAST_PAYMENT_REF, [[15, ($owed[$enrolments[15]->student_id] ?? Money::zero())->plus(Money::ngultrum(4_000))]]);
+    }
+
+    /**
+     * The security deposits (pilot plan B2.6): the school's standard Nu. 12,500, set by the principal; deposits
+     * received today by mBoB into the school's account for some students, and brought from the old books for those
+     * who held one before the switch-over; and one leaving student's deposit released, Nu. 10,000 back to the family
+     * and Nu. 2,500 kept for damages, asked by the accountant, approved by the principal and paid by transfer today.
+     *
+     * @param  array<int, Enrolment>  $enrolments  in admission order
+     */
+    private function deposits(School $school, array $enrolments, CarbonImmutable $today, string $bank, User $accountant, User $principal): void
+    {
+        $this->as($school, $principal, fn () => app(SaveSetting::class)->handle('fees.deposit.amount', self::DEPOSIT * 100));
+        $this->actAs($school, $accountant);
+        $amount = Money::ngultrum(self::DEPOSIT);
+        $receive = fn (int $index, string $ref): FeeDeposit => app(RecordDeposit::class)->handle(new RecordDepositInput(
+            (string) Str::uuid7(), $enrolments[$index]->student_id, $amount, $today, PaymentMethod::Mbob, $bank, $ref));
+        foreach (self::DEPOSITS_RECEIVED as $i => $index) {
+            $receive($index, sprintf('MB-DEMO-30%02d', $i + 1));
+        }
+        foreach (self::DEPOSITS_OPENING as $index) {
+            app(RecordOpeningDeposit::class)->handle($enrolments[$index]->student_id, $amount, $enrolments[$index]->id);
+        }
+
+        $receive(self::DEPOSIT_LEAVER, 'MB-DEMO-3099');
+        $release = app(RequestDepositRelease::class)->handle($enrolments[self::DEPOSIT_LEAVER]->student_id, Money::ngultrum(10_000), Money::ngultrum(2_500), Money::zero(),
+            'Leaving at the end of the year; a broken desk kept from the deposit');
+        $this->as($school, $principal, fn (): FeeDepositRelease => app(ApproveDepositRelease::class)->handle($release));
+        $this->actAs($school, $accountant);
+        app(MarkDepositReleasePaid::class)->handle($release->refresh(), RefundMethod::BankTransfer, $bank, 'TR-DEMO-4001', $today);
     }
 
     /**

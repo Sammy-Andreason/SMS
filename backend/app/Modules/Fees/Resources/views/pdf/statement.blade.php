@@ -46,4 +46,8 @@
             <tr><td><strong>{{ __('fees.statement.difference') }}</strong></td><td class="num" @if (! $ties) style="color: #b91c1c;" @endif><strong>{{ $difference }}</strong></td></tr>
         </tbody>
     </table>
+    @if ($deposit !== null)
+        {{-- Outside the balance: the deposit is never fees owed or advance (R26, pilot plan B2.6). --}}
+        <p>{{ $deposit }}</p>
+    @endif
 @endsection

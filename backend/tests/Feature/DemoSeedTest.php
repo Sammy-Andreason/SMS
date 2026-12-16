@@ -5,17 +5,23 @@ declare(strict_types=1);
 use App\Modules\Banking\Actions\RunMatcher;
 use App\Modules\Banking\Jobs\MatchBankLinesJob;
 use App\Modules\Fees\AdjustmentKind;
+use App\Modules\Fees\DepositKind;
+use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\Ledger\FeesSubledgerChecks;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeConcession;
+use App\Modules\Fees\Models\FeeDeposit;
+use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Posting\ChargeIssued;
+use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\Posting\PaymentRecorded;
+use App\Modules\Fees\Queries\DepositsHeld;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\RefundStatus;
 use App\Modules\Ledger\Contracts\PartyBalances;
@@ -85,8 +91,9 @@ function demoFormatted(array $money): array
 }
 
 /**
- * In the current school (the pilot): receivable and advance per student in the books equal what Fees says, and
- * both of Fees' subledger checks find nothing.
+ * In the current school (the pilot): receivable, advance and security deposits per student in the books equal what
+ * Fees says, and each of Fees' subledger checks finds nothing ("ties receivable, advance and deposits per student to
+ * the books at nothing in the seeded pilot", pilot plan B2.6).
  */
 function demoTies(): void
 {
@@ -100,8 +107,15 @@ function demoTies(): void
     ksort($outstanding);
     ksort($held);
 
+    // The security deposits too (pilot plan B2.6): what each student's deposit holds in the books is what Fees says.
+    $deposits = $books(DepositReceived::HELD);
+    $depositsHeld = demoFormatted(DepositsHeld::perStudent());
+    ksort($deposits);
+    ksort($depositsHeld);
+
     expect($receivable)->not->toBe([])->toBe($outstanding)
         ->and($advance)->toBe($held)
+        ->and($deposits)->not->toBe([])->toBe($depositsHeld)
         ->and(array_map(fn (SubledgerCheck $check): array => $check->run(), app(FeesSubledgerChecks::class)->checks()))->toBe([[], [], []]);
 }
 
@@ -226,6 +240,35 @@ function demoMoneySide(School $pilot, School $second): void
 }
 
 /**
+ * "Seeds the standard deposit of Nu. 12,500, deposits for some students each with a DEP number, and one release of a
+ * leaver approved and paid" (pilot plan B2.6): three received today and the leaver's, each with its DEP- number, two
+ * brought from the old books, and the leaver's released, Nu. 10,000 paid back by transfer under an RF- number and
+ * Nu. 2,500 kept for damages, which is income of the school.
+ */
+function demoDeposits(School $pilot): void
+{
+    inSchool($pilot, function (): void {
+        $deposits = FeeDeposit::query()->orderBy('receipt_no')->get();
+        $received = $deposits->where('kind', DepositKind::Received);
+        $release = FeeDepositRelease::query()->sole();
+        $owed = fn (string $code): mixed => dbRow('select coalesce(sum(l.credit_amount - l.debit_amount), 0)::bigint as owed from journal_lines l join ledger_accounts a on a.id = l.account_id where a.code = ?', [$code])['owed'] ?? null;
+
+        expect(app(Settings::class)->moneyOrNull('fees.deposit.amount')?->format())->toBe('Nu. 12,500.00')
+            ->and($received->pluck('receipt_no')->values()->all())->toBe(['DEP-2026-000001', 'DEP-2026-000002', 'DEP-2026-000003', 'DEP-2026-000004'])
+            ->and($deposits->where('kind', DepositKind::Opening)->count())->toBe(2)
+            ->and($deposits->map(fn (FeeDeposit $deposit): string => $deposit->amount->format())->unique()->values()->all())->toBe(['Nu. 12,500.00'])
+            ->and($deposits->whereNotNull('voided_at')->count())->toBe(0)
+            ->and([$release->status, $release->refund_amount->format(), $release->damages_amount->format(), $release->fees_amount->format()])->toBe([DepositReleaseStatus::Paid, 'Nu. 10,000.00', 'Nu. 2,500.00', 'Nu. 0.00'])
+            ->and($release->refund_no)->toStartWith('RF-')
+            ->and($release->submitted_by_user_id)->not->toBe($release->decided_by_user_id)
+            // Five held in full, the leaver's released in full: Nu. 62,500 in the books, student by student.
+            ->and(array_values(demoFormatted(DepositsHeld::perStudent())))->toBe(array_fill(0, 5, 'Nu. 12,500.00'))
+            ->and($owed('2400'))->toBe(62_500_00)
+            ->and($owed('4295'))->toBe(2_500_00);
+    });
+}
+
+/**
  * The accounts the pilot's chart carries beyond the standard one: the expense headings the pilot school's accountant
  * sent on 15 December 2026 (her sections A to D and F) and, as fixed assets, her capital items (section E), as her
  * second answers of that evening left them.
@@ -341,9 +384,9 @@ function demoPilotRules(School $pilot, School $second): void
             // Her second answers: the deposits students gave are held to be refunded, the loan is from YDF, and 70% of
             // the enrichment program's fees goes to its facilitators.
             ->and($names(['2400', '2500', '5020', '5110', '5140', '5220']))->toBe(['2400' => 'Security deposits held', '2500' => 'Loan from YDF', '5020' => 'Allowances (travel and DSA)', '5110' => 'Text books', '5140' => 'Enrichment facilitator payments', '5220' => 'Utilities'])
-            // The loan is owed from the first day of the books (an invented figure). The security deposits hold nothing:
-            // they are to be kept student by student, and a lump figure with no student would stand in the way.
-            ->and($owed('2400'))->toBe(0)
+            // The loan is owed from the first day of the books (an invented figure). The security deposits are kept
+            // student by student, never as a lump figure with no student: the seed's own (demoDeposits()).
+            ->and($owed('2400'))->toBe(62_500_00)
             ->and($owed('2500'))->toBe(600_000_00)
             // The standard 65 and the second bank, less the four archived (hostel and mess, and rent: the school pays
             // none), and her 19 (18 accounts, 1 group).
@@ -434,6 +477,7 @@ it('the seeded demo: two usable schools, the pilot\'s money side tied and nothin
 
     demoUsableSchools($pilot, $second);
     demoMoneySide($pilot, $second);
+    demoDeposits($pilot);
     demoPilotRules($pilot, $second);
     demoDefinersAndRls();
     demoSeedsOnce();

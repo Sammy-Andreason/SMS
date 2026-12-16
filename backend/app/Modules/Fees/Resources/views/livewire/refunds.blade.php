@@ -7,9 +7,11 @@
 <div class="flex flex-col gap-5">
     <x-ui::setup-list :eyebrow="__('fees.refunds.eyebrow')" :title="__('fees.refunds.title')" :subtitle="__('fees.refunds.intro')" :table="$table">
         <x-slot:tabs>
-            <x-ui::tabs :tabs="['refunds', 'write_offs']" :current="$tab" :label="__('fees.refunds.tabs.label')"
-                :labels="['refunds' => __('fees.refunds.refunds'), 'write_offs' => __('fees.refunds.write_offs')]"
-                :urls="['refunds' => route('fees.refunds', ['school' => $school]), 'write_offs' => route('fees.refunds.write-offs', ['school' => $school])]" />
+            {{-- The Deposit releases tab only for one who may open it (fees.deposit.record, pilot plan B2.6). --}}
+            @php($deposits = auth()->user()?->can(\App\Modules\Fees\FeesPermission::DEPOSIT_RECORD) ?? false)
+            <x-ui::tabs :tabs="$deposits ? ['refunds', 'write_offs', 'deposits'] : ['refunds', 'write_offs']" :current="$tab" :label="__('fees.refunds.tabs.label')"
+                :labels="['refunds' => __('fees.refunds.refunds'), 'write_offs' => __('fees.refunds.write_offs'), 'deposits' => __('fees.refunds.deposits')]"
+                :urls="['refunds' => route('fees.refunds', ['school' => $school]), 'write_offs' => route('fees.refunds.write-offs', ['school' => $school]), 'deposits' => route('fees.refunds.deposits', ['school' => $school])]" />
         </x-slot:tabs>
     </x-ui::setup-list>
 
