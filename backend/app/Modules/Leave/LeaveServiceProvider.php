@@ -8,6 +8,7 @@ use App\Modules\Leave\Ledger\LeaveLedgerWriter;
 use App\Modules\Leave\Models\LeavePolicyVersion;
 use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\Leave\Models\LeaveType;
+use App\Modules\Leave\Models\StaffAttendanceDay;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Database\Events\TransactionRolledBack;
@@ -31,6 +32,7 @@ class LeaveServiceProvider extends ServiceProvider
             'leave.type' => LeaveType::class,
             'leave.policy_version' => LeavePolicyVersion::class,
             'leave.request' => LeaveRequest::class,
+            'leave.staff_day' => StaffAttendanceDay::class,
         ]);
 
         // The ledger writer's remembered staff row locks follow the transactions that hold them (LeaveLedgerWriter).

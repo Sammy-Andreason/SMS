@@ -12,7 +12,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 /**
  * An API error, thrown anywhere and rendered as `application/problem+json` (RFC 9457):
  * `{"type": "about:blank", "title", "status", "code", "detail", "errors"?}` plus any extra members.
- * `code` must be one of ProblemCodes; `detail` is its translation.
+ * `code` must be one of ProblemCodes; `detail` is its translation, its `:placeholders` filled from $replace.
  */
 final class Problem extends HttpException
 {
@@ -20,6 +20,7 @@ final class Problem extends HttpException
      * @param  array<string, list<string>>|null  $errors  field => messages, for validation.failed
      * @param  array<string, mixed>  $extra  additional members (e.g. min_version)
      * @param  array<string, string>  $headers
+     * @param  array<string, string>  $replace  the detail's placeholders (`:date`), nothing another family may not see
      */
     public function __construct(
         int $status,
@@ -27,6 +28,7 @@ final class Problem extends HttpException
         public readonly ?array $errors = null,
         public readonly array $extra = [],
         array $headers = [],
+        public readonly array $replace = [],
     ) {
         if (! in_array($problemCode, ProblemCodes::ALL, true)) {
             throw new LogicException("[{$problemCode}] is not listed in ProblemCodes.");
@@ -44,7 +46,7 @@ final class Problem extends HttpException
             'title' => Response::$statusTexts[$status] ?? 'Error',
             'status' => $status,
             'code' => $this->problemCode,
-            'detail' => __($this->problemCode),
+            'detail' => __($this->problemCode, $this->replace),
         ];
 
         if ($this->errors !== null) {

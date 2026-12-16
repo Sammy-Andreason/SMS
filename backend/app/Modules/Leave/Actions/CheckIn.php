@@ -1,0 +1,75 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Leave\Actions;
+
+use App\Modules\Leave\LeavePermission;
+use App\Modules\Leave\Models\StaffAttendanceDay;
+use App\Modules\Leave\StaffDaySource;
+use App\Modules\Leave\StaffDayStatus;
+use App\Modules\People\Models\Staff;
+use App\Modules\School\Contracts\SchoolCalendar;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Http\Problem;
+use App\Platform\Http\ProblemCodes;
+use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\SchoolClock;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * The signed-in staff member checks in for today from the app (plan L3, T33), at the server's time, on a school day
+ * only. With no row yet the day becomes present; a day already present is answered as it is (a second tap is the
+ * same day, so no Idempotency-Key); a leave mark written by an approval becomes present (they came in after all); a
+ * mark the office wrote, absent or leave, refuses until the office changes it.
+ *
+ * Every writer of a person's day holds their `staff` row FOR UPDATE first (as the leave ledger does), so two taps, or
+ * a tap and the office's mark, run one after the other and never meet the unique key.
+ */
+final readonly class CheckIn
+{
+    public function __construct(private CurrentSchool $current, private SchoolClock $clock, private SchoolCalendar $calendar) {}
+
+    /**
+     * @throws Problem 403 leave.not_staff when the caller has no staff record here (a parent, support)
+     * @throws Problem 422 staff_attendance.not_a_school_day
+     * @throws Problem 409 staff_attendance.already_marked
+     */
+    public function handle(): StaffAttendanceDay
+    {
+        $this->current->require();
+        // Who is asking comes first: someone with no staff record is told so, whatever they hold.
+        $access = AccessContext::requireUser();
+        $staffId = $access->staffId ?? throw new Problem(403, ProblemCodes::LEAVE_NOT_STAFF);
+        if (! $access->can(LeavePermission::CHECK_IN)) {
+            throw new AuthorizationException;
+        }
+
+        $today = $this->clock->today();
+        if (! $this->calendar->isSchoolDay($today)) {
+            throw new Problem(422, ProblemCodes::STAFF_ATTENDANCE_NOT_A_SCHOOL_DAY);
+        }
+
+        return DB::transaction(function () use ($staffId, $today): StaffAttendanceDay {
+            Staff::query()->whereKey($staffId)->lockForUpdate()->firstOrFail();
+
+            $day = StaffAttendanceDay::query()->where('staff_id', $staffId)->where('date', $today->toDateString())->first();
+            $checkedIn = ['status' => StaffDayStatus::Present, 'source' => StaffDaySource::CheckIn, 'checked_in_at' => $this->clock->now(), 'marked_by_user_id' => null];
+
+            if ($day === null) {
+                return StaffAttendanceDay::query()->create(['staff_id' => $staffId, 'date' => $today->toDateString(), ...$checkedIn]);
+            }
+            if ($day->status === StaffDayStatus::Present) {
+                return $day;
+            }
+            if ($day->status === StaffDayStatus::Leave && $day->source === StaffDaySource::LeaveApproval) {
+                $day->update($checkedIn);
+
+                return $day;
+            }
+
+            throw new Problem(409, ProblemCodes::STAFF_ATTENDANCE_ALREADY_MARKED, replace: ['mark' => __('staff_attendance.mark.'.$day->status->value)]);
+        });
+    }
+}
