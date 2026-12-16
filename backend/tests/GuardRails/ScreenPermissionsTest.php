@@ -585,13 +585,13 @@ it('refuses the staff attendance to every role without staff.attendance.view, an
         ActsInSchool::signedIn($a, $admin);
         $page = Livewire::test(StaffAttendance::class)->assertOk();
         ActsInSchool::signedIn($a, $user);
-        $page->call('mark', $staff->id, 'present')->assertForbidden();
+        $page->call('mark', $staff->id, 'present', 'not_marked')->assertForbidden();
         ActsInSchool::none();
     }
 
     foreach ($viewers as $viewer) {
         ActsInSchool::signedIn($a, $viewer);
-        Livewire::test(StaffAttendance::class)->assertOk()->call('mark', $staff->id, 'absent')->assertForbidden();
+        Livewire::test(StaffAttendance::class)->assertOk()->call('mark', $staff->id, 'absent', 'not_marked')->assertForbidden();
         ActsInSchool::none();
     }
 

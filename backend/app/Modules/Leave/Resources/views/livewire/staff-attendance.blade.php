@@ -32,8 +32,8 @@
                             </div>
                             @if ($mayMark)
                                 <div class="flex gap-2" role="group" aria-label="{{ __('staff_attendance.board.mark_who', ['name' => $row['name']]) }}">
-                                    @foreach ($row['marks'] as $status)
-                                        <button type="button" class="ui-btn" wire:click="mark('{{ $row['id'] }}', '{{ $status }}', '{{ $group['key'] }}')" @if ($group['key'] === $status) aria-pressed="true" @endif>{{ __('staff_attendance.board.mark.'.$status) }}</button>
+                                    @foreach (array_intersect_key(['present' => __('staff_attendance.board.mark.present'), 'absent' => __('staff_attendance.board.mark.absent'), 'leave' => __('staff_attendance.board.mark.leave')], array_flip($row['marks'])) as $status => $label)
+                                        <button type="button" class="ui-btn" wire:click="mark('{{ $row['id'] }}', '{{ $status }}', '{{ $group['key'] }}')" @if ($group['key'] === $status) aria-pressed="true" @endif>{{ $label }}</button>
                                     @endforeach
                                 </div>
                             @endif
