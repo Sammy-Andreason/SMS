@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Leave\Jobs;
 
 use App\Modules\Leave\Ledger\OpenLeaveYear;
-use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\Leave\Queries\LeavePolicies;
 use App\Modules\Leave\Support\StartingLeaveTypes;
 use App\Platform\Tenancy\Jobs\SchoolJob;
@@ -26,7 +25,7 @@ final class OpenLeaveYears extends SchoolJob
     {
         $types->seedIfNone();
 
-        if (! LeaveYearOpening::query()->exists()) {
+        if (! $policies->everOpened()) {
             return;
         }
 

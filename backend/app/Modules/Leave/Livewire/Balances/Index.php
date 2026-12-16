@@ -7,11 +7,11 @@ namespace App\Modules\Leave\Livewire\Balances;
 use App\Modules\Leave\Actions\GrantLeaveYear;
 use App\Modules\Leave\LeavePermission;
 use App\Modules\Leave\Models\LeaveType;
-use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\Leave\Queries\LeaveBalance;
 use App\Modules\Leave\Queries\LeaveBalances;
 use App\Modules\Leave\Queries\LeavePolicies;
 use App\Modules\Leave\Support\LeaveDays;
+use App\Modules\Leave\Support\LeaveYear;
 use App\Modules\People\Models\Staff;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\AsksToConfirm;
@@ -126,9 +126,9 @@ class Index extends Component
 
         return view('leave::livewire.balances', [
             'table' => $table,
-            'years' => array_combine(array_map('strval', $this->years()), array_map('strval', $this->years())),
+            'years' => LeaveYear::options(app(LeavePolicies::class)->shownYears()),
             'mayGrant' => $this->may(LeavePermission::TYPES_MANAGE),
-            'neverGranted' => ! LeaveYearOpening::query()->exists(),
+            'neverGranted' => ! app(LeavePolicies::class)->everOpened(),
             'currentYear' => app(LeavePolicies::class)->currentYear(),
         ])->title(__('leave.balances.title'));
     }
@@ -136,19 +136,9 @@ class Index extends Component
     /** The year shown: the one chosen when it is offered, else the current leave year. */
     private function shownYear(): int
     {
-        $years = $this->years();
+        $policies = app(LeavePolicies::class);
 
-        return in_array((int) $this->year, $years, true) && preg_match('/^\d{4}$/', $this->year) === 1 ? (int) $this->year : app(LeavePolicies::class)->currentYear();
-    }
-
-    /** @return list<int> the current leave year and every year opened before, newest first */
-    private function years(): array
-    {
-        $opened = LeaveYearOpening::query()->distinct()->get(['leave_year'])->map(fn (LeaveYearOpening $opening): int => $opening->leave_year)->all();
-        $years = array_values(array_unique([app(LeavePolicies::class)->currentYear(), ...$opened]));
-        rsort($years);
-
-        return $years;
+        return preg_match('/^\d{4}$/', $this->year) === 1 && in_array((int) $this->year, $policies->shownYears(), true) ? (int) $this->year : $policies->currentYear();
     }
 
     /** @return list<LeaveType> */

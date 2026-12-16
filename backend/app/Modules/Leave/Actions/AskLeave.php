@@ -9,7 +9,6 @@ use App\Modules\Leave\LeaveRequestStatus;
 use App\Modules\Leave\Ledger\LeaveLedgerWriter;
 use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\Leave\Models\LeaveType;
-use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\Leave\Queries\LeaveBalances;
 use App\Modules\Leave\Queries\LeaveDeciders;
 use App\Modules\Leave\Queries\LeavePolicies;
@@ -183,8 +182,7 @@ final readonly class AskLeave
         if ($year < $current || $year > $current + 1 || $this->policies->isClosedFor($staff->id, $type->id, $year)) {
             throw new Problem(422, ProblemCodes::LEAVE_REQUEST_OUTSIDE_LEAVE_YEAR);
         }
-        $opened = LeaveYearOpening::query()->where('staff_id', $staff->id)->where('leave_type_id', $type->id)->where('leave_year', $year)->exists();
-        if (! $opened) {
+        if (! $this->policies->isOpenedFor($staff->id, $type->id, $year)) {
             throw $this->notOpen($staff, $year, $startMonth);
         }
         if ((int) $first->diffInDays($last) + 1 > self::MAX_SPAN_DAYS) {
@@ -256,7 +254,7 @@ final readonly class AskLeave
      */
     private function notOpen(Staff $staff, int $year, int $startMonth): Problem
     {
-        if (! LeaveYearOpening::query()->exists()) {
+        if (! $this->policies->everOpened()) {
             return new Problem(409, ProblemCodes::LEAVE_REQUEST_YEAR_NOT_OPEN, replace: ['detail' => (string) __('leave.request.year_not_open.not_set_up')]);
         }
 

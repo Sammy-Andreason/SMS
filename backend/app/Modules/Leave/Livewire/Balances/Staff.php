@@ -8,11 +8,11 @@ use App\Modules\Leave\Actions\AdjustLeaveBalance;
 use App\Modules\Leave\LeavePermission;
 use App\Modules\Leave\Models\LeaveLedgerLine;
 use App\Modules\Leave\Models\LeaveType;
-use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\Leave\Queries\LeaveBalance;
 use App\Modules\Leave\Queries\LeaveBalances;
 use App\Modules\Leave\Queries\LeavePolicies;
 use App\Modules\Leave\Support\LeaveDays;
+use App\Modules\Leave\Support\LeaveYear;
 use App\Modules\People\Models\Staff as StaffMember;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
@@ -120,7 +120,7 @@ class Staff extends Component
         return view('leave::livewire.staff-balances', [
             'staff' => $staff,
             'sections' => $sections,
-            'years' => array_combine(array_map('strval', $this->years()), array_map('strval', $this->years())),
+            'years' => LeaveYear::options(app(LeavePolicies::class)->shownYears($this->staffId)),
             'mayAdjust' => $mayAdjust,
             'currentYear' => $currentYear,
             'adjustTypes' => $mayAdjust ? LeaveType::query()->whereNull('archived_at')->orderBy('position')->orderBy('name')->pluck('name', 'id')->all() : [],
@@ -133,20 +133,12 @@ class Staff extends Component
         return $this->loaded ??= StaffMember::query()->whereKey($this->staffId)->firstOrFail();
     }
 
-    /** The year shown: the one chosen when it is offered, else the current leave year. */
+    /** The year shown: the one chosen when it is offered for this person, else the current leave year. */
     private function shownYear(): int
     {
-        return preg_match('/^\d{4}$/', $this->year) === 1 && in_array((int) $this->year, $this->years(), true) ? (int) $this->year : app(LeavePolicies::class)->currentYear();
-    }
+        $policies = app(LeavePolicies::class);
 
-    /** @return list<int> the current leave year and every year opened for this person, newest first */
-    private function years(): array
-    {
-        $opened = LeaveYearOpening::query()->where('staff_id', $this->staffId)->distinct()->get(['leave_year'])->map(fn (LeaveYearOpening $opening): int => $opening->leave_year)->all();
-        $years = array_values(array_unique([app(LeavePolicies::class)->currentYear(), ...$opened]));
-        rsort($years);
-
-        return $years;
+        return preg_match('/^\d{4}$/', $this->year) === 1 && in_array((int) $this->year, $policies->shownYears($this->staffId), true) ? (int) $this->year : $policies->currentYear();
     }
 
     /** @return list<array{string, string}> each part's label and days, in the order they add up */

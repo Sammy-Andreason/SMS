@@ -87,7 +87,7 @@ final readonly class OpenLeaveYear
         // stays as it is.
         $free = 0.0;
         $carried = 0.0;
-        if (LeaveYearOpening::query()->where('staff_id', $staff->id)->where('leave_type_id', $type->id)->where('leave_year', $year - 1)->exists()) {
+        if ($this->policies->isOpenedFor($staff->id, $type->id, $year - 1)) {
             $before = $this->balances->one($staff->id, $type->id, $year - 1);
             $free = max(0.0, $before->balance - $before->waiting);
             $carried = $policy->carries_forward ? min($free, $policy->carry_forward_cap ?? $free) : 0.0;

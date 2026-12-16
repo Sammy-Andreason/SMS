@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Leave\Actions;
 
 use App\Modules\Leave\LeavePermission;
-use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\Leave\Queries\LeavePolicies;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Http\FieldError;
@@ -19,7 +18,7 @@ use App\Platform\Tenancy\CurrentSchool;
  */
 final readonly class SaveLeaveYearStart
 {
-    public function __construct(private CurrentSchool $current, private SaveSetting $save) {}
+    public function __construct(private CurrentSchool $current, private SaveSetting $save, private LeavePolicies $policies) {}
 
     public function handle(int $month): void
     {
@@ -27,7 +26,7 @@ final readonly class SaveLeaveYearStart
         AccessContext::require(LeavePermission::TYPES_MANAGE);
 
         // Every opening was made on the leave year as it then started; moving the start would split or overlap them.
-        if (LeaveYearOpening::query()->exists()) {
+        if ($this->policies->everOpened()) {
             throw new FieldError('month', 'leave.year_start.opened');
         }
 

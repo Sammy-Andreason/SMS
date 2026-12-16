@@ -7,7 +7,6 @@ namespace App\Modules\Leave\Actions;
 use App\Modules\Leave\LeavePermission;
 use App\Modules\Leave\Ledger\LeaveLedgerWriter;
 use App\Modules\Leave\Models\LeaveType;
-use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\Leave\Queries\LeaveBalances;
 use App\Modules\Leave\Queries\LeavePolicies;
 use App\Modules\People\Models\Staff;
@@ -55,8 +54,7 @@ final readonly class AdjustLeaveBalance
         Transactions::run(function () use ($staff, $type, $days, $note, $year): void {
             $this->writer->lock($staff->id);
 
-            $opened = LeaveYearOpening::query()->where('staff_id', $staff->id)->where('leave_type_id', $type->id)->where('leave_year', $year)->exists();
-            if (! $opened) {
+            if (! $this->policies->isOpenedFor($staff->id, $type->id, $year)) {
                 throw new FieldError('days', 'leave.adjust.not_opened');
             }
 

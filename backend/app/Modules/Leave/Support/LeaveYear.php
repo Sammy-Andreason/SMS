@@ -49,4 +49,17 @@ final class LeaveYear
 
         return 12 - (($joinedOn->year - $start->year) * 12 + $joinedOn->month - $start->month);
     }
+
+    /**
+     * A year select's options: each year as its own value and label (PHP keeps the year keys as integers).
+     *
+     * @param  list<int>  $years
+     * @return array<int, string>
+     */
+    public static function options(array $years): array
+    {
+        $labels = array_map('strval', $years);
+
+        return array_combine($years, $labels);
+    }
 }

@@ -45,7 +45,35 @@ final readonly class LeavePolicies
      */
     public function isClosedFor(string $staffId, string $typeId, int $year): bool
     {
-        return LeaveYearOpening::query()->where('staff_id', $staffId)->where('leave_type_id', $typeId)->where('leave_year', $year + 1)->exists();
+        return $this->isOpenedFor($staffId, $typeId, $year + 1);
+    }
+
+    /** Whether any leave year was ever opened in the school: its first Grant now was pressed (GrantLeaveYear). */
+    public function everOpened(): bool
+    {
+        return LeaveYearOpening::query()->exists();
+    }
+
+    /** Whether leave year $year was opened for $staffId's $typeId (OpenLeaveYear): its days are granted to them. */
+    public function isOpenedFor(string $staffId, string $typeId, int $year): bool
+    {
+        return LeaveYearOpening::query()->where('staff_id', $staffId)->where('leave_type_id', $typeId)->where('leave_year', $year)->exists();
+    }
+
+    /**
+     * The leave years a balances screen offers: the current one and every year opened before, for $staffId or for
+     * anyone, newest first.
+     *
+     * @return list<int>
+     */
+    public function shownYears(?string $staffId = null): array
+    {
+        $opened = LeaveYearOpening::query()->when($staffId !== null, fn ($query) => $query->where('staff_id', $staffId))
+            ->distinct()->get(['leave_year'])->map(fn (LeaveYearOpening $opening): int => $opening->leave_year)->all();
+        $years = array_values(array_unique([$this->currentYear(), ...$opened]));
+        rsort($years);
+
+        return $years;
     }
 
     /** The month the school's leave year starts on the first of. */
