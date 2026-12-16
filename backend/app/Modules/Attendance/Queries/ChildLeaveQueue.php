@@ -1,0 +1,41 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Attendance\Queries;
+
+use App\Modules\Attendance\LeaveStatus;
+use App\Modules\Attendance\Models\ChildLeaveRequest;
+use App\Modules\School\Models\Section;
+use Carbon\CarbonImmutable;
+
+/**
+ * The waiting child leave a staff member may answer (review Minor 4, T223): those whose section they take on the
+ * request's first day, the one rule AnswerChildLeave checks and AskChildLeave tells by. So the queue shows a request to
+ * exactly the one who may answer it, even when they stand in for its first day but not today, or the other way round.
+ * One roll-call taker question per section and first day among the waiting requests.
+ */
+final readonly class ChildLeaveQueue
+{
+    public function __construct(private RollCallTaker $rollCall) {}
+
+    /** @return list<string> the ids of the waiting requests $staffId may answer */
+    public function waitingFor(string $staffId): array
+    {
+        $waiting = ChildLeaveRequest::query()->where('status', LeaveStatus::Waiting)->get(['id', 'section_id', 'first_day']);
+        $sections = Section::query()->whereKey($waiting->pluck('section_id')->unique()->values()->all())->get()->keyBy('id');
+
+        $takers = [];
+        $ids = [];
+        foreach ($waiting as $request) {
+            $section = $sections->get($request->section_id);
+            $key = $request->section_id.'|'.$request->first_day->toDateString();
+            $takers[$key] ??= $section === null ? null : $this->rollCall->forSection($section, CarbonImmutable::instance($request->first_day));
+            if ($takers[$key] === $staffId) {
+                $ids[] = $request->id;
+            }
+        }
+
+        return $ids;
+    }
+}

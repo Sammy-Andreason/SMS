@@ -9,6 +9,7 @@ use App\Modules\Attendance\AttendancePermission;
 use App\Modules\Attendance\Http\Api\V1\Resources\ChildLeaveResource;
 use App\Modules\Attendance\LeaveStatus;
 use App\Modules\Attendance\Models\ChildLeaveRequest;
+use App\Modules\Attendance\Queries\ChildLeaveQueue;
 use App\Modules\Attendance\Queries\RollCallTaker;
 use App\Modules\School\Models\Section;
 use App\Platform\Authorization\AccessContext;
@@ -22,7 +23,8 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /**
- * The roll-call taker's child leave (S34): the requests of the sections whose roll call the caller takes today, every
+ * The roll-call taker's child leave (S34): the waiting requests the caller may answer (their section's taker on the
+ * request's first day, review Minor 4), the answered ones of the sections whose roll call the caller takes today, every
  * section's for a holder of attendance.roll_call.any (the principal), and their answers.
  */
 #[Group('Child leave')]
@@ -31,16 +33,16 @@ final class LeaveQueueController
     /**
      * Child leave to answer.
      *
-     * `status=waiting` (the default): the requests still waiting, oldest asked first. `status=answered`: those
-     * accepted or declined, newest first. Of the sections whose roll call I take today, or of every section when I
-     * may take any section's roll call. A page of `limit` (default 50, at most 100) with `meta.next_cursor`.
+     * `status=waiting` (the default): the requests still waiting that I may answer, oldest asked first: those of a
+     * section whose roll call I take on the request's first day. `status=answered`: those accepted or declined, newest
+     * first, of the sections whose roll call I take today. Every section's when I may take any section's roll call. A page of `limit` (default 50, at most 100) with `meta.next_cursor`.
      *
      * @response array{data: list<array{id: string, student_id: string, student_name: string|null, section_id: string, section_label: string|null, first_day: string, last_day: string, school_days: int, reason: string, note: string|null, status: string, asked_by: string|null, asked_at: string, answered_by: string|null, answered_at: string|null, answer_note: string|null}>, meta: array{next_cursor: string|null}}
      */
     #[QueryParameter('status', '`waiting` (the default) or `answered`.', type: 'string')]
     #[QueryParameter('limit', 'How many to return: 50 unless given, at most 100.', type: 'int')]
     #[QueryParameter('cursor', 'The `meta.next_cursor` of the page before; none for the first page.', type: 'string')]
-    public function index(Request $request, RollCallTaker $rollCall, SchoolClock $clock): JsonResponse
+    public function index(Request $request, RollCallTaker $rollCall, ChildLeaveQueue $queue, SchoolClock $clock): JsonResponse
     {
         $request->validate(['status' => ['sometimes', 'string', 'in:waiting,answered']]);
         $access = AccessContext::require(AttendancePermission::CHILD_LEAVE_DECIDE);
@@ -49,10 +51,11 @@ final class LeaveQueueController
         $query = ChildLeaveRequest::query()
             ->whereIn('status', $waiting ? [LeaveStatus::Waiting] : [LeaveStatus::Accepted, LeaveStatus::Declined])
             ->with(ChildLeaveResource::RELATIONS);
-        if (! $access->can(AttendancePermission::ROLL_CALL_ANY)) {
-            $sections = $access->staffId === null ? [] : $rollCall->sectionsFor($access->staffId, $clock->today())
-                ->map(fn (Section $section): string => $section->id)->all();
-            $query->whereIn('section_id', $sections);
+        $staffId = $access->staffId;
+        if (! $access->can(AttendancePermission::ROLL_CALL_ANY) && $waiting) {
+            $query->whereKey($staffId === null ? [] : $queue->waitingFor($staffId));
+        } elseif (! $access->can(AttendancePermission::ROLL_CALL_ANY)) {
+            $query->whereIn('section_id', $staffId === null ? [] : $rollCall->sectionsFor($staffId, $clock->today())->map(fn (Section $section): string => $section->id)->all());
         }
 
         return CursorPage::respond($query, $request, ChildLeaveResource::class, newestFirst: ! $waiting);
