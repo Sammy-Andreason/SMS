@@ -3,9 +3,12 @@
 declare(strict_types=1);
 
 use App\Modules\Leave\Actions\ArchiveLeaveType;
+use App\Modules\Leave\Contracts\LeaveApprovals;
 use App\Modules\Leave\LeaveRequestStatus;
 use App\Modules\Leave\LeaveSystemKey;
+use App\Modules\Leave\Livewire\Requests\Index as RequestsIndex;
 use App\Modules\Leave\Models\LeaveRequest;
+use App\Modules\People\Models\Staff;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\CurrentSchool;
@@ -13,8 +16,10 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
+use Livewire\Livewire;
 use Pest\TestSuite;
 use Tests\Support\ActsInSchool;
+use Tests\Support\ChildLeaves;
 use Tests\Support\LeaveAsks;
 use Tests\Support\LeaveLedgers;
 use Tests\TestCase;
@@ -122,7 +127,7 @@ it('lists types, my balances and my requests newest first, and nothing of anothe
     ActsInSchool::none();
     leaveApp($f->karma)->getJson("{$base}/requests/{$older->id}")->assertOk()
         ->assertJsonPath('data.status', 'approved')->assertJsonPath('data.decided_at', '2027-03-10T04:00:00Z')
-        ->assertJsonPath('data.decided_by', $f->principal->display_name);
+        ->assertJsonPath('data.decided_by', 'Pema Choden');
 });
 
 it('repeats a create with the same id as the same request', function (): void {
@@ -189,4 +194,34 @@ it('documents every route in the committed OpenAPI file', function (): void {
         ->and($codes("{$base}/requests", 'post', 403))->toContain('leave.not_staff')
         ->and($codes("{$base}/requests/{request}/cancel", 'post', 409))->toContain('leave.request.not_waiting')
         ->and($codes("{$base}/requests/{request}/cancel", 'post', 400))->toContain('request.idempotency_key_missing');
+});
+
+it('names the decider by their staff record here, never the sign-in name, and the office when they have none (review Minor 8)', function (): void {
+    $f = LeaveAsks::school();
+    // Pema's account was made from her phone, before her record had a name: its display name is the number.
+    $f->principal->forceFill(['display_name' => '+97517123456'])->save();
+    $f->admin->forceFill(['display_name' => 'deki@example.com'])->save();
+    $first = $f->approve($f->principal, $f->ask($f->karma, ['from_date' => '2027-03-15', 'to_date' => '2027-03-15']));
+    $second = $f->reject($f->admin, $f->ask($f->karma, ['from_date' => '2027-03-22', 'to_date' => '2027-03-22']));
+    $base = "/api/v1/schools/{$f->school->id}/leave";
+
+    // The approvals contract, the requests screen, the notice and the app all read the staff record's name.
+    ActsInSchool::signedIn($f->school, $f->principal);
+    expect(app(LeaveApprovals::class)->find($first->id)?->decidedByName)->toBe('Pema Choden');
+    Livewire::withQueryParams(['tab' => 'decided'])->test(RequestsIndex::class)->assertSee('Pema Choden')->assertDontSee('+97517123456')->assertDontSee('deki@example.com');
+    expect(array_column(ChildLeaves::inbox($f->school, 'leave.request_decided'), 3))->each->not->toContain('+97517123456')
+        ->and(ChildLeaves::inbox($f->school, 'leave.request_decided')[0][3])->toContain('approved by Pema Choden.')
+        ->and(ChildLeaves::inbox($f->school, 'leave.request_decided')[1][3])->toContain('not approved by Deki Wangmo.');
+    ActsInSchool::none();
+    leaveApp($f->karma)->getJson("{$base}/requests/{$first->id}")->assertOk()->assertJsonPath('data.decided_by', 'Pema Choden');
+    $list = leaveApp($f->karma)->getJson("{$base}/requests")->assertOk();
+    expect($list->json('data.*.decided_by'))->toBe(['Deki Wangmo', 'Pema Choden']);
+
+    // Pema's record is archived later: no record of hers holds here any more, so the decision is the office's.
+    inSchool($f->school, fn () => Staff::query()->whereKey($f->principalStaff->id)->update(['archived_at' => now()]));
+    ActsInSchool::none();
+    // A new request reads names afresh (the test's requests share one application, so its scoped names are forgotten here).
+    app()->forgetScopedInstances();
+    leaveApp($f->karma)->getJson("{$base}/requests/{$first->id}")->assertOk()->assertJsonPath('data.decided_by', 'The office');
+    leaveApp($f->karma)->getJson("{$base}/requests/{$second->id}")->assertOk()->assertJsonPath('data.decided_by', 'Deki Wangmo');
 });

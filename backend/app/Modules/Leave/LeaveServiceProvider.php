@@ -12,6 +12,7 @@ use App\Modules\Leave\Models\LeavePolicyVersion;
 use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\Leave\Models\LeaveType;
 use App\Modules\Leave\Models\StaffAttendanceDay;
+use App\Modules\Leave\Support\DeciderNames;
 use App\Modules\Leave\Support\LeaveApprovalsService;
 use App\Modules\Leave\Support\StaffAwayFromLeave;
 use App\Modules\Leave\Support\StaffTodayFromDays;
@@ -36,6 +37,8 @@ class LeaveServiceProvider extends ServiceProvider
         $this->app->bind(StaffToday::class, StaffTodayFromDays::class);
         // Attendance's roll call hands a class facilitator's sections to the principal through this (D2, N3).
         $this->app->bind(StaffAway::class, StaffAwayFromLeave::class);
+        // Each decider's name read once a request or job (review Minor 8).
+        $this->app->scoped(DeciderNames::class);
     }
 
     public function boot(): void

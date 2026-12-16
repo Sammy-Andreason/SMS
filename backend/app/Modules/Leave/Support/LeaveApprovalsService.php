@@ -105,7 +105,7 @@ final readonly class LeaveApprovalsService implements LeaveApprovals
             reason: $request->reason,
             askedAt: $request->submitted_at ?? CarbonImmutable::instance($request->created_at ?? throw new \LogicException('A stored request has a created_at.')),
             status: $request->status->value,
-            decidedByName: $request->decider?->display_name,
+            decidedByName: app(DeciderNames::class)->of($request->decider),
             decidedAt: $request->decided_at,
             decisionNote: $request->decision_reason,
             entitled: LeaveDays::number($balance->granted + $balance->carriedForward + $balance->adjusted),

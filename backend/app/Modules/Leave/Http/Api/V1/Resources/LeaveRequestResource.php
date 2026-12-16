@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Leave\Http\Api\V1\Resources;
 
 use App\Modules\Leave\Models\LeaveRequest;
+use App\Modules\Leave\Support\DeciderNames;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -40,8 +41,8 @@ final class LeaveRequestResource extends JsonResource
             /** @var string|null When it was asked (UTC). */
             'asked_at' => $leave->submitted_at?->toIso8601ZuluString(),
             'decided_at' => $leave->decided_at?->toIso8601ZuluString(),
-            /** @var string|null The name of the one who approved or rejected it. */
-            'decided_by' => $leave->decider?->display_name,
+            /** @var string|null The name on the staff record of the one who approved or rejected it, or "The office" when they have none here. */
+            'decided_by' => app(DeciderNames::class)->of($leave->decider),
             /** @var string|null Their note with the decision. */
             'decision_note' => $leave->decision_reason,
         ];

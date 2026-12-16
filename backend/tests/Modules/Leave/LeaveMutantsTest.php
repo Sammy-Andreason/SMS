@@ -417,7 +417,7 @@ it('finds a request with its staff member, type and decider loaded, never lazily
     Model::preventLazyLoading();
 
     $view = app(LeaveApprovals::class)->find($request->id);
-    expect([$view?->staffName, $view?->leaveTypeName, $view?->decidedByName])->toBe(['Karma Dorji', 'Casual leave', $f->principal->display_name]);
+    expect([$view?->staffName, $view?->leaveTypeName, $view?->decidedByName])->toBe(['Karma Dorji', 'Casual leave', 'Pema Choden']);
 });
 
 it('names each other person away once, asked when it was submitted, and counts carried and adjusted days as entitled', function (): void {

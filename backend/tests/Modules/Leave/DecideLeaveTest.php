@@ -96,7 +96,7 @@ it('approves: writes one taken line, the balance drops by the days, and the staf
     $balance = LeaveLedgers::balance($f->karmaStaff, LeaveSystemKey::Casual, 2027);
     expect([$balance->balance, $balance->taken, $balance->waiting, $balance->available])->toBe([7.0, 3.0, 0.0, 7.0]);
 
-    $by = $f->principal->display_name;
+    $by = 'Pema Choden';
     expect(ChildLeaves::inbox($f->school, 'leave.request_decided'))->toBe([
         ['staff', $f->karmaStaff->id, 'Leave approved', "Casual leave for Mon 15 Mar to Wed 17 Mar (3 days) was approved by {$by}. Note: Enjoy the wedding"],
     ]);
@@ -132,7 +132,7 @@ it('rejects with a required reason and leaves the balance unchanged', function (
     $balance = LeaveLedgers::balance($f->karmaStaff, LeaveSystemKey::Casual, 2027);
     expect([$balance->balance, $balance->taken, $balance->waiting, $balance->available])->toBe([10.0, 0.0, 0.0, 10.0]);
 
-    $by = $f->admin->display_name;
+    $by = 'Deki Wangmo';
     expect(ChildLeaves::inbox($f->school, 'leave.request_decided'))->toBe([
         ['staff', $f->karmaStaff->id, 'Leave not approved', "Casual leave for Mon 15 Mar to Wed 17 Mar (3 days) was not approved by {$by}. Your casual leave balance is unchanged. Note: We are short of staff that week"],
     ]);
@@ -143,7 +143,7 @@ it('rejects with a required reason and leaves the balance unchanged', function (
     expect(fn () => $f->approve($f->principal, $next, str_repeat('a', 501)))
         ->toThrow(fn (FieldError $e) => expect([$e->field, $e->message()])->toBe(['note', 'Keep the note to 500 characters or fewer.']));
     expect($f->approve($f->principal, $next, '   ')->decision_reason)->toBeNull();
-    expect(ChildLeaves::inbox($f->school, 'leave.request_decided')[1][3])->toBe("Casual leave for Mon 22 Mar (1 day) was approved by {$f->principal->display_name}.");
+    expect(ChildLeaves::inbox($f->school, 'leave.request_decided')[1][3])->toBe('Casual leave for Mon 22 Mar (1 day) was approved by Pema Choden.');
 });
 
 it('refuses the requester deciding their own leave, even as principal, and lets the school admin decide it', function (): void {
@@ -301,7 +301,7 @@ it('takes a closed year\'s held-back days on approval and lapses them on rejecti
     $f->reject($f->admin, $casual);
     // The rejection says the days lapsed, not that the balance is unchanged (review m2).
     expect(ChildLeaves::inbox($f->school, 'leave.request_decided')[1][3])
-        ->toBe("Casual leave for Thu 9 Dec to Fri 10 Dec (2 days) was not approved by {$f->admin->display_name}. Its leave year has closed, so these days have lapsed. Note: We are short of staff that week");
+        ->toBe('Casual leave for Thu 9 Dec to Fri 10 Dec (2 days) was not approved by Deki Wangmo. Its leave year has closed, so these days have lapsed. Note: We are short of staff that week');
 
     foreach ([LeaveSystemKey::Earned, LeaveSystemKey::Casual] as $key) {
         $closed = LeaveLedgers::balance($f->karmaStaff, $key, 2027);

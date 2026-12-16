@@ -8,6 +8,7 @@ use App\Modules\Leave\LeaveRequestStatus;
 use App\Modules\Leave\Ledger\LeaveLedgerWriter;
 use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\Leave\Models\LeaveType;
+use App\Modules\Leave\Support\DeciderNames;
 use App\Modules\Leave\Support\LeaveDays;
 use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Approvals\ApprovalGuard;
@@ -91,8 +92,8 @@ trait DecidesLeave
     }
 
     /**
-     * Tells the staff member (inbox, push, email) how $locked was decided and by whom (their name as a user, as the
-     * app's decided_by shows it, T145), with the note when there is one. A rejection says the balance is unchanged, or,
+     * Tells the staff member (inbox, push, email) how $locked was decided and by whom (the name on the decider's staff
+     * record here, as the app's decided_by shows it, else "the office": never the sign-in name, review Minor 8), with the note when there is one. A rejection says the balance is unchanged, or,
      * when its leave year had closed ($lapsed), that the days lapsed (review m2).
      */
     private static function tell(Audiences $audiences, Notifier $notifier, LeaveRequest $locked, string $deciderUserId, bool $lapsed = false): void
@@ -109,7 +110,7 @@ trait DecidesLeave
             'type' => $type,
             'range' => LeaveDays::range($locked->from_date, $locked->to_date),
             'days' => LeaveDays::label($locked->days),
-            'decider' => User::query()->findOrFail($deciderUserId)->display_name,
+            'decider' => app(DeciderNames::class)->staffName(User::query()->findOrFail($deciderUserId)) ?? (string) __("{$key}.office"), // @pest-mutate-ignore: RemoveStringCast
         ]);
         if ($word === 'rejected') {
             $body .= (string) __("{$key}.rejected.".($lapsed ? 'lapsed' : 'unchanged'), ['type' => $type]); // @pest-mutate-ignore: RemoveStringCast

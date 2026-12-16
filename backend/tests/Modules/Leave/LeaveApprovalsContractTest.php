@@ -95,8 +95,8 @@ it('lists decided requests newest first up to the limit', function (): void {
     $decided = approvalsAs($f, $f->principal)->decided(2);
     expect(viewIds($decided))->toBe([$third->id, $first->id])
         ->and(array_map(fn (LeaveRequestView $v): array => [$v->status, $v->decidedByName, $v->decidedAt?->toIso8601ZuluString(), $v->decisionNote], $decided))->toBe([
-            ['approved', $f->admin->display_name, '2027-03-10T06:00:00Z', null],
-            ['rejected', $f->principal->display_name, '2027-03-10T05:00:00Z', 'We are short of staff that week'],
+            ['approved', 'Deki Wangmo', '2027-03-10T06:00:00Z', null],
+            ['rejected', 'Pema Choden', '2027-03-10T05:00:00Z', 'We are short of staff that week'],
         ])
         ->and(viewIds(approvalsAs($f, $f->principal)->decided(10)))->toBe([$third->id, $first->id, $second->id])
         // The school admin decided Pema's: theirs to see too.
@@ -135,7 +135,7 @@ it('decides through the same Actions: the taken line, today\'s mark and the staf
 
     $view = approvalsAs($f, $f->principal)->decide($today->id, true, 'Get well soon');
     expect([$view->id, $view->status, $view->decidedByName, $view->decisionNote, $view->used])
-        ->toBe([$today->id, 'approved', $f->principal->display_name, 'Get well soon', '2'])
+        ->toBe([$today->id, 'approved', 'Pema Choden', 'Get well soon', '2'])
         ->and(LeaveLedgerLine::query()->where('leave_request_id', $today->id)->sole()->kind)->toBe(LedgerKind::Taken)
         ->and(StaffAttendanceDay::query()->where('staff_id', $f->karmaStaff->id)->where('date', '2027-03-10')->sole()->only(['status', 'source']))
         ->toBe(['status' => StaffDayStatus::Leave, 'source' => StaffDaySource::LeaveApproval])

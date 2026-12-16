@@ -91,6 +91,6 @@ it('shows the waiting queue, the detail with balance and who else is away, and d
     // Decided: newest first, with how and by whom.
     $decided = Livewire::test(Index::class)->set('tab', 'decided');
     $decided->assertSeeInOrder(['Deki Wangmo', __('leave.requests.status.rejected'), 'Karma Dorji', __('leave.requests.status.rejected'), 'Karma Dorji', __('leave.requests.status.approved')]);
-    $decided->assertSee($f->principal->display_name);
+    $decided->assertSee('Pema Choden');
     Livewire::test(Index::class)->assertSee(__('ui.table.nothing_waiting'));
 });

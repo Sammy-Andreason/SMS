@@ -8,6 +8,7 @@ use App\Modules\Leave\LeavePermission;
 use App\Modules\Leave\LeaveRequestStatus;
 use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\Leave\Queries\LeaveApprovalsQuery;
+use App\Modules\Leave\Support\DeciderNames;
 use App\Modules\Leave\Support\LeaveDays;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Tenancy\CurrentSchool;
@@ -81,7 +82,7 @@ class Index extends Component
         $columns[] = Column::make('status', 'leave.requests.status')
             ->format(fn (LeaveRequest $row): string => __('leave.requests.status.'.$row->status->value))
             ->badge(fn (LeaveRequest $row): string => $row->status === LeaveRequestStatus::Approved ? 'good' : 'bad');
-        $columns[] = Column::make('decided_by_user_id', 'leave.requests.decided_by')->format(fn (LeaveRequest $row): string => $row->decider->display_name ?? '');
+        $columns[] = Column::make('decided_by_user_id', 'leave.requests.decided_by')->format(fn (LeaveRequest $row): string => app(DeciderNames::class)->of($row->decider) ?? '');
         $columns[] = Column::make('decided_at', 'leave.requests.decided_on')->sortable()
             ->format(fn (LeaveRequest $row): string => $row->decided_at === null ? '' : $clock->local($row->decided_at)->format('j M Y'));
 
