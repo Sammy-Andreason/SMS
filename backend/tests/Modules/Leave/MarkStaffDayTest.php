@@ -8,6 +8,7 @@ use App\Modules\Leave\Models\LeaveLedgerLine;
 use App\Modules\Leave\Models\StaffAttendanceDay;
 use App\Modules\Leave\StaffDaySource;
 use App\Modules\Leave\StaffDayStatus;
+use App\Modules\People\Models\Staff;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\MissingSchoolContext;
 use Carbon\CarbonImmutable;
@@ -172,4 +173,26 @@ it('never writes a ledger line', function (): void {
 
     expect($lines())->toBe($before)
         ->and(inSchool($board->leave->school, fn (): float => LeaveLedgers::balance($karma, LeaveSystemKey::Casual, 2027)->balance))->toBe($balance);
+});
+
+it('refuses an archived staff member, and a day before someone joined (T192, T210)', function (): void {
+    $board = StaffBoard::school();
+    $tshering = $board->tshering;
+    $pema = $board->leave->principalStaff;
+    inSchool($board->leave->school, function () use ($tshering, $pema): void {
+        Staff::query()->whereKey($tshering->id)->update(['archived_at' => now()]);
+        Staff::query()->whereKey($pema->id)->update(['joined_on' => '2027-03-09']);
+    });
+
+    // Archived: refused today and on any earlier day, whatever the model passed in says.
+    expect(markRefusal(fn () => $board->mark($tshering, StaffDayStatus::Present)))->toBe('staff: This staff member is archived, so their days cannot be marked.')
+        ->and(markRefusal(fn () => $board->mark($tshering, StaffDayStatus::Absent, '2027-03-08')))->toBe('staff: This staff member is archived, so their days cannot be marked.');
+
+    // Joined on Tuesday 9 March: Monday is refused, the day they joined and after are marked.
+    expect(markRefusal(fn () => $board->mark($pema, StaffDayStatus::Absent, '2027-03-08')))->toBe('staff: This is before they joined the school, so there is no day to mark.');
+    $board->mark($pema, StaffDayStatus::Present, '2027-03-09');
+    $board->mark($pema, StaffDayStatus::Absent);
+
+    expect(boardRows($board, $tshering->id))->toBe([])
+        ->and(array_keys(boardRows($board, $pema->id)))->toBe(['2027-03-09', '2027-03-10']);
 });

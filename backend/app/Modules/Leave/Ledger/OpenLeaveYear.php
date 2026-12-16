@@ -85,7 +85,7 @@ final readonly class OpenLeaveYear
      * opened on the day they join, T20), each in their own transaction. The daily run and Grant now (OpenLeaveYears,
      * GrantLeaveYear). One person's failure does not stop the rest (review minor 7): each later failure is reported, and
      * the first is thrown once everyone was tried, so the run still fails and the next one tries them again. A refusal
-     * (the start month changed) is everyone's, so it stops the run at once.
+     * (the start month changed) is everyone's, so it stops the run at once, an earlier failure reported first.
      */
     public function everyone(int $year): void
     {
@@ -100,6 +100,11 @@ final readonly class OpenLeaveYear
                 try {
                     $this->handle($staff, $year, $startMonth);
                 } catch (FieldError $refused) {
+                    // An earlier person's failure is not lost behind the refusal (Phase L re-review minor 2).
+                    if ($failed !== null) {
+                        report($failed);
+                    }
+
                     throw $refused;
                 } catch (\Throwable $e) {
                     $failed === null ? $failed = $e : report($e);

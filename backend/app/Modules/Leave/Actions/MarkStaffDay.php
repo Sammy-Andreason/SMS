@@ -32,7 +32,7 @@ final readonly class MarkStaffDay
     public function __construct(private CurrentSchool $current, private SchoolClock $clock, private SchoolCalendar $calendar) {}
 
     /**
-     * @throws FieldError day: a day after today, or not a school day
+     * @throws FieldError day: a day after today, or not a school day; staff: archived, or not joined by the day
      */
     public function handle(Staff $staff, CarbonImmutable $day, StaffDayStatus $status): StaffAttendanceDay
     {
@@ -51,7 +51,15 @@ final readonly class MarkStaffDay
         }
 
         return DB::transaction(function () use ($staff, $date, $status, $access): StaffAttendanceDay {
-            Staff::query()->whereKey($staff->id)->lockForUpdate()->firstOrFail();
+            // The person as they are now, under their lock: not archived, and joined by the day (T210). The board
+            // lists neither, so only a crafted call meets these.
+            $locked = Staff::query()->whereKey($staff->id)->lockForUpdate()->firstOrFail();
+            if ($locked->archived_at !== null) {
+                throw new FieldError('staff', 'staff_attendance.staff_archived');
+            }
+            if ($locked->joined_on !== null && $date < $locked->joined_on->toDateString()) {
+                throw new FieldError('staff', 'staff_attendance.before_joining');
+            }
 
             $row = StaffAttendanceDay::query()->where('staff_id', $staff->id)->where('date', $date)->first();
             $mark = ['status' => $status, 'source' => StaffDaySource::Office, 'marked_by_user_id' => $access->userId];

@@ -23,7 +23,8 @@ use Livewire\Component;
  * `/leave/types/create` and `/leave/types/{type}/edit`: a leave type's name, paid or not and how its days are
  * counted, and its policy for this leave year or the next (days a year, carry-forward and its cap). The year shown
  * first is this one, or the next once this year's leave was granted (its policy is then fixed, T14). The fields show
- * the policy in force for the year chosen. leave.types.manage, checked on every request.
+ * the policy in force for the year chosen. leave.types.manage, checked on every request. A save after the leave year
+ * start changed is refused, as the years were worked out on the old one (T212).
  */
 #[Layout('ui::layouts.school')]
 class Form extends Component
@@ -36,6 +37,10 @@ class Form extends Component
     /** Whether this leave year's policy of the type was already used by a year opening. */
     #[Locked]
     public bool $thisYearOpened = false;
+
+    /** The leave year start the years were worked out on: a save after it changed is refused (T212). */
+    #[Locked]
+    public int $startMonth = 1;
 
     public string $name = '';
 
@@ -56,6 +61,7 @@ class Form extends Component
         $this->requirePermission(LeavePermission::TYPES_MANAGE);
         $policies = app(LeavePolicies::class);
         $year = $policies->currentYear();
+        $this->startMonth = $policies->startMonth();
         $this->effectiveYear = (string) $year;
 
         if (! $type?->exists) {
@@ -93,7 +99,7 @@ class Form extends Component
             'name' => $this->name, 'is_paid' => $this->isPaid, 'counting' => $this->counting,
             'yearly_days' => $this->yearlyDays, 'carries_forward' => $this->carriesForward,
             'carry_forward_cap' => $this->carriesForward ? $this->carryForwardCap : null,
-            'effective_year' => $this->effectiveYear,
+            'effective_year' => $this->effectiveYear, 'start_month' => $this->startMonth,
         ]));
 
         if ($saved !== null) {

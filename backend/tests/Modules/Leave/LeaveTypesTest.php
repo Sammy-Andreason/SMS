@@ -363,3 +363,40 @@ it('refuses the screen to a facilitator', function (): void {
     http()->actingAs($admin);
     http()->get(route('leave.types', ['school' => $a]))->assertOk()->assertSee(__('leave.nav.types'));
 });
+
+it('refuses a policy from a form drawn before the leave year start moved, so it never lands a year off (Phase L rm1, T212)', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::setupAdmin($a);
+    $study = saveLeaveType();
+
+    // March 2027, a January start: the form is drawn on "this year", 2027. Then the start moves to July, so this year
+    // is 2026-27 and 2027 is next year; the form's 2027 would now be next year's policy.
+    $form = Livewire::test(Form::class, ['type' => $study])->assertSet('effectiveYear', '2027')->set('yearlyDays', '12');
+    app(SaveLeaveYearStart::class)->handle(7);
+    $form->call('save')->assertHasErrors(['effectiveYear' => __('leave.policy.year_start_changed')]);
+    $form->assertNoRedirect();
+    expect(LeavePolicyVersion::query()->where('leave_type_id', $study->id)->pluck('yearly_days', 'effective_year')->all())->toBe([2026 => 6.0]);
+
+    // Drawn again, it saves this year's policy.
+    Livewire::test(Form::class, ['type' => $study])->assertSet('effectiveYear', '2026')->set('yearlyDays', '12')->call('save')->assertHasNoErrors();
+    expect(app(LeavePolicies::class)->for($study, 2026)?->yearly_days)->toBe(12.0);
+
+    // The Action itself: a start month other than the one held now is refused; the one held is saved.
+    expect(refusedWith(fn () => saveLeaveType(['name' => 'Exam leave', 'effective_year' => 2026, 'start_month' => 1])))->toBe('effective_year|leave.policy.year_start_changed')
+        ->and(refusedWith(fn () => saveLeaveType(['yearly_days' => '8', 'effective_year' => 2026, 'start_month' => 7], $study)))->toBeNull()
+        ->and(LeaveType::query()->where('name', 'Exam leave')->exists())->toBeFalse()
+        ->and(app(LeavePolicies::class)->for($study, 2026)?->yearly_days)->toBe(8.0);
+});
+
+it('reads days and years with a leading NUL byte or space as their digits (Phase L rm3)', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::setupAdmin($a);
+
+    $nul = saveLeaveType(['name' => 'A', 'yearly_days' => "\x005", 'carries_forward' => true, 'carry_forward_cap' => "\x003", 'effective_year' => "\x002027"]);
+    $space = saveLeaveType(['name' => 'B', 'yearly_days' => ' 5', 'carries_forward' => true, 'carry_forward_cap' => ' 3', 'effective_year' => ' 2027']);
+
+    foreach ([$nul, $space] as $type) {
+        $policy = app(LeavePolicies::class)->for($type, 2027);
+        expect([$policy?->effective_year, $policy?->yearly_days, $policy?->carry_forward_cap])->toBe([2027, 5.0, 3.0]);
+    }
+});

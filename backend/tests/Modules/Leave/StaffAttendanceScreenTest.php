@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Leave\Livewire\StaffAttendance\Index;
 use App\Modules\Leave\Models\StaffAttendanceDay;
 use App\Modules\Leave\StaffDayStatus;
+use App\Modules\People\Models\Staff;
 use App\Platform\Identity\Models\User;
 use App\Platform\Ui\HomeCards;
 use App\Platform\Ui\Livewire\SchoolHome;
@@ -134,4 +135,27 @@ it('marks from the screen and refuses marking to someone with view only', functi
     http()->get(route('leave.staff_attendance', ['school' => $school]))->assertForbidden();
     http()->actingAs($board->leave->admin);
     http()->get(route('leave.staff_attendance', ['school' => $school, 'day' => '2027-03-08']))->assertOk()->assertSee('Staff attendance')->assertSee('Mon 8 Mar 2027');
+});
+
+it('refuses a mark sent for someone the board does not list: archived, or not joined yet on the day (T210)', function (): void {
+    $board = StaffBoard::school();
+    $school = $board->leave->school;
+    inSchool($school, function () use ($board): void {
+        Staff::query()->whereKey($board->tshering->id)->update(['archived_at' => now()]);
+        Staff::query()->whereKey($board->leave->principalStaff->id)->update(['joined_on' => '2027-03-09']);
+    });
+    $rows = fn (): int => inSchool($school, fn (): int => StaffAttendanceDay::query()->count());
+    $audit = fn (): int => inSchool($school, fn (): int => count(dbRows("select id from audit_events where subject_type = 'leave.staff_day'")));
+    [$rowsBefore, $auditBefore] = [$rows(), $audit()];
+
+    ActsInSchool::signedIn($school, $board->leave->admin);
+    Livewire::test(Index::class)->assertDontSee('Tshering Wangdi')
+        ->call('mark', $board->tshering->id, 'present')
+        ->assertOk()->assertSee('This staff member is archived, so their days cannot be marked.');
+    Livewire::withQueryParams(['day' => '2027-03-08'])->test(Index::class)->assertDontSee('Pema Choden')
+        ->call('mark', $board->leave->principalStaff->id, 'absent')
+        ->assertOk()->assertSee('This is before they joined the school, so there is no day to mark.');
+
+    expect($rows())->toBe($rowsBefore)
+        ->and($audit())->toBe($auditBefore);
 });

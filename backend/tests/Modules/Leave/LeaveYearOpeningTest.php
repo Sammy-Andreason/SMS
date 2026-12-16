@@ -21,12 +21,15 @@ use App\Modules\People\Actions\ArchiveStaff;
 use App\Modules\People\Actions\RestoreStaff;
 use App\Modules\People\Models\Staff;
 use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Settings\Settings;
 use Illuminate\Console\Scheduling\CallbackEvent;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Event as Events;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
@@ -585,4 +588,30 @@ it('opens everyone else when one staff member fails, then fails the daily run (r
         ->and(LeaveYearOpening::query()->whereIn('staff_id', [$broken[0]->id, $broken[1]->id])->where('leave_year', 2028)->exists())->toBeFalse();
     Exceptions::assertReportedCount(1);
     Exceptions::assertReported(fn (QueryException $e): bool => str_contains($e->getMessage(), $broken[1]->id) || str_contains($e->getMessage(), 'numeric field overflow'));
+});
+
+it('reports an earlier person\'s failure when a later one meets a changed start month (Phase L rm2)', function (): void {
+    Exceptions::fake();
+    // One whose 2027 casual balance cannot lapse in one line (as in the test above), then one fine.
+    $broken = Staff::factory()->create();
+    Staff::factory()->create();
+    LeaveLedgers::grantNow();
+    $casual = LeaveLedgers::type(LeaveSystemKey::Casual);
+    LeaveLedgerLine::factory()->count(2)->create(['staff_id' => $broken->id, 'leave_type_id' => $casual->id, 'days' => 9000]);
+
+    // The start month changes once the broken person's opening has rolled back: the next person is refused.
+    $moved = false;
+    Events::listen(TransactionRolledBack::class, function () use (&$moved): void {
+        if (! $moved) {
+            $moved = true;
+            SchoolSetting::query()->updateOrCreate(['key' => LeavePolicies::START_MONTH], ['value' => 7]);
+        }
+    });
+
+    Carbon::setTestNow('2028-01-01 00:30:00');
+    expect(refusedWith(fn () => app(OpenLeaveYear::class)->everyone(2028)))->toBe('grant|leave.balances.year_start_changed');
+
+    expect($moved)->toBeTrue();
+    Exceptions::assertReportedCount(1);
+    Exceptions::assertReported(fn (QueryException $e): bool => str_contains($e->getMessage(), 'numeric field overflow'));
 });

@@ -7,9 +7,12 @@ use App\Modules\Leave\Actions\AskLeave;
 use App\Modules\Leave\Actions\CancelLeave;
 use App\Modules\Leave\Actions\CheckIn;
 use App\Modules\Leave\Actions\GrantLeaveYear;
+use App\Modules\Leave\Actions\MarkStaffDay;
+use App\Modules\Leave\Actions\SaveLeaveType;
 use App\Modules\Leave\LeaveRequestStatus;
 use App\Modules\Leave\LeaveSystemKey;
 use App\Modules\Leave\Models\LeaveLedgerLine;
+use App\Modules\Leave\Models\LeavePolicyVersion;
 use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\Leave\Models\StaffAttendanceDay;
 use App\Modules\Leave\StaffDaySource;
@@ -22,6 +25,7 @@ use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -272,5 +276,86 @@ it('waits for the staff row in a check-in while an approval marks today as leave
             ->and($waited)->toBeGreaterThan(0.5)
             ->and([$day->status, $day->source])->toBe([StaffDayStatus::Present, StaffDaySource::CheckIn])
             ->and(StaffAttendanceDay::query()->where('staff_id', $karma->id)->sole()->status)->toBe(StaffDayStatus::Present);
+    });
+});
+
+it('waits for the staff row in an office mark while a check-in writes today, then marks over it and keeps the time (T210)', function (): void {
+    leaveRequestRace(function (School $school, Staff $karma, User $decider): void {
+        // The other side checks Karma in, as CheckIn does: the staff row locked, then today's day written, held open.
+        $holder = RaceHolder::start('leave_mark_race_holder', <<<'PHP'
+            $pdo->prepare('select id from staff where id = ? for update')->execute([$c['staff']]);
+            $pdo->prepare("insert into staff_attendance_days (id, school_id, staff_id, date, status, source, checked_in_at, created_at, updated_at) values (?, ?, ?, '2027-03-10', 'present', 'check_in', '2027-03-10 01:52:00+00', now(), now())")
+                ->execute([$c['id'], $c['school'], $c['staff']]);
+            echo 'checked in';
+            PHP, ['school' => $school->id, 'staff' => $karma->id, 'id' => (string) Str::uuid7()]);
+
+        // The office's mark waits for the staff row (without it, its insert would meet the unique key as a 500), then
+        // sees the check-in and marks over it, keeping when she came in (T34).
+        Auth::guard('web')->setUser($decider);
+        app()->instance(AccessContext::class, new AccessContext($decider->id, [Role::SchoolAdmin], null, [], null, app(PermissionRegistry::class)));
+        $started = microtime(true);
+        $day = app(MarkStaffDay::class)->handle($karma, CarbonImmutable::parse('2027-03-10'), StaffDayStatus::Absent);
+        $waited = microtime(true) - $started;
+
+        $row = StaffAttendanceDay::query()->where('staff_id', $karma->id)->sole();
+        expect($holder->output())->toBe('checked in')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and([$day->status, $day->source])->toBe([StaffDayStatus::Absent, StaffDaySource::Office])
+            ->and([$row->status, $row->source, $row->marked_by_user_id, $row->checked_in_at?->toIso8601ZuluString()])
+            ->toBe([StaffDayStatus::Absent, StaffDaySource::Office, $decider->id, '2027-03-10T01:52:00Z']);
+    });
+});
+
+it('answers a save that meets a policy moved onto its year at the same moment with a refusal, not a 500 (Phase L rm1, T212)', function (): void {
+    leaveRequestRace(function (School $school, Staff $karma, User $decider): void {
+        $casual = LeaveLedgers::type(LeaveSystemKey::Casual);
+        $later = LeavePolicyVersion::factory()->create(['leave_type_id' => $casual->id, 'effective_year' => 2029, 'yearly_days' => 10, 'carries_forward' => false]);
+
+        // The other side moves the 2029 version onto 2028 without the start-month lock, held open: the save below
+        // cannot see it, so its insert waits on the (type, year) index and then meets it.
+        $holder = RaceHolder::start('leave_policy_race_holder', <<<'PHP'
+            $pdo->prepare('update leave_policy_versions set effective_year = 2028 where id = ?')->execute([$c['version']]);
+            echo 'moved';
+            PHP, ['school' => $school->id, 'version' => $later->id]);
+
+        Auth::guard('web')->setUser($decider);
+        app()->instance(AccessContext::class, new AccessContext($decider->id, [Role::SchoolAdmin], null, [], null, app(PermissionRegistry::class)));
+        $refused = refusedWith(fn () => app(SaveLeaveType::class)->handle($casual, [
+            'name' => $casual->name, 'is_paid' => $casual->is_paid, 'counting' => $casual->counting->value,
+            'yearly_days' => '12', 'carries_forward' => false, 'effective_year' => 2028,
+        ]));
+
+        expect($holder->output())->toBe('moved')
+            ->and($refused)->toBe('effective_year|leave.policy.changed_meanwhile')
+            ->and(LeavePolicyVersion::query()->where('leave_type_id', $casual->id)->where('effective_year', 2028)->sole()->yearly_days)->toBe(10.0);
+    });
+});
+
+it('waits for a start change in progress, then refuses a save whose year was checked under the old start (Phase L rm1, T212)', function (): void {
+    leaveRequestRace(function (School $school, Staff $karma, User $decider): void {
+        $casual = LeaveLedgers::type(LeaveSystemKey::Casual);
+
+        // The other side moves the start to July, as SaveLeaveYearStart does: the start-month lock alone, then the
+        // setting, held open. The save below checked 2028 as "next year" under the January start it read first.
+        $holder = RaceHolder::start('leave_start_race_holder', <<<'PHP'
+            $pdo->prepare('select pg_advisory_xact_lock(hashtext(?))')->execute(['leave_year_start:'.$c['school']]);
+            $pdo->prepare("insert into school_settings (id, school_id, key, value, created_at, updated_at) values (?, ?, 'leave.year_start_month', '7', now(), now())")
+                ->execute([$c['id'], $c['school']]);
+            echo 'moved';
+            PHP, ['school' => $school->id, 'id' => (string) Str::uuid7()]);
+
+        Auth::guard('web')->setUser($decider);
+        app()->instance(AccessContext::class, new AccessContext($decider->id, [Role::SchoolAdmin], null, [], null, app(PermissionRegistry::class)));
+        $started = microtime(true);
+        $refused = refusedWith(fn () => app(SaveLeaveType::class)->handle($casual, [
+            'name' => $casual->name, 'is_paid' => $casual->is_paid, 'counting' => $casual->counting->value,
+            'yearly_days' => '12', 'carries_forward' => false, 'effective_year' => 2028,
+        ]));
+        $waited = microtime(true) - $started;
+
+        expect($holder->output())->toBe('moved')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and($refused)->toBe('effective_year|leave.policy.year_start_changed')
+            ->and(LeavePolicyVersion::query()->where('leave_type_id', $casual->id)->where('effective_year', 2028)->exists())->toBeFalse();
     });
 });
