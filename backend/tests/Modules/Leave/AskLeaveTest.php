@@ -426,3 +426,74 @@ it('refuses someone with no staff record here, and checks the permission', funct
         ->toBe([403, 'leave.not_staff', 'Only a member of staff of this school can do this.']);
     expect(LeaveType::query()->count())->toBe(5);
 });
+
+it('takes calendar-day leave that falls wholly in the school break, which counts every day (T167)', function (): void {
+    $f = LeaveAsks::school();
+
+    // Thursday 16 December 2027 to Sunday 13 February 2028: no school day at all, 60 calendar days of maternity leave.
+    $maternity = $f->ask($f->karma, ['type' => LeaveSystemKey::Maternity, 'from_date' => '2027-12-16', 'to_date' => '2028-02-13']);
+    expect([$maternity->days, $maternity->leave_year])->toBe([60.0, 2027]);
+
+    // A school-day type over the same days still has none to count.
+    expect(askRefusal($f, ['type' => LeaveSystemKey::Medical, 'from_date' => '2027-12-16', 'to_date' => '2027-12-17']))
+        ->toBe([422, 'leave.request.no_school_day', 'These dates fall on a weekend or a holiday. They are not counted as leave.']);
+    // A half day of calendar-day leave is still one school day (ruling T172): a Saturday is refused by the half day's rule.
+    expect(askRefusal($f, ['type' => LeaveSystemKey::Maternity, 'from_date' => '2027-03-13', 'to_date' => '2027-03-13', 'half_day' => true]))
+        ->toBe([422, 'leave.request.half_day_single_day', 'A half day must be a single school day.']);
+});
+
+it('names a joiner\'s first day as when their year opens, when that is after the next run (L4 review minor 4)', function (): void {
+    $f = LeaveAsks::school(grant: false);
+    // Karma joins on Monday 22 March, so Grant now on the 10th passes him by.
+    inSchool($f->school, fn () => $f->karmaStaff->forceFill(['joined_on' => '2027-03-22'])->save());
+    ActsInSchool::signedIn($f->school, $f->admin);
+    LeaveLedgers::grantNow();
+
+    expect(askRefusal($f, ['from_date' => '2027-03-24', 'to_date' => '2027-03-24']))
+        ->toBe([409, 'leave.request.year_not_open', 'Leave for 2027 opens on 22 Mar 2027. Ask again from then.']);
+});
+
+it('throws year_not_open only through the one maker that fills its :detail (L4 review minor 1)', function (): void {
+    // Its lang text is ":detail" alone (ruling T139): a thrower that forgot the detail would show the placeholder.
+    expect(__('leave.request.year_not_open'))->toBe(':detail');
+
+    // Every file under app/ naming the code, and how often: ProblemCodes declares it (its name and its text) and lists it, AskLeave makes it once.
+    $named = [];
+    /** @var iterable<SplFileInfo> $files */
+    $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(base_path('app'), FilesystemIterator::SKIP_DOTS));
+    foreach ($files as $file) {
+        $code = (string) file_get_contents($file->getPathname());
+        $count = substr_count($code, 'LEAVE_REQUEST_YEAR_NOT_OPEN') + substr_count($code, "'leave.request.year_not_open'");
+        if ($count > 0) {
+            $named[str_replace(base_path().'/', '', $file->getPathname())] = $count;
+        }
+    }
+    ksort($named);
+    expect($named)->toBe(['app/Modules/Leave/Actions/AskLeave.php' => 1, 'app/Platform/Http/ProblemCodes.php' => 3])
+        ->and((string) file_get_contents(base_path('app/Modules/Leave/Actions/AskLeave.php')))
+        ->toContain("new Problem(409, ProblemCodes::LEAVE_REQUEST_YEAR_NOT_OPEN, replace: ['detail' => \$detail]);");
+});
+
+it('tells year_not_open before too_long, and half_day_single_day before overlaps (L4 review minor 6)', function (): void {
+    $f = LeaveAsks::school();
+
+    // 400 days of maternity leave from 2028, not opened yet: the year is told first.
+    expect(askRefusal($f, ['type' => LeaveSystemKey::Maternity, 'from_date' => '2028-01-05', 'to_date' => '2029-02-08'])[1])
+        ->toBe('leave.request.year_not_open');
+
+    // A half day over two days that also overlap a waiting request: the half day is told first.
+    $f->ask($f->karma, ['from_date' => '2027-03-15', 'to_date' => '2027-03-17']);
+    expect(askRefusal($f, ['from_date' => '2027-03-16', 'to_date' => '2027-03-17', 'half_day' => true])[1])
+        ->toBe('leave.request.half_day_single_day');
+});
+
+it('shows a negative balance as 0 days left (L4 review minor 7)', function (): void {
+    $f = LeaveAsks::school();
+    // Medical leave taken past its 10 days (as no Action allows): -2 left.
+    ActsInSchool::signedIn($f->school, $f->admin);
+    LeaveLedgers::takeOverBalance(LeaveLedgers::waiting($f->karmaStaff, LeaveSystemKey::Medical, '2027-04-05', '2027-04-20', 12, 2027));
+    expect(LeaveLedgers::balance($f->karmaStaff, LeaveSystemKey::Medical, 2027)->available)->toBe(-2.0);
+
+    expect(askRefusal($f, ['type' => LeaveSystemKey::Medical, 'from_date' => '2027-05-03', 'to_date' => '2027-05-03']))
+        ->toBe([409, 'leave.request.over_balance', 'This is 1 day, but you have 0 days of medical leave left.']);
+});

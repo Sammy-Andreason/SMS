@@ -235,3 +235,34 @@ it('refuses a zero, a 0.3 and a grant with no opening at the database', function
     DB::table('leave_requests')->insert($requestRow(['from_date' => '2027-03-02', 'to_date' => '2027-03-03', 'status' => 'cancelled', 'cancelled_at' => now()]));
     expect(LeaveRequest::query()->count())->toBe(2);
 });
+
+it('ties a line to the staff member, type and year of its opening or request at the database (L2 review m4)', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::setupAdmin($a);
+    [$staff, $type, $opening] = ledgerFixture();
+    $other = Staff::factory()->create();
+    $otherType = LeaveType::factory()->create();
+    $request = LeaveRequest::factory()->create(['staff_id' => $staff->id, 'leave_type_id' => $type->id, 'leave_year' => 2027]);
+
+    // Raw inserts as the app role, past every check of the writer.
+    $insert = function (array $values) use ($a, $staff, $type): void {
+        DB::table('leave_ledger')->insert([
+            'id' => (string) Str::uuid7(), 'school_id' => $a->id, 'staff_id' => $staff->id, 'leave_type_id' => $type->id,
+            'leave_year' => 2027, 'note' => null, 'recorded_on' => '2027-03-15', 'created_at' => now(), 'updated_at' => now(), ...$values,
+        ]);
+    };
+    $grant = ['kind' => 'grant', 'days' => 5, 'opening_id' => $opening->id];
+    $taken = ['kind' => 'taken', 'days' => -1, 'leave_request_id' => $request->id];
+
+    expectViolation(fn () => $insert([...$grant, 'staff_id' => $other->id]), 'leave_ledger_opening_source_foreign');
+    expectViolation(fn () => $insert([...$grant, 'leave_type_id' => $otherType->id]), 'leave_ledger_opening_source_foreign');
+    expectViolation(fn () => $insert([...$taken, 'staff_id' => $other->id]), 'leave_ledger_request_source_foreign');
+    expectViolation(fn () => $insert([...$taken, 'leave_type_id' => $otherType->id]), 'leave_ledger_request_source_foreign');
+    expectViolation(fn () => $insert([...$taken, 'leave_year' => 2028]), 'leave_ledger_request_source_foreign');
+
+    // Matching its source, each goes in; an opening's carry out sits in the year before it (ruling T170).
+    $insert($grant);
+    $insert(['kind' => 'carry_forward', 'days' => -2, 'opening_id' => $opening->id, 'leave_year' => 2026]);
+    $insert($taken);
+    expect(LeaveLedgerLine::query()->count())->toBe(3);
+});

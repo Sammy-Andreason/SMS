@@ -203,7 +203,7 @@ it('refuses approval when the balance no longer covers it', function (): void {
     LeaveLedgers::approve(LeaveLedgers::waiting($f->karmaStaff, LeaveSystemKey::Casual, '2027-04-05', '2027-04-15', 9, 2027));
 
     expect(LeaveAsks::refusal(fn () => $f->approve($f->principal, $request)))
-        ->toBe([409, 'leave.request.over_balance', 'This is 3 days, but you have 1 day of casual leave left.'])
+        ->toBe([409, 'leave.request.over_balance', 'This is 3 days, but Karma Dorji has 1 day of casual leave left.'])
         ->and($request->refresh()->status)->toBe(LeaveRequestStatus::Waiting)
         ->and(LeaveLedgerLine::query()->where('leave_request_id', $request->id)->exists())->toBeFalse();
 

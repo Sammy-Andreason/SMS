@@ -27,6 +27,8 @@ final readonly class NavItem
      * @param  string|null  $module  the key of the module whose manifest declares the entry (null for the Platform's)
      * @param  class-string<NavCondition>|null  $shownWhen  when the entry shows beyond its permission (none: always)
      * @param  string  $group  the heading the entry shows under (one of GROUPS)
+     * @param  string|null  $after  the route of the entry under the same heading this one shows right after, when it
+     *                              shows (else at the heading's end); none: in manifest order
      */
     public function __construct(
         public string $route,
@@ -37,6 +39,7 @@ final readonly class NavItem
         public ?string $module = null,
         public ?string $shownWhen = null,
         public string $group = 'home',
+        public ?string $after = null,
     ) {
         if (! in_array($group, self::GROUPS, true)) {
             throw new LogicException("The nav entry [{$route}] names no known group [{$group}].");
@@ -53,7 +56,8 @@ final readonly class NavItem
      * @param  array<string, mixed>  $entry  a manifest `nav` entry: route, labelKey, icon, permission, optional active
      *                                       (a route pattern, or a non-empty list of them), optional shownWhen (a
      *                                       NavCondition class), group (one of GROUPS: the heading it shows
-     *                                       under)
+     *                                       under), optional after (a route under the same heading
+     *                                       to show right after)
      */
     public static function fromManifest(string $module, array $entry): self
     {
@@ -75,7 +79,12 @@ final readonly class NavItem
             throw new LogicException("Module [{$module}] has a nav entry whose [group] is not one of the menu's headings.");
         }
 
-        return new self($field('route'), $field('labelKey'), $field('icon'), $field('permission'), $active, $module, $shownWhen, $group);
+        $after = $entry['after'] ?? null;
+        if ($after !== null && (! is_string($after) || $after === '')) {
+            throw new LogicException("Module [{$module}] has a nav entry whose [after] is not a route.");
+        }
+
+        return new self($field('route'), $field('labelKey'), $field('icon'), $field('permission'), $active, $module, $shownWhen, $group, $after);
     }
 
     /**

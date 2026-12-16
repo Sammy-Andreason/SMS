@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Leave\Actions;
 
+use App\Modules\Leave\LeaveCounting;
 use App\Modules\Leave\LeavePermission;
 use App\Modules\Leave\LeaveRequestStatus;
 use App\Modules\Leave\Ledger\LeaveLedgerWriter;
@@ -49,8 +50,9 @@ use LogicException;
  *   the first (422 leave.request.dates_reversed); the first day in a leave year before this one or more than one
  *   ahead, or in a leave year already closed for this person and type (422 leave.request.outside_leave_year,
  *   ruling T138); that leave year not opened for them and the type (409 leave.request.year_not_open); a span over
- *   366 days (422 leave.request.too_long); no school day from the first to the last (422
- *   leave.request.no_school_day); a half day over more than one day (422 leave.request.half_day_single_day); a day
+ *   366 days (422 leave.request.too_long); no school day from the first to the last, for a type that counts school
+ *   days (422 leave.request.no_school_day; calendar-day leave may fall wholly in the break, T167); a half day over
+ *   more than one day, or on a day that is not a school day (422 leave.request.half_day_single_day, T172); a day
  *   shared with their waiting or approved request (409 leave.request.overlaps, the exclusion constraint behind it);
  *   more days than the year's balance less their waiting requests (409 leave.request.over_balance).
  *
@@ -189,13 +191,15 @@ final readonly class AskLeave
             throw new Problem(422, ProblemCodes::LEAVE_REQUEST_TOO_LONG);
         }
 
-        // 4. At least one school day. (A half day on a day that is not a school day stops here, before step 5.)
-        if ($this->calendar->countSchoolDays($first, $last) === 0) {
+        // 4. At least one school day, for a type that counts school days. Calendar-day leave counts every day, so it may
+        //    fall wholly in the school break (controller ruling T167).
+        if ($type->counting === LeaveCounting::SchoolDays && $this->calendar->countSchoolDays($first, $last) === 0) {
             throw new Problem(422, ProblemCodes::LEAVE_REQUEST_NO_SCHOOL_DAY);
         }
 
-        // 5. A half day is one day.
-        if ($halfDay && ! $first->equalTo($last)) {
+        // 5. A half day is one school day. (A school-day type's half day off school stopped at step 4; a calendar-day
+        //    type's stops here, ruling T172.)
+        if ($halfDay && (! $first->equalTo($last) || ! $this->calendar->isSchoolDay($first))) {
             throw new Problem(422, ProblemCodes::LEAVE_REQUEST_HALF_DAY_SINGLE_DAY);
         }
 
@@ -211,6 +215,7 @@ final readonly class AskLeave
         if ($days > $balance->available) {
             throw new Problem(409, ProblemCodes::LEAVE_REQUEST_OVER_BALANCE, replace: [
                 'days' => LeaveDays::label($days),
+                'who' => (string) __('leave.request.over_balance.you'),
                 'available' => LeaveDays::label(max(0.0, $balance->available)),
                 'type' => mb_strtolower($type->name),
                 'after' => $balance->waiting > 0 ? (string) __('leave.request.over_balance.after_waiting') : '',
@@ -255,7 +260,7 @@ final readonly class AskLeave
     private function notOpen(Staff $staff, int $year, int $startMonth): Problem
     {
         if (! $this->policies->everOpened()) {
-            return new Problem(409, ProblemCodes::LEAVE_REQUEST_YEAR_NOT_OPEN, replace: ['detail' => (string) __('leave.request.year_not_open.not_set_up')]);
+            return self::yearNotOpen((string) __('leave.request.year_not_open.not_set_up'));
         }
 
         // The next daily run (00:30 UTC), as the school's date; compared as Y-m-d text, so no time zone counts.
@@ -264,10 +269,19 @@ final readonly class AskLeave
         $nextRun = $this->clock->local($now->lessThan($run) ? $run : $run->addDay())->toDateString();
         $opens = max(LeaveYear::start($year, $startMonth)->toDateString(), $nextRun, $staff->joined_on?->toDateString() ?? $nextRun);
 
-        return new Problem(409, ProblemCodes::LEAVE_REQUEST_YEAR_NOT_OPEN, replace: ['detail' => (string) __('leave.request.year_not_open.opens_on', [
+        return self::yearNotOpen((string) __('leave.request.year_not_open.opens_on', [
             'year' => (string) $year,
             'date' => CarbonImmutable::parse($opens)->translatedFormat('j M Y'),
-        ])]);
+        ]));
+    }
+
+    /**
+     * The one maker of 409 year_not_open: its lang text is the whole sentence `:detail` (ruling T139), so every
+     * refusal must name it, or the person would read ":detail" (AskLeaveTest pins that nothing else throws the code).
+     */
+    private static function yearNotOpen(string $detail): Problem
+    {
+        return new Problem(409, ProblemCodes::LEAVE_REQUEST_YEAR_NOT_OPEN, replace: ['detail' => $detail]);
     }
 
     /** Tells everyone else who decides leave (LeaveDeciders), each through their staff record. */

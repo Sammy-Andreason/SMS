@@ -16,7 +16,8 @@ use LogicException;
 
 /**
  * The school web's left navigation: the Platform's home, "Approvals (n)" for a user with a queue to decide (plan
- * M5), then every module's manifest `nav` entries, in module order, then the Platform's settings and support access.
+ * M5), then every module's manifest `nav` entries, in module order (an entry with `after` right after that route), then
+ * the Platform's settings and support access.
  * A user sees only the entries whose permission their access in this school grants. Of a module that is off in the current school (SchoolModules) they see only the
  * entry of its start route (`switch.startRoute`), the page that switches it on. The Settings entry shows to whoever
  * may open any settings page, and links to the first one they may. An entry with a `shownWhen` condition shows only
@@ -81,7 +82,43 @@ final readonly class Navigation
 
         usort($visible, fn (NavItem $a, NavItem $b): int => array_search($a->group, NavItem::GROUPS, true) <=> array_search($b->group, NavItem::GROUPS, true));
 
-        return $visible;
+        return self::placeAfter($visible);
+    }
+
+    /**
+     * Moves each entry with an `after` right after that route's entry under its heading, or to its heading's end when
+     * that entry is not shown; every other entry keeps its order.
+     *
+     * @param  list<NavItem>  $items
+     * @return list<NavItem>
+     */
+    private static function placeAfter(array $items): array
+    {
+        $placed = array_values(array_filter($items, fn (NavItem $item): bool => $item->after === null));
+
+        foreach ($items as $item) {
+            if ($item->after === null) {
+                continue;
+            }
+
+            // The `after` entry under its heading, else the heading's last entry, else (an empty heading) the last
+            // entry of the headings before it.
+            $rank = array_search($item->group, NavItem::GROUPS, true);
+            $after = null;
+            $last = null;
+            $before = -1;
+            foreach ($placed as $index => $other) {
+                if ($other->group === $item->group) {
+                    $last = $index;
+                    $after = $other->route === $item->after ? $index : $after;
+                } elseif (array_search($other->group, NavItem::GROUPS, true) < $rank) {
+                    $before = $index;
+                }
+            }
+            array_splice($placed, ($after ?? $last ?? $before) + 1, 0, [$item]);
+        }
+
+        return $placed;
     }
 
     /** @param  class-string<NavCondition>  $class */

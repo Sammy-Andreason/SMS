@@ -13,6 +13,7 @@ use App\Modules\Leave\Support\LeaveDays;
 use App\Modules\Leave\Support\LeaveYear;
 use App\Modules\People\Models\Staff;
 use App\Platform\Database\Transactions;
+use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 
@@ -35,12 +36,21 @@ final readonly class OpenLeaveYear
         private SchoolClock $clock,
     ) {}
 
-    public function handle(Staff $staff, int $year): void
+    /**
+     * @param  int|null  $startMonth  the start month $year was worked out on, when the caller read it before this
+     *                                transaction: a start changed since refuses (FieldError on `grant`), as the year
+     *                                may no longer be the one meant
+     */
+    public function handle(Staff $staff, int $year, ?int $startMonth = null): void
     {
-        Transactions::run(function () use ($staff, $year): void {
+        Transactions::run(function () use ($staff, $year, $startMonth): void {
+            // The start month first, held still and read as committed (L2 review m2), then the person.
+            $month = $this->policies->holdStartMonth();
+            if ($startMonth !== null && $startMonth !== $month) {
+                throw new FieldError('grant', 'leave.balances.year_start_changed');
+            }
             $locked = $this->writer->lock($staff->id);
             $joinedOn = $locked->joined_on === null ? null : CarbonImmutable::parse($locked->joined_on->toDateString());
-            $startMonth = $this->policies->startMonth();
 
             $opened = LeaveYearOpening::query()->where('staff_id', $locked->id)->where('leave_year', $year)->pluck('leave_type_id')->all();
             $typeIds = LeaveType::query()->whereNull('archived_at')->whereNotIn('id', $opened)->orderBy('position')->orderBy('id')->pluck('id')->all();
@@ -51,12 +61,19 @@ final readonly class OpenLeaveYear
                     continue;
                 }
 
-                $inForce = $this->policies->for($type, $year);
-                if ($inForce === null) {
+                if ($this->policies->for($type, $year) === null) {
                     continue;
                 }
 
-                $this->open($locked, $type, LeavePolicyVersion::query()->whereKey($inForce->id)->lockForUpdate()->firstOrFail(), $year, $joinedOn, $startMonth);
+                // Years skipped since their last opening (the type archived, or they were, for a whole leave year)
+                // are opened first with nothing granted, each closing the year before it, so last opened year's
+                // balance is carried or lapsed, never left behind (L2 review m3, ruling T168).
+                $last = LeaveYearOpening::query()->where('staff_id', $locked->id)->where('leave_type_id', $type->id)->where('leave_year', '<', $year)->max('leave_year');
+                for ($gap = is_numeric($last) ? (int) $last + 1 : $year; $gap < $year; $gap++) {
+                    $this->open($locked, $type, $this->lockedPolicy($type, $gap), $gap, $joinedOn, $month, grant: false);
+                }
+
+                $this->open($locked, $type, $this->lockedPolicy($type, $year), $year, $joinedOn, $month);
             }
         });
     }
@@ -69,14 +86,23 @@ final readonly class OpenLeaveYear
     public function everyone(int $year): void
     {
         $today = $this->clock->today()->toDateString();
+        $startMonth = $this->policies->startMonth();
 
         Staff::query()->active()
             ->where(fn ($query) => $query->whereNull('joined_on')->orWhere('joined_on', '<=', $today))
             ->lazyById(200)
-            ->each(fn (Staff $staff) => $this->handle($staff, $year));
+            ->each(fn (Staff $staff) => $this->handle($staff, $year, $startMonth));
     }
 
-    private function open(Staff $staff, LeaveType $type, LeavePolicyVersion $policy, int $year, ?CarbonImmutable $joinedOn, int $startMonth): void
+    /** The version in force for $type in $year, FOR UPDATE (one is: the caller checked, or a year before was opened). */
+    private function lockedPolicy(LeaveType $type, int $year): LeavePolicyVersion
+    {
+        $inForce = $this->policies->for($type, $year) ?? throw new \LogicException("No policy of leave type [{$type->id}] is in force in {$year}.");
+
+        return LeavePolicyVersion::query()->whereKey($inForce->id)->lockForUpdate()->firstOrFail();
+    }
+
+    private function open(Staff $staff, LeaveType $type, LeavePolicyVersion $policy, int $year, ?CarbonImmutable $joinedOn, int $startMonth, bool $grant = true): void
     {
         if ($policy->used_at === null) {
             $policy->forceFill(['used_at' => now()])->save();
@@ -93,7 +119,7 @@ final readonly class OpenLeaveYear
             $carried = $policy->carries_forward ? min($free, $policy->carry_forward_cap ?? $free) : 0.0;
         }
 
-        $granted = LeaveDays::proRata($policy->yearly_days, LeaveYear::monthsLeft($joinedOn, $year, $startMonth));
+        $granted = $grant ? LeaveDays::proRata($policy->yearly_days, LeaveYear::monthsLeft($joinedOn, $year, $startMonth)) : 0.0;
 
         // The opening first: every line of it points at it.
         $opening = LeaveYearOpening::query()->create([

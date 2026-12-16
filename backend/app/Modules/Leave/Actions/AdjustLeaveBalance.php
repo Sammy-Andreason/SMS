@@ -19,9 +19,11 @@ use App\Platform\Tenancy\CurrentSchool;
  * Adds days to, or takes days from, a staff member's leave type in the current leave year by hand, with a note (plan
  * L2): opening balances at go-live (T21), or a correction. `days` is not 0, a multiple of 0.5, from -366 to 366
  * (`leave.adjust.days_invalid`); the note is required, at most 200 characters (`leave.adjust.note_required`). The year
- * must be opened for that person and type (`leave.adjust.not_opened`), and the balance may not go below the days their
- * waiting requests hold (`leave.adjust.below_waiting`). Under the staff row lock, so the balance it checks is the one it
- * changes. The ledger line is the record (who, when, the note). Needs leave.balance.adjust.
+ * must be opened for that person and type (`leave.adjust.not_opened`), neither the person nor the type archived
+ * (`leave.adjust.staff_archived`, `leave.type_unavailable`: T137), and days taken away may not leave fewer than their
+ * waiting requests hold (`leave.adjust.below_waiting`; days added always go, T136). Under the staff row lock, so the
+ * balance it checks is the one it changes. The ledger line is the record (who, when, the note). Needs
+ * leave.balance.adjust.
  */
 final readonly class AdjustLeaveBalance
 {
@@ -52,14 +54,21 @@ final readonly class AdjustLeaveBalance
         $year = $this->policies->currentYear();
 
         Transactions::run(function () use ($staff, $type, $days, $note, $year): void {
-            $this->writer->lock($staff->id);
+            // The person and the type as they are now, under the person's lock: neither may be archived (T137).
+            if ($this->writer->lock($staff->id)->archived_at !== null) {
+                throw new FieldError('staff', 'leave.adjust.staff_archived');
+            }
+            if (! LeaveType::query()->whereKey($type->id)->whereNull('archived_at')->exists()) {
+                throw new FieldError('type', 'leave.type_unavailable');
+            }
 
             if (! $this->policies->isOpenedFor($staff->id, $type->id, $year)) {
                 throw new FieldError('days', 'leave.adjust.not_opened');
             }
 
             $balance = $this->balances->one($staff->id, $type->id, $year);
-            if ($balance->balance + $days < $balance->waiting) {
+            // Only taking days away can leave too few for the waiting requests; a correction upwards always goes (T136).
+            if ($days < 0 && $balance->balance + $days < $balance->waiting) {
                 throw new FieldError('days', 'leave.adjust.below_waiting');
             }
 

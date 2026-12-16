@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Leave\Actions\AdjustLeaveBalance;
+use App\Modules\Leave\Actions\ArchiveLeaveType;
 use App\Modules\Leave\LeaveSystemKey;
 use App\Modules\Leave\LedgerKind;
 use App\Modules\Leave\Livewire\Balances\Staff as StaffBalances;
@@ -98,4 +99,48 @@ it('refuses an adjustment to a facilitator and before the year is opened', funct
         ->set('adjustType', $casual->id)->set('adjustDays', '2')->set('adjustNote', 'Opening balance')->call('saveAdjustment')->assertForbidden();
 
     expect(LeaveLedgerLine::query()->where('kind', LedgerKind::Adjust)->count())->toBe(0);
+});
+
+it('lets a correction add days to a balance already below its waiting days, and still refuses taking more away (T136)', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::setupAdmin($a);
+    $staff = Staff::factory()->create();
+    LeaveLedgers::grantNow();
+    $casual = LeaveLedgers::type(LeaveSystemKey::Casual);
+    // 12 days taken of 10 (over the balance, as no Action allows): -2, with nothing waiting.
+    LeaveLedgers::takeOverBalance(LeaveLedgers::waiting($staff, $casual, '2027-04-05', '2027-04-20', 12, 2027));
+    expect(LeaveLedgers::balance($staff, $casual, 2027)->balance)->toBe(-2.0);
+
+    // +1 still leaves it below 0, yet a correction upwards is always allowed.
+    app(AdjustLeaveBalance::class)->handle($staff, $casual, 1, 'Correction');
+    expect(LeaveLedgers::balance($staff, $casual, 2027)->balance)->toBe(-1.0)
+        ->and(refusedWith(fn () => app(AdjustLeaveBalance::class)->handle($staff, $casual, -0.5, 'Correction')))->toBe('days|leave.adjust.below_waiting');
+});
+
+it('refuses an adjustment for an archived staff member or an archived type (T137)', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::setupAdmin($a);
+    $staff = Staff::factory()->create();
+    LeaveLedgers::grantNow();
+    $casual = LeaveLedgers::type(LeaveSystemKey::Casual);
+    $medical = LeaveLedgers::type(LeaveSystemKey::Medical);
+    $adjust = fn (Staff $who, LeaveType $type) => refusedWith(fn () => app(AdjustLeaveBalance::class)->handle($who, $type, 2, 'Opening balance'));
+
+    // The type archived after its year was opened: the year is opened, the type is not in use.
+    app(ArchiveLeaveType::class)->handle($medical);
+    expect($adjust($staff, $medical))->toBe('type|leave.type_unavailable');
+
+    $archived = Staff::factory()->create();
+    LeaveLedgers::grantNow();
+    $archived->forceFill(['archived_at' => now()])->save();
+    expect($adjust($archived, $casual))->toBe('staff|leave.adjust.staff_archived')
+        ->and(LeaveLedgerLine::query()->where('kind', LedgerKind::Adjust)->count())->toBe(0);
+
+    // From the screen: the type's refusal under the type, the staff member's above the form.
+    Livewire::test(StaffBalances::class, ['staff' => $staff])
+        ->set('adjustType', $medical->id)->set('adjustDays', '2')->set('adjustNote', 'Opening balance')->call('saveAdjustment')
+        ->assertHasErrors(['adjustType' => __('leave.type_unavailable')]);
+    Livewire::test(StaffBalances::class, ['staff' => $archived])
+        ->set('adjustType', $casual->id)->set('adjustDays', '2')->set('adjustNote', 'Opening balance')->call('saveAdjustment')
+        ->assertHasErrors(['formError' => __('leave.adjust.staff_archived')]);
 });

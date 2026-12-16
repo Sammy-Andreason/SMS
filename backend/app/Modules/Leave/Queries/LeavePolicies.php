@@ -8,15 +8,18 @@ use App\Modules\Leave\Models\LeavePolicyVersion;
 use App\Modules\Leave\Models\LeaveType;
 use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\Leave\Support\LeaveYear;
+use App\Platform\Database\Transactions;
 use App\Platform\Settings\Settings;
+use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
+use Illuminate\Support\Facades\DB;
 
 /** The current school's leave year and the policy in force for a leave type and a year (T14, T17). */
 final readonly class LeavePolicies
 {
     public const string START_MONTH = 'leave.year_start_month';
 
-    public function __construct(private Settings $settings, private SchoolClock $clock) {}
+    public function __construct(private Settings $settings, private SchoolClock $clock, private CurrentSchool $current) {}
 
     /** The version with the greatest effective year at or before $year, or null when none is. */
     public function for(LeaveType $type, int $year): ?LeavePolicyVersion
@@ -82,9 +85,35 @@ final readonly class LeavePolicies
         return $this->settings->int(self::START_MONTH);
     }
 
+    /**
+     * Holds the leave year start still until this transaction ends (a shared, transaction-scoped advisory lock: an
+     * opening takes it, and many openings take it at once) and answers the month as committed. SaveLeaveYearStart
+     * takes the same lock alone, so a change of the start and an opening take turns (L2 review m2): the change sees
+     * the opening, or the opening reads the changed month. Throws NotInTransaction outside a transaction.
+     */
+    public function holdStartMonth(): int
+    {
+        Transactions::requireTransaction('LeavePolicies::holdStartMonth()');
+        DB::select('select pg_advisory_xact_lock_shared(hashtext(?))', [$this->startMonthLock()]);
+
+        return $this->settings->fresh(self::START_MONTH)->int(self::START_MONTH);
+    }
+
+    /** The lock holdStartMonth() shares, taken alone until this transaction ends: by SaveLeaveYearStart only. */
+    public function lockStartMonth(): void
+    {
+        Transactions::requireTransaction('LeavePolicies::lockStartMonth()');
+        DB::select('select pg_advisory_xact_lock(hashtext(?))', [$this->startMonthLock()]);
+    }
+
     /** The leave year today falls in, in the school's time zone. */
     public function currentYear(): int
     {
         return LeaveYear::containing($this->clock->today(), $this->startMonth());
+    }
+
+    private function startMonthLock(): string
+    {
+        return 'leave_year_start:'.$this->current->require()->id;
     }
 }

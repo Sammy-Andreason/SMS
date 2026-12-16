@@ -211,3 +211,38 @@ it('serialises a cancel and an approval of the same request: one wins, the other
             ->and(LeaveLedgerLine::query()->where('kind', 'taken')->whereHas('request', fn ($q) => $q->where('status', '!=', 'approved'))->exists())->toBeFalse();
     });
 });
+
+// The request's own FOR UPDATE, under the staff lock (LeaveLedgerWriter::lock): a writer of the request that took no
+// staff lock is still waited for, and the decision or the cancel reads what it committed (L5 review).
+it('waits for the request\'s own row lock in an approval and a cancel, then finds it no longer waiting', function (): void {
+    leaveRequestRace(function (School $school, Staff $karma, User $decider): void {
+        $karmaUser = Auth::user() ?? throw new LogicException('Karma is not signed in.');
+        $first = askInRace(['from_date' => '2027-03-15', 'to_date' => '2027-03-17']);
+        $second = askInRace(['from_date' => '2027-03-22', 'to_date' => '2027-03-23']);
+
+        // The request cancelled on the other side, with no staff lock: only the request's row is held.
+        $holder = RaceHolder::start('leave_request_lock_cancel_holder', <<<'PHP'
+            $pdo->prepare("update leave_requests set status = 'cancelled', cancelled_at = now(), updated_at = now() where id = ?")->execute([$c['id']]);
+            echo 'cancelling';
+            PHP, ['school' => $school->id, 'id' => $first->id]);
+        deciderAccess($decider);
+        $refusal = LeaveAsks::refusal(fn () => app(ApproveLeave::class)->handle($first, null));
+
+        expect($holder->output())->toBe('cancelling')
+            ->and($refusal)->toBe([409, 'leave.request.not_waiting', 'This leave was already decided or cancelled.'])
+            ->and($first->refresh()->status)->toBe(LeaveRequestStatus::Cancelled)
+            ->and(LeaveLedgerLine::query()->where('leave_request_id', $first->id)->exists())->toBeFalse();
+
+        // The request turned down on the other side, with no staff lock; the cancel finds it decided.
+        $holder = RaceHolder::start('leave_request_lock_reject_holder', <<<'PHP'
+            $pdo->prepare("update leave_requests set status = 'rejected', decision = 'rejected', decision_reason = 'No', decided_by_user_id = ?, decided_at = now(), updated_at = now() where id = ?")->execute([$c['decider'], $c['id']]);
+            echo 'rejecting';
+            PHP, ['school' => $school->id, 'id' => $second->id, 'decider' => $decider->id]);
+        karmaAccess($karmaUser, $karma);
+        $refusal = LeaveAsks::refusal(fn () => app(CancelLeave::class)->handle($second));
+
+        expect($holder->output())->toBe('rejecting')
+            ->and($refusal)->toBe([409, 'leave.request.not_waiting', 'This leave was already decided or cancelled.'])
+            ->and($second->refresh()->status)->toBe(LeaveRequestStatus::Rejected);
+    });
+});

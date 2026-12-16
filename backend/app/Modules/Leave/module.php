@@ -46,8 +46,8 @@ return [
         ['group' => 'home', 'route' => 'leave.approvals', 'labelKey' => 'leave.nav.requests', 'icon' => 'list', 'permission' => P::REQUEST_DECIDE, 'active' => ['leave.approvals', 'leave.requests.*']],
         // The leave types and the leave year (L1). The starting types are seeded when this screen first opens, never
         // when a school is created (T50).
-        // Every staff member's leave balances (L2).
-        ['group' => 'school', 'route' => 'leave.balances', 'labelKey' => 'leave.nav.balances', 'icon' => 'users', 'permission' => P::BALANCE_VIEW_ALL, 'active' => ['leave.balances', 'leave.staff']],
+        // Every staff member's leave balances (L2), shown after People's Staff (ruling T173).
+        ['group' => 'school', 'after' => 'people.staff', 'route' => 'leave.balances', 'labelKey' => 'leave.nav.balances', 'icon' => 'users', 'permission' => P::BALANCE_VIEW_ALL, 'active' => ['leave.balances', 'leave.staff']],
         ['group' => 'settings', 'route' => 'leave.types', 'labelKey' => 'leave.nav.types', 'icon' => 'list', 'permission' => P::TYPES_MANAGE, 'active' => ['leave.types', 'leave.types.*']],
     ],
     // The approvals inbox counts the leave requests waiting for the signed-in user's decision (L5, N11).

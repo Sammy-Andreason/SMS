@@ -88,7 +88,10 @@ final class ProblemCodes
     /** Leave starting in a leave year already gone, or more than one leave year ahead. */
     public const string LEAVE_REQUEST_OUTSIDE_LEAVE_YEAR = 'leave.request.outside_leave_year';
 
-    /** Leave in a leave year not yet opened for the staff member and the type. */
+    /**
+     * Leave in a leave year not yet opened for the staff member and the type. Its text is `:detail` alone (ruling
+     * T139): thrown only through AskLeave::yearNotOpen, which always fills it.
+     */
     public const string LEAVE_REQUEST_YEAR_NOT_OPEN = 'leave.request.year_not_open';
 
     /** Leave spanning more than 366 days. */

@@ -184,6 +184,9 @@ it('ranks a present row above every other source', function (): void {
         '2027-03-05' => null, '2027-03-06' => null, '2027-03-07' => null, '2027-03-08' => 'leave', '2027-03-09' => 'leave',
         '2027-03-10' => 'leave', '2027-03-11' => null, '2027-03-12' => null,
     ]);
+    // The office's view of one day says the same of a day still to come inside approved leave: no status, no request.
+    $tomorrow = app(StaffDayStatuses::class)->forDay(CarbonImmutable::parse('2027-03-11'))[$karma->id];
+    expect([$tomorrow['status'], $tomorrow['source'], $tomorrow['leave_request_id']])->toBe([null, null, null]);
 });
 
 it('counts a month for the app', function (): void {

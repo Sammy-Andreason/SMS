@@ -80,7 +80,7 @@ class Staff extends Component
         $days = preg_match('/^[-+]?\d{1,3}(\.\d)?$/', $typed) === 1 ? (float) $typed : 0.0;
         $staff = $this->record();
 
-        if ($this->attempt(fn () => app(AdjustLeaveBalance::class)->handle($staff, $type, $days, $this->adjustNote), fields: ['days' => 'adjustDays', 'note' => 'adjustNote'])) {
+        if ($this->attempt(fn () => app(AdjustLeaveBalance::class)->handle($staff, $type, $days, $this->adjustNote), fields: ['days' => 'adjustDays', 'note' => 'adjustNote', 'type' => 'adjustType'])) {
             $this->adjustType = '';
             $this->adjustDays = '';
             $this->adjustNote = '';

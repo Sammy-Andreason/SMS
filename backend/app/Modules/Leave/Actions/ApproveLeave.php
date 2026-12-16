@@ -13,6 +13,7 @@ use App\Modules\Leave\Queries\LeaveBalances;
 use App\Modules\Leave\StaffDaySource;
 use App\Modules\Leave\StaffDayStatus;
 use App\Modules\Leave\Support\LeaveDays;
+use App\Modules\People\Models\Staff;
 use App\Modules\School\Contracts\SchoolCalendar;
 use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Approvals\ApprovalGuard;
@@ -78,6 +79,8 @@ final readonly class ApproveLeave
             if ($locked->days > $balance->balance) {
                 throw new Problem(409, ProblemCodes::LEAVE_REQUEST_OVER_BALANCE, replace: [
                     'days' => LeaveDays::label($locked->days),
+                    // Told to the decider, about the staff member's balance.
+                    'who' => (string) __('leave.request.over_balance.staff', ['name' => Staff::query()->findOrFail($locked->staff_id)->name]),
                     'available' => LeaveDays::label(max(0.0, $balance->balance)),
                     'type' => mb_strtolower(LeaveType::query()->findOrFail($locked->leave_type_id)->name),
                     'after' => '',
