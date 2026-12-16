@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Leave\Actions\AdjustLeaveBalance;
 use App\Modules\Leave\Actions\SaveLeaveType;
 use App\Modules\Leave\Actions\SaveLeaveYearStart;
+use App\Modules\Leave\Jobs\OpenLeaveYears;
 use App\Modules\Leave\LeaveSystemKey;
 use App\Modules\Leave\Ledger\OpenLeaveYear;
 use App\Modules\Leave\Livewire\Balances\Index;
@@ -16,7 +17,11 @@ use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\Leave\Queries\LeavePolicies;
 use App\Modules\People\Models\Staff;
 use App\Platform\Settings\Settings;
+use Illuminate\Console\Scheduling\CallbackEvent;
+use Illuminate\Console\Scheduling\Event;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LeaveLedgers;
@@ -358,4 +363,21 @@ it('follows a July leave year start', function (): void {
         ->and(LeaveLedgers::balance($joiner, LeaveSystemKey::Casual, 2027)->granted)->toBe(10.0)
         ->and(LeaveLedgers::balance($joiner, LeaveSystemKey::Casual, 2026)->lapsed)->toBe(7.5)
         ->and(LeaveLedgers::balance($joiner, LeaveSystemKey::Earned, 2027)->carriedForward)->toBe(9.0);
+});
+
+it('schedules the daily opening at 00:30 UTC for every active school', function (): void {
+    // Ruling T121: 06:30 in Thimphu, after the school's day has turned.
+    [$a, $b] = twoSchools();
+    $b->forceFill(['is_active' => false])->save();
+    Queue::fake();
+
+    $event = collect(app(Schedule::class)->events())->first(fn (Event $event): bool => $event->description === OpenLeaveYears::SCHEDULE);
+    expect($event)->toBeInstanceOf(CallbackEvent::class)
+        ->and($event?->expression)->toBe('30 0 * * *');
+
+    $event?->run(app());
+
+    $schools = Queue::pushed(OpenLeaveYears::class)->map(fn (mixed $job): string => $job instanceof OpenLeaveYears ? $job->schoolId : '')->all();
+    expect(in_array($a->id, $schools, true))->toBeTrue()
+        ->and(in_array($b->id, $schools, true))->toBeFalse();
 });
