@@ -39,7 +39,9 @@ use LogicException;
  * (the accountant, who asks for releases); an approved one as a fee payment is voided (D20), on the day it was decided:
  * fees.deposit.record on that school day, fees.deposit.approve (the principal) after it; a paid one the same on the day
  * it was marked paid (`paid_at`). The permission is asked again of the row under its lock, since a release approved or
- * marked paid meanwhile is the principal's once that day has passed.
+ * marked paid meanwhile is the principal's once that day has passed. Before the lock only one of the two is asked for,
+ * and under it a void or rejected release is refused before its permission is asked (ruling C-9): an approver who
+ * retries a void is told it is voided already, not refused fees.deposit.record.
  *
  * Refused: a blank reason (`reason`, `fees.deposit.release.void.reason_required`); under the lock, a release voided
  * already (`release`, `fees.deposit.release.void.already_voided`), a rejected one, which holds nothing (`release`,
@@ -73,12 +75,13 @@ final readonly class VoidDepositRelease
     public function handle(FeeDepositRelease $release, string $reason): void
     {
         $this->current->require();
-        AccessContext::require($this->permissionFor($release));
+        // Before the lock, only that the user may void some release: which permission this one needs is decided from
+        // the row under the lock, after its "voided already" or rejected refusal (ruling C-9).
+        AccessContext::requireAny(FeesPermission::DEPOSIT_RECORD, FeesPermission::DEPOSIT_APPROVE);
         $reason = FieldInput::requiredText($reason, new FieldError('reason', 'fees.deposit.release.void.reason_required'));
 
         Transactions::run(function () use ($release, $reason): void {
             $locked = self::lockRelease($release);
-            $userId = AccessContext::require($this->permissionFor($locked))->userId;
             $refused = [
                 DepositReleaseStatus::Void->value => new FieldError('release', 'fees.deposit.release.void.already_voided'),
                 DepositReleaseStatus::Rejected->value => new FieldError('release', 'fees.deposit.release.void.rejected'),
@@ -86,6 +89,7 @@ final readonly class VoidDepositRelease
             if ($refused !== null) {
                 throw $refused;
             }
+            $userId = AccessContext::require($this->permissionFor($locked))->userId;
             if ($locked->status !== DepositReleaseStatus::Requested) {
                 $this->undo($locked, $reason, $userId);
             }

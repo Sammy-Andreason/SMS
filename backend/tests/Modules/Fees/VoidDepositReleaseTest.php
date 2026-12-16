@@ -300,6 +300,33 @@ it('refuses a second void, a rejected release and a blank reason, and a facilita
         ->and($waiting->refresh()->status)->toBe(DepositReleaseStatus::Requested);
 });
 
+it('answers an approver who retries a void with "voided already", from a fresh copy and a stale one, and a rejected release with its own refusal, before any permission is asked (ruling C-9)', function (): void {
+    ['school' => $school, 'student' => $student, 'principal' => $principal, 'accountant' => $accountant] = DepositReleases::school();
+    $rejected = DepositReleases::ask($student, 1_000, 0, 0);
+    FeeConcessions::decideAs($school, $principal, $accountant, fn () => app(RejectDepositRelease::class)->handle($rejected, 'Not assessed'));
+    $release = DepositReleases::approved($school, $student, $principal, $accountant, 12_500, 0, 0);
+    DepositReleases::markPaid($release);
+    $stale = FeeDepositRelease::query()->findOrFail($release->id);
+
+    // A later day: only the principal may void the paid release, and does.
+    Carbon::setTestNow('2026-11-16 10:00:00');
+    ActsInSchool::signedIn($school, $principal);
+    vdrVoid($release);
+    $journals = DB::table('journals')->count();
+
+    // The retry, from the copy the screen held (paid) and from a fresh one (void): "voided already", not a refusal
+    // of fees.deposit.record, which a void release would otherwise be asked for.
+    expect(refusedWith(fn () => vdrVoid($stale)))->toBe('release|fees.deposit.release.void.already_voided')
+        ->and(refusedWith(fn () => vdrVoid(FeeDepositRelease::query()->findOrFail($release->id))))->toBe('release|fees.deposit.release.void.already_voided')
+        ->and(refusedWith(fn () => vdrVoid($rejected->refresh())))->toBe('release|fees.deposit.release.void.rejected')
+        ->and(DB::table('journals')->count())->toBe($journals);
+
+    // Who may void is unchanged: one with neither void permission is refused before anything, on any release.
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Facilitator));
+    expect(fn () => vdrVoid($release))->toThrow(AuthorizationException::class)
+        ->and(fn () => vdrVoid($rejected))->toThrow(AuthorizationException::class);
+});
+
 it('keeps the three ties at nothing after the void', function (): void {
     ['school' => $school, 'student' => $student, 'principal' => $principal, 'accountant' => $accountant] = DepositReleases::school();
     $first = DepositReleases::approved($school, $student, $principal, $accountant, 0, 2_500, 0);
