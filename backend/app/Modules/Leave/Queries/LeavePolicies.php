@@ -79,7 +79,8 @@ final readonly class LeavePolicies
     {
         $opened = LeaveYearOpening::query()->when($staffId !== null, fn ($query) => $query->where('staff_id', $staffId))
             ->distinct()->get(['leave_year'])->map(fn (LeaveYearOpening $opening): int => $opening->leave_year)->all();
-        $years = array_values(array_unique([$this->currentYear(), ...$opened]));
+        // rsort() numbers the list afresh.
+        $years = array_unique([$this->currentYear(), ...$opened]);
         rsort($years);
 
         return $years;

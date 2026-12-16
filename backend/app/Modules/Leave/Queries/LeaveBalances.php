@@ -83,7 +83,7 @@ final readonly class LeaveBalances
 
         $opened = [];
         foreach (LeaveYearOpening::query()->whereIn('staff_id', $staffIds)->whereIn('leave_type_id', $typeIds)->where('leave_year', $year)->get(['staff_id', 'leave_type_id']) as $opening) {
-            $opened[$opening->staff_id.'|'.$opening->leave_type_id] = true;
+            $opened[] = $opening->staff_id.'|'.$opening->leave_type_id;
         }
 
         $result = [];
@@ -92,7 +92,7 @@ final readonly class LeaveBalances
             foreach ($types as $type) {
                 $key = $staffId.'|'.$type->id;
                 $kinds = $parts[$key] ?? [];
-                $isOpened = isset($opened[$key]);
+                $isOpened = in_array($key, $opened, true);
                 if (! $keepAll && $type->archived_at !== null && $kinds === [] && ! $isOpened) {
                     continue;
                 }
@@ -126,12 +126,20 @@ final readonly class LeaveBalances
 
     private static function text(mixed $value): string
     {
-        return is_string($value) ? $value : throw new \UnexpectedValueException('A text column read as '.get_debug_type($value).'.');
+        if (is_string($value)) {
+            return $value;
+        }
+
+        throw new \UnexpectedValueException('A text column read as '.get_debug_type($value).'.');
     }
 
-    /** A numeric(5,1) sum as the database gives it (a string), as a float: halves are exact. */
+    /** A numeric(5,1) sum as the database gives it (a string), as a float (adding 0.0 makes it one): halves are exact. */
     private static function days(mixed $value): float
     {
-        return is_numeric($value) ? (float) $value + 0.0 : throw new \UnexpectedValueException('A days sum read as '.get_debug_type($value).'.');
+        if (is_numeric($value)) {
+            return $value + 0.0;
+        }
+
+        throw new \UnexpectedValueException('A days sum read as '.get_debug_type($value).'.');
     }
 }

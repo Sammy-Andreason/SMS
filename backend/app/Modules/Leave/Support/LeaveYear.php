@@ -21,7 +21,8 @@ final class LeaveYear
     /** The first day of leave year $year. */
     public static function start(int $year, int $startMonth): CarbonImmutable
     {
-        return CarbonImmutable::createStrict($year, $startMonth, 1, 0, 0, 0);
+        // Midnight: createStrict's hour, minute and second are 0 unless given.
+        return CarbonImmutable::createStrict($year, $startMonth, 1);
     }
 
     /** The last day of leave year $year. */

@@ -79,8 +79,9 @@ final readonly class ApproveLeave
             if ($locked->days > $balance->balance) {
                 throw new Problem(409, ProblemCodes::LEAVE_REQUEST_OVER_BALANCE, replace: [
                     'days' => LeaveDays::label($locked->days),
-                    // Told to the decider, about the staff member's balance.
-                    'who' => (string) __('leave.request.over_balance.staff', ['name' => Staff::query()->findOrFail($locked->staff_id)->name]),
+                    // Told to the decider, about the staff member's balance. (__() of a key with text is a string: the
+                    // cast is for the type checker, so its mutant is ignored.)
+                    'who' => (string) __('leave.request.over_balance.staff', ['name' => Staff::query()->findOrFail($locked->staff_id)->name]), // @pest-mutate-ignore: RemoveStringCast
                     'available' => LeaveDays::label(max(0.0, $balance->balance)),
                     'type' => mb_strtolower(LeaveType::query()->findOrFail($locked->leave_type_id)->name),
                     'after' => '',

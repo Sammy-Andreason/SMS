@@ -40,7 +40,8 @@ final readonly class GrantLeaveYear
         $this->open->everyone($year);
 
         if (! $this->policies->isOpenedForAnyone($year)) {
-            throw new FieldError('grant', 'leave.balances.nothing_to_grant', ['year' => (string) $year]);
+            // The year reads the same as a number: the cast is for the type checker (mutant ignored).
+            throw new FieldError('grant', 'leave.balances.nothing_to_grant', ['year' => (string) $year]); // @pest-mutate-ignore: RemoveStringCast
         }
 
         return $year;

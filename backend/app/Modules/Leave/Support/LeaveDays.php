@@ -32,8 +32,9 @@ final class LeaveDays
         }
 
         return match ($type->counting) {
-            LeaveCounting::SchoolDays => (float) $calendar->countSchoolDays($first, $last),
-            LeaveCounting::CalendarDays => (float) ($first->startOfDay()->diffInDays($last->startOfDay()) + 1),
+            // A whole number of days either way, returned as a float.
+            LeaveCounting::SchoolDays => $calendar->countSchoolDays($first, $last),
+            LeaveCounting::CalendarDays => $first->startOfDay()->diffInDays($last->startOfDay()) + 1,
         };
     }
 
@@ -48,7 +49,8 @@ final class LeaveDays
     {
         $first = $from->format('D j M');
 
-        return $from->isSameDay($to) ? $first : (string) __('leave.request.range', ['from' => $first, 'to' => $to->format('D j M')]);
+        // `(string)` here and in label() is for the type checker: the text reads the same without it (mutants ignored).
+        return $from->isSameDay($to) ? $first : (string) __('leave.request.range', ['from' => $first, 'to' => $to->format('D j M')]); // @pest-mutate-ignore: RemoveStringCast
     }
 
     /** $days in words, with no trailing ".0": "half a day", "1 day", "2.5 days" (prototype fmtDays). */
@@ -57,7 +59,7 @@ final class LeaveDays
         return match ($days) {
             0.5 => __('leave.days.half'),
             1.0 => __('leave.days.one'),
-            default => __('leave.days.many', ['days' => (string) $days]),
+            default => __('leave.days.many', ['days' => (string) $days]), // @pest-mutate-ignore: RemoveStringCast
         };
     }
 }

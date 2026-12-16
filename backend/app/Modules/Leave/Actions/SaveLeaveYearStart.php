@@ -68,7 +68,9 @@ final readonly class SaveLeaveYearStart
             return;
         }
 
-        $versions = LeavePolicyVersion::query()->orderBy('effective_year', $years > 0 ? 'desc' : 'asc')->orderBy('id')->lockForUpdate()->get();
+        // $years is never 0 here, so `>= 0` or `> -1` would say the same: those mutants are ignored.
+        $forward = $years > 0; // @pest-mutate-ignore: GreaterToGreaterOrEqual,DecrementInteger
+        $versions = LeavePolicyVersion::query()->orderBy('effective_year', $forward ? 'desc' : 'asc')->orderBy('id')->lockForUpdate()->get();
         foreach ($versions as $version) {
             $version->effective_year += $years;
             $version->save();

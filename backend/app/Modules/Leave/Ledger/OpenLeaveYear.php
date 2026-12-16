@@ -71,7 +71,7 @@ final readonly class OpenLeaveYear
                 // are opened first with nothing granted, each closing the year before it, so last opened year's
                 // balance is carried or lapsed, never left behind (L2 review m3, ruling T168).
                 $last = LeaveYearOpening::query()->where('staff_id', $locked->id)->where('leave_type_id', $type->id)->where('leave_year', '<', $year)->max('leave_year');
-                for ($gap = is_numeric($last) ? (int) $last + 1 : $year; $gap < $year; $gap++) {
+                for ($gap = is_int($last) ? $last + 1 : $year; $gap < $year; $gap++) {
                     $this->open($locked, $type, $this->lockedPolicy($type, $gap), $gap, $joinedOn, $month, grant: false);
                 }
 
@@ -127,14 +127,10 @@ final readonly class OpenLeaveYear
 
         // The year before closes, if it was opened for them: what is free of its waiting requests carries forward up
         // to the cap or lapses; the waiting days stay there until each request is decided (T19). A negative balance
-        // stays as it is.
-        $free = 0.0;
-        $carried = 0.0;
-        if ($this->policies->isOpenedFor($staff->id, $type->id, $year - 1)) {
-            $before = $this->balances->one($staff->id, $type->id, $year - 1);
-            $free = max(0.0, $before->balance - $before->waiting);
-            $carried = $policy->carries_forward ? min($free, $policy->carry_forward_cap ?? $free) : 0.0;
-        }
+        // stays as it is. Nothing is free in a year that was not opened for them.
+        $before = $this->policies->isOpenedFor($staff->id, $type->id, $year - 1) ? $this->balances->one($staff->id, $type->id, $year - 1) : null;
+        $free = $before === null ? 0.0 : max(0.0, $before->balance - $before->waiting);
+        $carried = $policy->carries_forward ? min($free, $policy->carry_forward_cap ?? $free) : 0.0;
 
         $granted = $grant ? LeaveDays::proRata($policy->yearly_days, LeaveYear::monthsLeft($joinedOn, $year, $startMonth)) : 0.0;
 

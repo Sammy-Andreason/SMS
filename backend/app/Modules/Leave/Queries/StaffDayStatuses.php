@@ -42,7 +42,7 @@ final readonly class StaffDayStatuses
         $today = $this->clock->today()->toDateString();
         $joined = Staff::query()->findOrFail($staffId)->joined_on?->toDateString();
 
-        $schoolDays = array_fill_keys(array_map(fn (CarbonImmutable $day): string => $day->toDateString(), $this->calendar->schoolDaysBetween($from, $to)), true);
+        $schoolDays = array_flip(array_map(fn (CarbonImmutable $day): string => $day->toDateString(), $this->calendar->schoolDaysBetween($from, $to)));
         $rows = StaffAttendanceDay::query()->where('staff_id', $staffId)
             ->whereBetween('date', [$from->toDateString(), $to->toDateString()])
             ->get()->keyBy(fn (StaffAttendanceDay $row): string => $row->date->toDateString());

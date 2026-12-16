@@ -27,6 +27,9 @@ use Illuminate\Support\Str;
  */
 final readonly class LeaveApprovalsService implements LeaveApprovals
 {
+    /** What view() reads of a request, loaded with it. */
+    private const array RELATIONS = ['staff', 'type', 'decider'];
+
     public function __construct(
         private LeaveBalances $balances,
         private LeaveOverlaps $overlaps,
@@ -45,7 +48,10 @@ final readonly class LeaveApprovalsService implements LeaveApprovals
     {
         $access = AccessContext::current();
 
-        return $access === null || $limit < 1 ? [] : $this->views(LeaveApprovalsQuery::decided($access)->limit($limit));
+        // A limit of 0 reads no rows either way, so `< 0` says the same (mutant ignored); a negative limit would read all.
+        $none = $access === null || $limit < 1; // @pest-mutate-ignore: DecrementInteger
+
+        return $none ? [] : $this->views(LeaveApprovalsQuery::decided($access)->limit($limit));
     }
 
     /** Null without leave.request.decide, as the lists are empty then (L5 review m3). */
@@ -81,7 +87,7 @@ final readonly class LeaveApprovalsService implements LeaveApprovals
     /** $request as its decider reads it, with its type's balance in its leave year and who else is away then. */
     public function view(LeaveRequest $request): LeaveRequestView
     {
-        $request->loadMissing(['staff', 'type', 'decider']);
+        $request->loadMissing(self::RELATIONS);
         $balance = $this->balances->one($request->staff_id, $request->leave_type_id, $request->leave_year);
         $waits = $request->status === LeaveRequestStatus::Waiting;
         $others = array_values(array_unique(array_column($this->overlaps->during($request->from_date, $request->to_date, $request->staff_id), 'name')));
@@ -116,12 +122,18 @@ final readonly class LeaveApprovalsService implements LeaveApprovals
      */
     private function views(Builder $query): array
     {
-        return array_values(array_map(fn (LeaveRequest $request): LeaveRequestView => $this->view($request), $query->with(['staff', 'type', 'decider'])->get()->all()));
+        $views = [];
+        foreach ($query->with(self::RELATIONS)->get() as $request) {
+            $views[] = $this->view($request);
+        }
+
+        return $views;
     }
 
     /** The request $requestId of this school (row-level security), or null; a text that is no uuid finds none. */
     private static function request(string $requestId): ?LeaveRequest
     {
-        return Str::isUuid($requestId) ? LeaveRequest::query()->find(strtolower($requestId)) : null;
+        // The uuid column reads either case.
+        return Str::isUuid($requestId) ? LeaveRequest::query()->find($requestId) : null;
     }
 }

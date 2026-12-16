@@ -190,7 +190,7 @@ final readonly class AskLeave
         if (! $this->policies->isOpenedFor($staff->id, $type->id, $year)) {
             throw $this->notOpen($staff, $type, $year, $startMonth);
         }
-        if ((int) $first->diffInDays($last) + 1 > self::MAX_SPAN_DAYS) {
+        if ($first->diffInDays($last) + 1 > self::MAX_SPAN_DAYS) {
             throw new Problem(422, ProblemCodes::LEAVE_REQUEST_TOO_LONG);
         }
 
@@ -216,12 +216,14 @@ final readonly class AskLeave
         $days = LeaveDays::count($type, $first, $last, $halfDay, $this->calendar);
         $balance = $this->balances->one($staff->id, $type->id, $year);
         if ($days > $balance->available) {
+            // Each `(string)` in this class is for the type checker: __() of a key with text, and a number in a
+            // replacement, read the same without it, so those mutants are ignored.
             throw new Problem(409, ProblemCodes::LEAVE_REQUEST_OVER_BALANCE, replace: [
                 'days' => LeaveDays::label($days),
-                'who' => (string) __('leave.request.over_balance.you'),
+                'who' => (string) __('leave.request.over_balance.you'), // @pest-mutate-ignore: RemoveStringCast
                 'available' => LeaveDays::label(max(0.0, $balance->available)),
                 'type' => mb_strtolower($type->name),
-                'after' => $balance->waiting > 0 ? (string) __('leave.request.over_balance.after_waiting') : '',
+                'after' => $balance->waiting > 0 ? (string) __('leave.request.over_balance.after_waiting') : '', // @pest-mutate-ignore: RemoveStringCast
             ]);
         }
 
@@ -250,7 +252,7 @@ final readonly class AskLeave
             ->first();
 
         return $clash === null ? null : new Problem(409, ProblemCodes::LEAVE_REQUEST_OVERLAPS, replace: [
-            'status' => (string) __('leave.request.overlaps.'.$clash->status->value),
+            'status' => (string) __('leave.request.overlaps.'.$clash->status->value), // @pest-mutate-ignore: RemoveStringCast
             'range' => LeaveDays::range($clash->from_date, $clash->to_date),
         ]);
     }
@@ -264,10 +266,10 @@ final readonly class AskLeave
     private function notOpen(Staff $staff, LeaveType $type, int $year, int $startMonth): Problem
     {
         if (! $this->policies->everOpened()) {
-            return self::yearNotOpen((string) __('leave.request.year_not_open.not_set_up'));
+            return self::yearNotOpen((string) __('leave.request.year_not_open.not_set_up')); // @pest-mutate-ignore: RemoveStringCast
         }
         if ($this->policies->for($type, $year) === null) {
-            return self::yearNotOpen((string) __('leave.request.year_not_open.later_year'));
+            return self::yearNotOpen((string) __('leave.request.year_not_open.later_year')); // @pest-mutate-ignore: RemoveStringCast
         }
 
         // The next daily run (00:30 UTC), as the school's date; compared as Y-m-d text, so no time zone counts.
@@ -276,8 +278,8 @@ final readonly class AskLeave
         $nextRun = $this->clock->local($now->lessThan($run) ? $run : $run->addDay())->toDateString();
         $opens = max(LeaveYear::start($year, $startMonth)->toDateString(), $nextRun, $staff->joined_on?->toDateString() ?? $nextRun);
 
-        return self::yearNotOpen((string) __('leave.request.year_not_open.opens_on', [
-            'year' => (string) $year,
+        return self::yearNotOpen((string) __('leave.request.year_not_open.opens_on', [ // @pest-mutate-ignore: RemoveStringCast
+            'year' => (string) $year, // @pest-mutate-ignore: RemoveStringCast
             'date' => CarbonImmutable::parse($opens)->translatedFormat('j M Y'),
         ]));
     }
@@ -296,8 +298,8 @@ final readonly class AskLeave
     {
         $type = LeaveType::query()->findOrFail($request->leave_type_id);
         $notice = new AppNotice(
-            (string) __('leave.notice.request_submitted.title'),
-            (string) __('leave.notice.request_submitted.body', [
+            (string) __('leave.notice.request_submitted.title'), // @pest-mutate-ignore: RemoveStringCast
+            (string) __('leave.notice.request_submitted.body', [ // @pest-mutate-ignore: RemoveStringCast
                 'name' => $staff->name,
                 'days' => LeaveDays::label($request->days),
                 'type' => mb_strtolower($type->name),

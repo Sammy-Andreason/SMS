@@ -68,7 +68,9 @@ final readonly class AdjustLeaveBalance
 
             $balance = $this->balances->one($staff->id, $type->id, $year);
             // Only taking days away can leave too few for the waiting requests; a correction upwards always goes (T136).
-            if ($days < 0 && $balance->balance + $days < $balance->waiting) {
+            // $days is never 0 here (refused above), so `<= 0` would say the same: that mutant is ignored.
+            $takesAway = $days < 0; // @pest-mutate-ignore: SmallerToSmallerOrEqual
+            if ($takesAway && $balance->balance + $days < $balance->waiting) {
                 throw new FieldError('days', 'leave.adjust.below_waiting');
             }
 

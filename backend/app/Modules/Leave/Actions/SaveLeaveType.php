@@ -50,9 +50,11 @@ final readonly class SaveLeaveType
         $policy = $this->policy($input);
         $year = $this->year($input['effective_year'] ?? null);
 
-        $taken = LeaveType::query()->where('name_key', mb_strtolower($name))
-            ->when($type?->exists, fn ($query) => $query->whereKeyNot($type?->id))->exists();
-        if ($taken) {
+        $sameName = LeaveType::query()->where('name_key', mb_strtolower($name));
+        if ($type !== null && $type->exists) {
+            $sameName->whereKeyNot($type->id);
+        }
+        if ($sameName->exists()) {
             throw new FieldError('name', 'leave.type.name_taken');
         }
 
@@ -82,7 +84,7 @@ final readonly class SaveLeaveType
     {
         $last = LeaveType::query()->max('position');
 
-        return is_numeric($last) ? (int) $last : 0;
+        return is_int($last) ? $last : 0;
     }
 
     /**
@@ -92,8 +94,9 @@ final readonly class SaveLeaveType
     {
         $version = LeavePolicyVersion::query()->where('leave_type_id', $type->id)->where('effective_year', $year)->lockForUpdate()->first();
 
-        // The policy in force that year already says this: nothing changes, so nothing is refused (T103).
-        $inForce = $version ?? $this->policies->for($type, $year);
+        // The policy in force that year (its own version when it has one) already says this: nothing changes, so
+        // nothing is refused (T103).
+        $inForce = $this->policies->for($type, $year);
         if ($inForce !== null && self::says($inForce, $policy)) {
             return;
         }
@@ -149,7 +152,7 @@ final readonly class SaveLeaveType
     {
         $year = match (true) {
             is_int($value) => $value,
-            is_string($value) && preg_match('/^\d{4}$/', trim($value)) === 1 => (int) trim($value),
+            is_string($value) && preg_match('/^\d{4}$/', trim($value)) === 1 => (int) $value,
             default => null,
         };
         $current = $this->policies->currentYear();
@@ -161,11 +164,12 @@ final readonly class SaveLeaveType
     private static function days(mixed $value): ?float
     {
         $days = match (true) {
-            is_int($value), is_float($value) => (float) $value,
-            is_string($value) && preg_match('/^\d{1,3}(\.\d)?$/', trim($value)) === 1 => (float) trim($value),
+            is_int($value), is_float($value) => $value,
+            is_string($value) && preg_match('/^\d{1,3}(\.\d)?$/', trim($value)) === 1 => (float) $value,
             default => null,
         };
 
+        // An int is returned as a float (the return type converts it).
         return $days !== null && $days >= 0 && $days <= 366 && fmod($days * 2, 1.0) === 0.0 ? $days : null;
     }
 }

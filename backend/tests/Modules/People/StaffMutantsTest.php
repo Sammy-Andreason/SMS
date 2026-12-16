@@ -148,3 +148,39 @@ it('refuses a taken staff number before it writes anything', function (): void {
     expect($refused)->toBe('staff_no|people.staff.staff_no_taken')
         ->and($writes)->toBe([]);
 });
+
+it('refuses a taken staff number before it even tries to write (Phase L gates: SaveStaff line 114)', function (): void {
+    // QueryExecuted fires only for a statement that succeeded, so a write the unique index refused would not show
+    // there: listen before each statement runs instead.
+    [$a] = twoSchools();
+    ActsInSchool::setupAdmin($a);
+    inSchool($a, fn (): Staff => app(SaveStaff::class)->handle(['name' => 'Karma', 'staff_no' => 'T-001', 'roles' => []]));
+    $tried = [];
+    DB::connection()->beforeExecuting(function (string $sql) use (&$tried): void {
+        if (preg_match('/^(insert into|update) "staff"/', $sql) === 1) {
+            $tried[] = $sql;
+        }
+    });
+
+    expect(refusedWith(fn () => inSchool($a, fn (): Staff => app(SaveStaff::class)->handle(['name' => 'Pema', 'staff_no' => 'T-001', 'roles' => []]))))
+        ->toBe('staff_no|people.staff.staff_no_taken')
+        ->and($tried)->toBe([]);
+});
+
+it('reconciles a staff member\'s logins on every save, even one that changes no contact (Phase L gates: SaveStaff line 130)', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::setupAdmin($a);
+    UserIdentifier::factory()->create(['type' => IdentifierType::Email, 'value' => 'pema@example.com']);
+    $staff = inSchool($a, fn (): Staff => app(SaveStaff::class)->handle(['name' => 'Pema Lhamo', 'email' => 'pema@example.com', 'roles' => ['facilitator']]));
+    $logins = fn (): int => inSchool($a, fn (): int => count(dbRows('select user_id from school_logins where staff_id = ?', [$staff->id])));
+    expect($logins())->toBe(1);
+
+    // The email changed by a write that fires no model event (ReconcilesLogins skips it): the binding is stale.
+    inSchool($a, fn () => DB::table('staff')->where('id', $staff->id)->update(['email' => 'pema.lhamo@example.com']));
+    expect($logins())->toBe(1);
+
+    // A save that changes only the name brings the bindings in line with the record (read afresh, as a later request
+    // would: the model that created it would still count as just created).
+    inSchool($a, fn (): Staff => app(SaveStaff::class)->handle(['name' => 'Pema Lhamo Dorji'], Staff::query()->findOrFail($staff->id)));
+    expect($logins())->toBe(0);
+});

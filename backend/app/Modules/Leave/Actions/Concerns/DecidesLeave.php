@@ -48,11 +48,15 @@ trait DecidesLeave
         }
     }
 
-    /** The one maker of 403 not_yours_to_decide: its lang text ends in `:why`, which every refusal fills. */
+    /**
+     * The one maker of 403 not_yours_to_decide: its lang text ends in `:why`, which every refusal fills. (Here and in
+     * tell(), `(string) __()` of a key with text is a string either way: the cast is for the type checker, and its
+     * mutant is ignored.)
+     */
     private static function notYours(bool $own): Problem
     {
         return new Problem(403, ProblemCodes::LEAVE_REQUEST_NOT_YOURS_TO_DECIDE, replace: [
-            'why' => $own ? (string) __('leave.request.not_yours_to_decide.own') : '',
+            'why' => $own ? (string) __('leave.request.not_yours_to_decide.own') : '', // @pest-mutate-ignore: RemoveStringCast
         ]);
     }
 
@@ -101,25 +105,25 @@ trait DecidesLeave
         $word = $locked->decision === ApprovalDecision::Approved ? 'approved' : 'rejected';
         $key = 'leave.notice.request_decided';
         $type = mb_strtolower(LeaveType::query()->findOrFail($locked->leave_type_id)->name);
-        $body = (string) __("{$key}.{$word}.body", [
+        $body = (string) __("{$key}.{$word}.body", [ // @pest-mutate-ignore: RemoveStringCast
             'type' => $type,
             'range' => LeaveDays::range($locked->from_date, $locked->to_date),
             'days' => LeaveDays::label($locked->days),
             'decider' => User::query()->findOrFail($deciderUserId)->display_name,
         ]);
         if ($word === 'rejected') {
-            $body .= (string) __("{$key}.rejected.".($lapsed ? 'lapsed' : 'unchanged'), ['type' => $type]);
+            $body .= (string) __("{$key}.rejected.".($lapsed ? 'lapsed' : 'unchanged'), ['type' => $type]); // @pest-mutate-ignore: RemoveStringCast
         }
         if ($locked->decision_reason !== null) {
-            $body .= (string) __("{$key}.note", ['note' => $locked->decision_reason]);
+            $body .= (string) __("{$key}.note", ['note' => $locked->decision_reason]); // @pest-mutate-ignore: RemoveStringCast
         }
 
         $notifier->notify('leave.request_decided', $to, new AppNotice(
-            (string) __("{$key}.{$word}.title"),
+            (string) __("{$key}.{$word}.title"), // @pest-mutate-ignore: RemoveStringCast
             $body,
             'leave.request',
             $locked->id,
-            emailSubject: (string) __("{$key}.subject"),
+            emailSubject: (string) __("{$key}.subject"), // @pest-mutate-ignore: RemoveStringCast
         ));
     }
 }
