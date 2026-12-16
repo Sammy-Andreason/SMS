@@ -97,6 +97,8 @@ final class MyLeaveController
     /**
      * My leave request.
      *
+     * One of my own requests. Another staff member's request answers 404, as if it did not exist.
+     *
      * @param  School  $school  bound by the route (the tenant middleware has already made it current)
      *
      * @throws Problem 403 leave.not_staff
@@ -114,7 +116,8 @@ final class MyLeaveController
     /**
      * Cancel my leave request.
      *
-     * Only while it is waiting: decided or cancelled already is refused. Needs an `Idempotency-Key`.
+     * Only while it is waiting: decided or cancelled already is refused. Needs an `Idempotency-Key`. Another staff
+     * member's request answers 404, as if it did not exist.
      *
      * @param  School  $school  bound by the route (the tenant middleware has already made it current)
      *

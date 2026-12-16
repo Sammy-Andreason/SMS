@@ -128,11 +128,14 @@ Contracts worth naming now:
 |----------|-------|---------|
 | `Poster` (post, reverse) | Ledger | Fees, Payables, Banking, Payroll |
 | `ChargeCreator` (add a charge to a student's dues) | Fees | Admissions, Enrichment, Library (fines) |
-| `LeaveCalendar` (unpaid days, who is on leave on a date) | Leave | Payroll, Timetable |
-| `StaffAttendanceSummary` | Leave | Payroll |
+| `StaffAway` (is a staff member away on leave on a date; built in Stage 2 Part 2) | Leave | Attendance (who takes roll call) |
+| `StaffToday` (who is present, on leave, absent and not marked on a date; built in Stage 2 Part 2) | Leave | Stage 2 Part 3 (the principal's overview) |
+| `LeaveApprovals` (waiting and decided leave requests, and deciding one; built in Stage 2 Part 2) | Leave | Stage 2 Part 3 (the principal's app) |
+| `LeaveCalendar` (unpaid days, who is on leave on a date; not built yet) | Leave | Payroll, Timetable |
+| `StaffAttendanceSummary` (not built yet) | Leave | Payroll |
 | `AssignmentMarks` (marks to count toward results) | Assignments | Results |
 | `Notifier` | Platform | all |
-| `SchoolCalendar` (is a date a school day, count and list school days, the previous one, school days ago) | School | Attendance; Leave and reports later |
+| `SchoolCalendar` (is a date a school day, count and list school days, the previous one, school days ago) | School | Attendance, Leave; reports later |
 | `RollCallTakers` (who takes a section's roll call on a date, and a staff member's sections) | Attendance | Stage 2 Parts 2 and 3 |
 | `RollCallStatus` (sections missing a roll call, each section's roll call of a day, the day's counts) | Attendance | Stage 2 Parts 2 and 3 |
 | `Audiences` (whom to tell: a student's family, a staff member, the principals) | Platform, bound by People | every module that notifies |
@@ -364,7 +367,7 @@ unique (school_id, <scope>, effective_from) where status = 'published'
 
 - The rule in force on date D is the published version with the greatest `effective_from <= D`. No `effective_to` column, so there are no gaps or overlaps to get wrong.
 - A published version is immutable (trigger). Changing a rate means publishing a new version with a new date. A version dated in the past cannot be published if a locked payroll run or closed period already used an older version for that date range, unless explicitly forced with an audited reason.
-- Used for: payroll component rules and slabs, leave policy, fee schedules (also scoped by academic year), late-fee and proration rules, library fine rules.
+- Used for: payroll component rules and slabs, fee schedules (also scoped by academic year), late-fee and proration rules, library fine rules. Leave policy uses a simpler form, one version per leave year that freezes once a year opening uses it (§5.1).
 
 **Custom fields.** Yes, but narrow. `custom_field_definitions (school_id, entity (student|staff|admission_application), key, label, type, options jsonb, required, position)` with values in one `custom jsonb` column on those three entities. PRD §7.1 needs this for admissions. Custom fields never drive money, access or calculations; anything that does becomes a real column. Not an EAV table. Built in Stage 5; nothing reserved before then.
 
@@ -435,6 +438,7 @@ Expenses, leave, payroll, term results, admissions and manual journals all follo
 - **Check:** a discovered test dataset runs every approvable model through "maker cannot approve own", "threshold" and "permission", and checks the `{table}_decided` trigger is there, naming the amount's columns when the rule has an amount. An architecture test requires every class that writes a decision to reference the guard.
 - **The principal's inbox** is a read-only query over the registered approvable types, not a table.
 - **Multi-step approval chains are not supported.** If a school ever needs them, that is when to build an engine.
+- **Leave requests are approvable** (Stage 2 Part 2, L5). `leave_requests` carries the approvable columns, and its queue `leave.requests` (page `leave.approvals`) counts in the principal's inbox. The rule is `leave.request.decide` (the principal and the school admin by default), with no amount threshold, and nobody decides their own request, so the principal's own leave goes to the school admin (T27). Rejecting needs a reason; approving takes an optional note (T28). Approving checks the balance again under the staff member's row lock and writes the `taken` line and today's leave mark in the same transaction. Leave is outside the money control pairs, because leave days are not money (T160, waiting for the owner).
 
 ### 3.14 Groups of schools (not built now)
 
@@ -611,22 +615,50 @@ Statement parsers are one class per bank format behind a `StatementParser` inter
 ### 5.1 Staff and leave (modules `People`, `Leave`)
 
 ```
+-- People (core)
 staff               id, school_id, staff_no, name, cid_encrypted, cid_hash, email, phone, joined_on, left_on,
-                    employment_type, status, custom jsonb
+                    employment_type null (permanent|contract|part_time|visiting), contract_ends_on null,
+                    probation_ends_on null, qualifications text null, status, custom jsonb
+                    unique (school_id, cid_hash) where cid_hash is not null
 staff_roles         school_id, staff_id, role_id -> school_roles, role (legacy key, kept in step; null for a custom role)
-staff_positions     school_id, staff_id, title, department, effective_from
-staff_bank_accounts school_id, staff_id, bank, account_no_encrypted, effective_from
-staff_documents     school_id, staff_id, kind, file_id, expires_on null
-staff_attendance_days  school_id, staff_id, date, status, source      unique (school_id, staff_id, date)
+staff_positions     school_id, staff_id, title, department null, effective_from      unique (school_id, staff_id, effective_from)
+staff_bank_accounts school_id, staff_id, bank, account_no_encrypted, account_last4, effective_from
+                    unique (school_id, staff_id, effective_from)
+staff_documents     school_id, staff_id, kind, title, file_id, expires_on null, uploaded_by_user_id,
+                    voided_at, voided_by_user_id, void_reason      -- voided with a reason, never deleted
+staff_end_reminders school_id, staff_id, kind (contract|probation), ends_on, sent_at   -- insert only; one per date
 
-leave_types            school_id, name, system_key null, is_paid
-leave_policy_versions  effective-dated (§3.8): entitlement per type and employment type, carry-forward cap, accrual
-leave_requests         school_id, staff_id, leave_type_id, from_date, to_date, days, status, decided_by
+-- Leave (feature module, always on)
+staff_attendance_days  school_id, staff_id, date, status (present|absent|leave), source (check_in|office|leave_approval),
+                       checked_in_at null, marked_by_user_id null      unique (school_id, staff_id, date)
+leave_types            school_id, name, name_key (lower(name), unique), system_key null, is_paid,
+                       counting (school_days|calendar_days), position, archived_at null
+leave_policy_versions  school_id, leave_type_id, effective_year, yearly_days, carries_forward, carry_forward_cap null,
+                       used_at null      unique (school_id, leave_type_id, effective_year)
+leave_year_openings    school_id, staff_id, leave_type_id, leave_year, policy_version_id, granted_days, carried_days,
+                       opened_at      -- insert only; unique (school_id, staff_id, leave_type_id, leave_year)
+leave_requests         school_id, staff_id, leave_type_id, from_date, to_date, half_day, days, leave_year, reason,
+                       status (waiting|approved|rejected|cancelled), cancelled_at null, + the approvable columns (§3.13)
 leave_ledger           school_id, staff_id, leave_type_id, leave_year, kind (grant|taken|carry_forward|adjust|lapse),
-                       days numeric(5,2), source_type, source_id      -- append-only; balance = sum
+                       days numeric(5,1), opening_id null, leave_request_id null, note null, recorded_by_user_id null,
+                       recorded_on      -- insert only; balance = sum
 ```
 
-Leave balances are a ledger, not a number in a column: "balances are right without a separate register" is the same integrity problem as money, so it gets the same shape. An approved request and its `taken` line commit together; a cancelled request adds an opposite line.
+Leave balances are a ledger, not a number in a column: "balances are right without a separate register" is the same integrity problem as money, so it gets the same shape. An approved request and its `taken` line commit together. No column anywhere holds a balance, and only `Leave\Ledger\LeaveLedgerWriter` writes ledger lines, always inside a transaction that holds the staff member's `staff` row locked (an architecture test checks the one writer).
+
+What was built in Stage 2 Part 2 (plan `docs/superpowers/plans/2026-12-12-stage-2-part-2-staff.md`), where it differs from the first sketch above:
+
+- **Who owns what.** The `Leave` module owns `staff_attendance_days`, not People, so approving leave and writing today's mark are one transaction (T1). Leave is a feature module with no switch, so it is always on (T48). Other modules reach it only through `Leave\Contracts\` (`StaffAway`, `StaffToday`, `LeaveApprovals`, §1.4).
+- **Days.** Leave days are multiples of half a day, stored `numeric(5,1)` and never 0 (T18). A half day is 0.5, on one school day.
+- **The ledger points at its source with real foreign keys,** not `source_type` and `source_id` (polymorphic pointers are banned, §1.3). `opening_id` or `leave_request_id` is set as each `kind` needs, and checks in the database hold that: a grant and a carry forward have an opening; a `taken` line has a request; a lapse has exactly one of the two; an adjustment has neither and needs a note. Composite foreign keys also make sure a line has the same staff member and leave type as its opening, and the same leave year too as its request.
+- **Policy by leave year, frozen once used** (T14). A school's leave year starts on the first of a month it chooses (January unless changed) and is named by the calendar year it starts in (T17). A policy version belongs to one leave year (`effective_year`). It can be edited until a year opening uses it, then the database freezes it (`used_at`). A change after that goes into next year's version, and this year's balances are put right with adjustments. This replaces §3.8's draft and publish for leave. Whether a type is paid, and whether it counts school days or every calendar day, belong to the type, not the version (T15).
+- **One entitlement per type for everyone** (T16), whatever the employment type or gender. The sketch's "per employment type" and "accrual" were not built: the whole year's days are granted at the year's start, pro rata for someone who joins during the year (T20).
+- **Opening and closing a year.** The school presses "Grant now" once to open its first leave year (T21). After that a daily job (00:30 UTC) opens the current year for new joiners, for types added during the year, and for each new year. When a year opens for a person, their old year is closed: its balance, less the days of requests still waiting, carries forward up to the type's cap when the type carries forward, and the rest lapses. A waiting request's days stay in the old year: they are taken there if it is approved, and they lapse if it is rejected or cancelled. Every closed year ends at 0 (T19).
+- **A cancelled request** writes no ledger line while its year is open (its days were only held, never taken). Approved leave cannot be cancelled; a mistake is put right with an adjustment and office marks (T30).
+- **Columns added to the sketch** (T44): `leave_requests.half_day`, `leave_year`, `reason` and `cancelled_at`; `leave_types.counting`, `name_key`, `position` and `archived_at`; `staff_attendance_days.checked_in_at` and `marked_by_user_id`; `staff_bank_accounts.account_last4`; `staff_documents.title` and the void columns. The sketch's `decided_by` is the approvable columns of §3.13 (`decided_by_user_id`, `decided_at`, `decision`, `decision_reason`, with `submitted_by_user_id` and `submitted_at`). The decision covers the staff member, type, dates, half day, days and leave year, so the database refuses a change to any of them after the decision.
+- **The database also refuses** two waiting or approved requests of one person that share a day (an exclusion constraint, T26), a request that ends before it starts, and a half day that is not one day of 0.5.
+- **A staff day's status** (T32): checked in or marked present first, then approved leave, then an office leave mark, then an office absent mark, else not marked. A weekend or holiday is never "not marked". An office leave mark never changes a balance (T34).
+- **Private details** (T5, T11, T91): a staff CID is stored as a student's is (encrypted, with a blind index, unique among the school's staff). Only holders of `people.staff.private` (the school admin by default; not support) see the CID in full, the bank account and the documents. Downloads of a document are audited (T92). A bank account change obeys "nobody changes a record stronger than they are" (T10).
 
 ### 5.2 Payroll data model (module `Payroll`)
 
@@ -752,7 +784,7 @@ How marks are written:
 - Morning roll call stores a mark for every student. It is the legal record of "present for the day" and the basis of every report; with explicit rows, "days present" is a count, with no inference about who was on the roster that day. Cost: 1,500 students x 200 days = 300,000 rows a year for the largest school.
 - Period attendance stores the session (with `present_count`) and marks only for exceptions. That matches what the facilitator actually does (PRD §7.3: confirm the head count, flag exceptions). Cost at 1,500 students, 50 sections, 7 periods: 70,000 sessions plus about 5% exceptions = 105,000 marks a year. Row-per-student would be 2.1 million a year for one school, seven times the morning data, to record "nothing happened".
 
-**Who takes the roll call** of a section on a day (`Queries\RollCallTaker`, offered to other modules as `Contracts\RollCallTakers`): the section's class facilitator; when there is none, or they are archived, the principal (the first not-archived built-in principal by name, S41, S140). Part 2 adds "away on leave" there. A principal or school admin (`attendance.roll_call.any`) may take any section's roll call; any holder of `attendance.period.take` may take a period for any current section (S25). Period attendance is a per-school setting (`attendance.period_attendance`, on by default).
+**Who takes the roll call** of a section on a day (`Queries\RollCallTaker`, offered to other modules as `Contracts\RollCallTakers`): the section's class facilitator; when there is none, or they are archived, the principal (the first not-archived built-in principal by name, S41, S140). Since Stage 2 Part 2 (D2), a class facilitator who is away on leave that day also hands the roll call to the principal: `isAway` asks Leave's `StaffAway` contract. Away means full-day approved leave or an office leave mark, unless they checked in or were marked present; a half day leaves the roll call with them (T35). A principal or school admin (`attendance.roll_call.any`) may take any section's roll call; any holder of `attendance.period.take` may take a period for any current section (S25). Period attendance is a per-school setting (`attendance.period_attendance`, on by default).
 
 **School days** come from School's calendar (`School\Contracts\SchoolCalendar`): the school's weekdays (`school.weekdays`, one setting for every date, past ones included, so change it only between academic years, S174) minus holidays and breaks, and only inside an academic year. Marks on a day later made a holiday are kept but not counted (S32).
 

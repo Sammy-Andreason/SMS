@@ -133,10 +133,11 @@ Short stage. It can follow the foundation plan, so the pilot uses setup, staff a
 
 The pain the product was started for. Attendance needs the app, so the app arrives here, and parent payment proof, push notifications and absence alerts arrive with it (O26). Needs its own design document before planning.
 
-**Progress (2026-12-14)**
+**Progress (2026-12-17)**
 - Design: `docs/superpowers/specs/2026-12-12-stage-2-app-attendance-staff-design.md` (owner approved). Stage 2 is built in three parts.
 - **Part 1 built** (plan `docs/superpowers/plans/2026-12-12-stage-2-part-1-app-attendance.md`): the server side of the app's sign-in home (`/me`, devices, children, sections, a student's own record), the school calendar, the inbox with push and email, a required parent email, student attendance (morning roll call and periods, offline sync, absence alerts, held changes for review, month finalise, reports on web and API), parent leave for a child, discipline notes, and the published API description `docs/api/openapi-v1.json`. Left for Part 1: the last review and its fixes, then the owner confirms its rulings.
-- Next: Part 2 (staff profile, staff check-in and leave), Part 3 (fees and payment proof in the app, fee reminders by push and email, the principal's overview and approvals), and the Flutter app itself.
+- **Part 2 built (2026-12-17)** (plan `docs/superpowers/plans/2026-12-12-stage-2-part-2-staff.md`), on its own branch, not yet on `main`: the full staff profile (CID, employment type, contract and probation end dates with reminders to the principal, qualifications, position and bank account history, documents), school-set leave types with a policy for each leave year, the leave ledger with the yearly grant, carry-forward and adjustments, the app's API for staff check-in, the staff member's days and asking for leave, deciding leave on the web (the approvals inbox), the office's staff attendance board with today's staff counts on the school home, and the roll call handed to the principal when the class facilitator is on leave. Left for Part 2: the Phase D end (tidy-up, full gates, mutation testing, Fable's whole-phase review and one fix wave), then it lands on `main`, and the owner confirms its rulings.
+- Next: Part 3 (fees and payment proof in the app, fee reminders by push and email, the principal's overview and approvals, including deciding leave in the app), and the Flutter app itself.
 
 **Delivers — Mobile app** (the foundation plan's Tasks 17–20, unchanged)
 - Mobile API: the signed-in user and their schools (`/me`), a parent's children, a facilitator's sections, a student's own record. The general API throttle.

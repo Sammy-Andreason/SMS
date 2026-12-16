@@ -10061,6 +10061,7 @@
         },
         "/v1/schools/{school}/leave/requests/{request}": {
             "get": {
+                "description": "One of my own requests. Another staff member's request answers 404, as if it did not exist.",
                 "operationId": "myLeave.show",
                 "parameters": [
                     {
@@ -10249,7 +10250,7 @@
         },
         "/v1/schools/{school}/leave/requests/{request}/cancel": {
             "post": {
-                "description": "Only while it is waiting: decided or cancelled already is refused. Needs an `Idempotency-Key`.",
+                "description": "Only while it is waiting: decided or cancelled already is refused. Needs an `Idempotency-Key`. Another staff\nmember's request answers 404, as if it did not exist.",
                 "operationId": "myLeave.cancel",
                 "parameters": [
                     {

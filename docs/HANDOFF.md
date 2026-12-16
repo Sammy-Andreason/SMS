@@ -22,6 +22,51 @@ Pending, in order: the full gates at the end of the part (serial run, seed sweep
 
 Parts 2 and 3 build only against the names in the plan's section "Interfaces for parts 2 and 3" (`docs/superpowers/plans/2026-12-12-stage-2-part-1-app-attendance.md`). Two builders side by side: the second works in its own git worktree with `TEST_DB_NAME=sms_test_b`, created once with `TEST_DB_NAME=sms_test_b bin/setup-db.sh` (see the Phase A note above).
 
+**Stage 2 Part 2 built (2026-12-17):** staff profile, staff leave and staff days (plan `docs/superpowers/plans/2026-12-12-stage-2-part-2-staff.md`, Tasks P1 to D3). The working records (every ruling, the task reports, the reviews) are in `.superpowers/sdd/2026-12-12-stage-2-part-2-staff/` (the plan's Ledger names the folder without `-staff`; this is the real one).
+
+- **Where it stands.** All thirteen tasks are built on the branch `stage2-wt-b`, in the worktree `/Users/sam/Desktop/Sam/dev/SMS-wt-b`, which tests against its own database `sms_test_b` (`export TEST_DB_NAME=sms_test_b` in every shell that runs tests). It is **not on `main` yet**. Still to do, in order: the Phase D end (the tidy-up pass on the phase's changes with its minors, the full gates, mutation testing, Fable's whole-phase review of the staff board, the roll call hand-over and all of Part 2's API, then one fix wave). Then Part 2 is rebased onto `main` (which has moved on since the branch began, with Part 1's last test and a fees fix, d610815c, 0831114a and e5cf8d34) and lands there, before Part 3.
+- **Serial test run.** The owner dropped the one-at-a-time `composer test` for the rest of Part 2 (2026-12-16). Only the parallel suite runs. The serial run comes back once, before the final merge of Part 3 into `main`.
+- **What it does, in plain words.** The office keeps each staff member's full record: CID, employment type, contract and probation end dates (the principal is reminded 30 days before), qualifications, position and bank account history, and documents such as a CID copy or a contract. The school sets its leave types and how many days each gives a year. Each staff member's leave is a ledger: days granted at the start of the leave year, carried forward up to a cap, taken, adjusted by the office, and lapsed. Staff check in and ask for leave through the app's API; until the Flutter app exists there is no screen for either (T39), so neither can be tried in a browser. The principal or school admin decides on the web, in the approvals inbox. The office sees who is present, on leave, absent or not marked on any day and can mark people, and the school home shows today's four counts. A class facilitator on leave hands the morning roll call to the principal. The design as built is in ARCHITECTURE §5.1 and §3.13.
+- **The API description** (`docs/api/openapi-v1.json`) was read by hand at D3: all eight Part 2 routes (check-in, my days, leave types, my balances, my requests, asking for leave, one request, cancel) list the 403 for their permission, every problem code, the request body and the response, and no response carries another person's CID, bank account, phone or email.
+
+**Merging Part 2 and Part 3.** Part 3 is not on `main` yet, so Part 2's D3 did not merge it. **Part 3's builder does the merge** (its matching step), after Part 2 is on `main`. Use the plan's table "Shared files with Part 3" and its merge rules (lists are unioned; `docs/api/openapi-v1.json` is never hand-merged: rebase, then `php artisan api:openapi`). In the three docs, Part 2 edited ARCHITECTURE §1.4, §3.8, §3.13, §5.1 and §6.1, HANDOFF (this block) and ROADMAP's Stage 2 progress block; keep both sides there. Part 2 also changed these shared files, which that table does not list or lists as unchanged:
+
+- `backend/app/Platform/Http/Problem.php`: the optional `$replace` argument, written to match Part 3's F4 change exactly (ruling T61), so both sides should be the same.
+- `backend/app/Platform/Ui/NavItem.php` and `Navigation.php`: an `after` key that places a menu entry after another one (ruling T173). The table says navigation is unchanged; it changed.
+- `backend/app/Platform/Ui/Resources/views/form-page.blade.php` (a subtitle) and `form.blade.php` (errors first), both opt-in.
+- Pinned permission lists in `RoleRulesTest`, `SaveSchoolRoleTest`, `SyncRolePermissionsTest` and `RolesScreenTest` gain the two permissions every staff role holds (`staff.attendance.check_in`, `leave.request.create`). Part 3's own pinned role lists need these two after the merge.
+- Test support and guard rails: `RouteWalker` (a hook that gives the caller their own leave request, T151), `ScreenPermissions`, `RouteAuthorisationTest`, `MoneyControlsTest` (leave requests are outside the money pairs, T160), `MutationScopeTest`, `InboxTest`, `NavigationTest`, `AttendanceModuleTest`. New support files `tests/Support/LeaveAsks.php`, `LeaveLedgers.php` and `StaffBoard.php` cannot clash.
+
+**Names Part 3 may use** (checked against the code at D3; all in `App\Modules\Leave\Contracts\`, since Leave is a feature module whose models other modules may not read):
+
+| Need | Name |
+|---|---|
+| Staff today | `StaffToday::on(CarbonImmutable $date): StaffTodayView`; `StaffTodayView(list<StaffTodayRow> $present, $onLeave, $notMarked, $absent = [])` with `counts()` (`present`, `on_leave`, `absent`, `not_marked`); `StaffTodayRow(staffId, name, ?position, ?checkedInAt, markedByOffice, ?leaveTypeName, ?leaveUntil)` |
+| Leave approvals | `LeaveApprovals`: `waiting()`, `decided(int $limit)`, `find(string $requestId)`, `decide(string $requestId, bool $approve, ?string $note)`, `queueKey()` (answers `'leave.requests'`); `LeaveRequestView` exactly as Part 3's plan lists it |
+| Is a staff member away on a date | `StaffAway::isAwayOn(string $staffId, CarbonImmutable $date): bool` |
+| Permissions | `staff.attendance.check_in`, `staff.attendance.view`, `staff.attendance.mark`, `leave.request.create`, `leave.request.decide`, `leave.types.manage`, `leave.balance.view_all`, `leave.balance.adjust`, `people.staff.private` |
+| Approvals inbox | queue `leave.requests`, page `leave.approvals` |
+| Notices | targets `leave.request` (the request) and `people.staff` (the staff member); types `leave.request_submitted`, `leave.request_decided`, `people.staff_contract_ending`, `people.staff_probation_ending` |
+| Who takes roll call | Part 1's `Attendance\Contracts\RollCallTakers` (`takerOf`, `sectionIdsOf`), which now hands a section to the principal when its class facilitator is away |
+
+**Part 2: waiting for the owner.** Besides the plan's rulings (T1 to T55, and T56 onward in the task reports and `progress.md`), each with its cost if wrong, these need the owner's answer:
+
+1. **Support no longer sees private staff details** (T91). Only the school admin holds `people.staff.private` (CID in full, bank account, documents). Confirm.
+2. **Adding a staff document** needs both the private-details permission and the staff list permission (T94). Should the Roles screen also tie the two ticks together?
+3. **Contract and probation reminders** go only to principals, only in the app inbox. Should the school admin be told too, and should the web show these notices?
+4. **Back-dating a position or bank account.** Any past date is allowed, and a change on a date that already has a row replaces that row. Or should dates before the latest row be refused? Decide before payroll (Stage 6) reads this history.
+5. **The "nobody changes a record stronger than they are" rule** covers the bank account only. Should it also cover the CID, documents and position?
+6. **Saving a staff member with no one signed in** (seeders, imports) skips the CID permission check (T62). The newer actions refuse instead. Keep it open, or close it?
+7. **Maternity leave in the school break** (T167). Leave counted in calendar days is accepted even when it falls wholly in the break; the plan had said to refuse a request with no school day. Confirm.
+8. **Leave is outside the money controls** (T160), because leave days are not money.
+9. **A half day of leave today** still shows the whole day as leave on the staff board (T184).
+10. **Sick leave at the end of a leave year.** Someone sick on 30 and 31 December who comes back on 3 January cannot record those days against the old year once it has closed, by request or by the office's adjustment. Is that acceptable, or should the office be able to record leave for the year just ended for a few weeks?
+11. **The school admin can adjust their own balance.** The line keeps their name and note. Is that fine, or should someone else have to do it?
+12. **When only one person can decide leave.** Nobody decides their own leave. If the principal is also the school admin, or is the only one with the permission, their request reaches nobody and waits for ever. Refuse such a request with a clear message, or let another role decide in that case?
+13. **Someone who leaves and comes back.** A person archived for a year or more and then restored gets their old earned leave carried forward through the empty years (up to the cap) and a full grant for the year they return. Or should they start from zero?
+14. **Coming to work on a day of approved leave.** The day shows as present, but the leave days stay used. Approved leave cannot be cancelled (T30), so the office adds the days back by hand. Is that fine?
+15. **A late decision costs carried days.** If a request is still waiting when the year ends and is then rejected or cancelled in January, its days lapse instead of carrying forward (T19). Should they carry forward instead?
+
 **Next, outside Stage 2:** the accounting go-live checklist with the accountant, then go-live (the owner decided on 2026-12-12 to build more of Stage 2 first). Open owner items: the amended ARCHITECTURE §3.12 (a parent has the role only while linked to a child), and the decisions report at `.superpowers/sdd/2026-11-15-fees/owner-decisions-draft.md`.
 
 The mobile app (the plan's Tasks 17–20) is Stage 2 now, with attendance and staff leave. Ask the owner how far to go before starting.
