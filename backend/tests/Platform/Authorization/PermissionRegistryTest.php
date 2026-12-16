@@ -36,7 +36,8 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
     // and the powers that undo something to the principal. Fees likewise (D33, design 6.1): the school admin and
     // support see fee status and reports; the accountant records and prepares; the principal approves and voids late.
     $admin = [
-        'attendance.reports.view', 'attendance.reports.view_all', 'attendance.reports.view_own', 'attendance.review.decide', 'attendance.roll_call.any', 'attendance.settings.manage', 'banking.report.view', 'fees.reminder.schedule', 'fees.report.view', 'fees.status.view', 'leave.balance.adjust', 'leave.balance.view_all', 'leave.request.create', 'leave.request.decide', 'leave.types.manage', 'ledger.journal.view', 'ledger.report.view', 'payables.report.view', 'people.enrolment.promote', 'people.staff.manage', 'people.staff.private', 'people.staff.view', 'people.student.health.view', 'people.student.import', 'people.student.manage', 'people.student.partnership.view', 'people.student.readmit', 'people.student.view', 'platform.files.download', 'platform.inbox.view', 'platform.support.manage', 'school.calendar.manage', 'school.calendar.view', 'school.class.manage', 'school.roles.manage', 'school.section.edit_closed', 'school.structure.view', 'school.subject.manage', 'school.year.manage', 'school.year.reopen', 'settings.modules.manage', 'settings.money.manage', 'settings.school.manage', 'staff.attendance.check_in', 'staff.attendance.mark', 'staff.attendance.view', 'website.manage',
+        // approvals.view: the school admin decides leave (Stage 2 part 2 L5, N8).
+        'approvals.view', 'attendance.reports.view', 'attendance.reports.view_all', 'attendance.reports.view_own', 'attendance.review.decide', 'attendance.roll_call.any', 'attendance.settings.manage', 'banking.report.view', 'fees.reminder.schedule', 'fees.report.view', 'fees.status.view', 'leave.balance.adjust', 'leave.balance.view_all', 'leave.request.create', 'leave.request.decide', 'leave.types.manage', 'ledger.journal.view', 'ledger.report.view', 'payables.report.view', 'people.enrolment.promote', 'people.staff.manage', 'people.staff.private', 'people.staff.view', 'people.student.health.view', 'people.student.import', 'people.student.manage', 'people.student.partnership.view', 'people.student.readmit', 'people.student.view', 'platform.files.download', 'platform.inbox.view', 'platform.support.manage', 'school.calendar.manage', 'school.calendar.view', 'school.class.manage', 'school.roles.manage', 'school.section.edit_closed', 'school.structure.view', 'school.subject.manage', 'school.year.manage', 'school.year.reopen', 'settings.modules.manage', 'settings.money.manage', 'settings.school.manage', 'staff.attendance.check_in', 'staff.attendance.mark', 'staff.attendance.view', 'website.manage',
     ];
 
     expect(registry()->map())->toBe([
@@ -58,7 +59,9 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
             'attendance.reports.view', 'attendance.reports.view_all', 'attendance.reports.view_own', 'attendance.review.decide', 'attendance.roll_call.any', 'attendance.settings.manage',
             // Part 2 (T36): support sees staff days, leave types and balances; it checks in, asks for, decides and
             // adjusts no leave, and marks no day. Staff private details are the school admin's alone (ruling T91).
-            'staff.attendance.check_in', 'staff.attendance.mark', 'leave.request.create', 'leave.request.decide', 'leave.balance.adjust', 'people.staff.private'])),
+            'staff.attendance.check_in', 'staff.attendance.mark', 'leave.request.create', 'leave.request.decide', 'leave.balance.adjust', 'people.staff.private',
+            // Deciding no queue, support has no approvals inbox (N8).
+            'approvals.view'])),
     ]);
 
     expect(array_keys(registry()->permissions()))->toEqualCanonicalizing([

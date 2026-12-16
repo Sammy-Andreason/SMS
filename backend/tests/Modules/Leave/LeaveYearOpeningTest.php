@@ -242,7 +242,7 @@ it('ends the closed year at 0 once nothing waits', function (): void {
 
     // Decided on 3 January: approving takes the days from 2027, rejecting lapses them there.
     LeaveLedgers::approve($earned);
-    LeaveLedgers::rejectInClosedYear($casual);
+    LeaveLedgers::reject($casual);
 
     foreach ([LeaveSystemKey::Earned, LeaveSystemKey::Casual] as $key) {
         $closed = LeaveLedgers::balance($staff, $key, 2027);
@@ -259,7 +259,7 @@ it('does not carry a negative balance', function (): void {
     $staff = Staff::factory()->create();
     LeaveLedgers::grantNow();
     // 14 days of earned leave taken of 12 (a request approved over the balance, as an office correction may leave it).
-    LeaveLedgers::approve(LeaveLedgers::waiting($staff, LeaveSystemKey::Earned, '2027-05-03', '2027-05-20', 14, 2027));
+    LeaveLedgers::takeOverBalance(LeaveLedgers::waiting($staff, LeaveSystemKey::Earned, '2027-05-03', '2027-05-20', 14, 2027));
     expect(LeaveLedgers::balance($staff, LeaveSystemKey::Earned, 2027)->balance)->toBe(-2.0);
 
     Carbon::setTestNow('2028-01-01 00:30:00');

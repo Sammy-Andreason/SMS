@@ -2,10 +2,13 @@
 
 declare(strict_types=1);
 
+use App\Modules\Leave\Actions\ApproveLeave;
 use App\Modules\Leave\Actions\AskLeave;
+use App\Modules\Leave\Actions\CancelLeave;
 use App\Modules\Leave\Actions\GrantLeaveYear;
 use App\Modules\Leave\LeaveRequestStatus;
 use App\Modules\Leave\LeaveSystemKey;
+use App\Modules\Leave\Models\LeaveLedgerLine;
 use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\People\Models\Staff;
 use App\Modules\School\Models\AcademicYear;
@@ -41,19 +44,22 @@ afterEach(function (): void {
 
 /**
  * Runs $race in a committed school: the 2027 academic year, one staff member (Karma) signed in as a facilitator,
- * leave year 2027 granted. No one decides leave there, so asking tells nobody. Purges it all after.
+ * leave year 2027 granted, and a second user who may decide (signed in by deciderAccess()). No staff record decides
+ * leave there, so asking tells nobody. Purges it all after.
  *
- * @param  Closure(School, Staff): void  $race
+ * @param  Closure(School, Staff, User): void  $race
  */
 function leaveRequestRace(Closure $race): void
 {
     $school = null;
     $user = null;
+    $decider = null;
 
     try {
         RaceConnection::open();
         $school = School::factory()->create();
         $user = User::factory()->create();
+        $decider = User::factory()->create();
         app(CurrentSchool::class)->set($school);
         Auth::guard('web')->setUser($user);
         AcademicYear::factory()->current()->create(['name' => '2027', 'starts_on' => '2027-02-15', 'ends_on' => '2027-12-15']);
@@ -63,7 +69,7 @@ function leaveRequestRace(Closure $race): void
         app(GrantLeaveYear::class)->handle();
         app()->instance(AccessContext::class, new AccessContext($user->id, [Role::Facilitator], $karma->id, [], null, app(PermissionRegistry::class)));
 
-        $race($school, $karma);
+        $race($school, $karma, $decider);
     } finally {
         app()->forgetInstance(AccessContext::class);
         while (DB::transactionLevel() > 0) {
@@ -75,6 +81,7 @@ function leaveRequestRace(Closure $race): void
             ActsInSchool::purgeFacts($school, ['leave_ledger', 'leave_year_openings', 'leave_requests', 'leave_policy_versions', 'leave_types', 'staff', 'academic_years', 'school_settings']);
         }
         $user?->delete();
+        $decider?->delete();
     }
 }
 
@@ -143,6 +150,64 @@ it('refuses the second of two simultaneous overlapping requests at the exclusion
     });
 });
 
-// L5 turns this on once ApproveLeave exists (T52): CancelLeave and ApproveLeave both take the staff row lock first,
-// then the request FOR UPDATE.
-it('serialises a cancel and an approval of the same request: one wins, the other is refused not_waiting, and no taken line stands on a cancelled request')->todo();
+/** Signs $user in as a principal with no staff record: the race's decider. */
+function deciderAccess(User $user): void
+{
+    Auth::guard('web')->setUser($user);
+    app()->instance(AccessContext::class, new AccessContext($user->id, [Role::Principal], null, [], null, app(PermissionRegistry::class)));
+}
+
+/** Signs $user in as Karma, the facilitator who asks. */
+function karmaAccess(User $user, Staff $karma): void
+{
+    Auth::guard('web')->setUser($user);
+    app()->instance(AccessContext::class, new AccessContext($user->id, [Role::Facilitator], $karma->id, [], null, app(PermissionRegistry::class)));
+}
+
+// CancelLeave and ApproveLeave both take the staff row lock first, then the request FOR UPDATE (T52).
+it('serialises a cancel and an approval of the same request: one wins, the other is refused not_waiting, and no taken line stands on a cancelled request', function (): void {
+    leaveRequestRace(function (School $school, Staff $karma, User $decider): void {
+        $karmaUser = Auth::user() ?? throw new LogicException('Karma is not signed in.');
+        $first = askInRace(['from_date' => '2027-03-15', 'to_date' => '2027-03-17']);
+        $second = askInRace(['from_date' => '2027-03-22', 'to_date' => '2027-03-23']);
+
+        // The cancel first: it holds the staff row and the request cancelled; the approval waits, then finds it cancelled.
+        $holder = RaceHolder::start('leave_cancel_race_holder', <<<'PHP'
+            $pdo->prepare('select id from staff where id = ? for update')->execute([$c['staff']]);
+            $pdo->prepare("update leave_requests set status = 'cancelled', cancelled_at = now(), updated_at = now() where id = ?")->execute([$c['id']]);
+            echo 'cancelling';
+            PHP, ['school' => $school->id, 'staff' => $karma->id, 'id' => $first->id]);
+        deciderAccess($decider);
+        $started = microtime(true);
+        $refusal = LeaveAsks::refusal(fn () => app(ApproveLeave::class)->handle($first, null));
+        $waited = microtime(true) - $started;
+
+        expect($holder->output())->toBe('cancelling')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and($refusal)->toBe([409, 'leave.request.not_waiting', 'This leave was already decided or cancelled.'])
+            ->and($first->refresh()->status)->toBe(LeaveRequestStatus::Cancelled)
+            ->and(LeaveLedgerLine::query()->where('leave_request_id', $first->id)->exists())->toBeFalse();
+
+        // The approval first: it holds the staff row with the taken line written and the request approved; the cancel
+        // waits, then finds it decided.
+        $holder = RaceHolder::start('leave_approve_race_holder', <<<'PHP'
+            $pdo->prepare('select id from staff where id = ? for update')->execute([$c['staff']]);
+            $pdo->prepare("insert into leave_ledger (id, school_id, staff_id, leave_type_id, leave_year, kind, days, leave_request_id, recorded_by_user_id, recorded_on, created_at, updated_at) values (?, ?, ?, ?, 2027, 'taken', -2, ?, ?, '2027-03-10', now(), now())")
+                ->execute([$c['line'], $c['school'], $c['staff'], $c['type'], $c['id'], $c['decider']]);
+            $pdo->prepare("update leave_requests set status = 'approved', decision = 'approved', decided_by_user_id = ?, decided_at = now(), updated_at = now() where id = ?")->execute([$c['decider'], $c['id']]);
+            echo 'approving';
+            PHP, ['school' => $school->id, 'staff' => $karma->id, 'type' => $second->leave_type_id, 'id' => $second->id, 'decider' => $decider->id, 'line' => (string) Str::uuid7()]);
+        karmaAccess($karmaUser, $karma);
+        $started = microtime(true);
+        $refusal = LeaveAsks::refusal(fn () => app(CancelLeave::class)->handle($second));
+        $waited = microtime(true) - $started;
+
+        expect($holder->output())->toBe('approving')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and($refusal)->toBe([409, 'leave.request.not_waiting', 'This leave was already decided or cancelled.'])
+            ->and($second->refresh()->status)->toBe(LeaveRequestStatus::Approved)
+            ->and(LeaveLedgerLine::query()->where('leave_request_id', $second->id)->pluck('days')->all())->toBe([-2.0])
+            // Every taken line stands on an approved request.
+            ->and(LeaveLedgerLine::query()->where('kind', 'taken')->whereHas('request', fn ($q) => $q->where('status', '!=', 'approved'))->exists())->toBeFalse();
+    });
+});

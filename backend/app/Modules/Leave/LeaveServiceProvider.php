@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Leave;
 
+use App\Modules\Leave\Contracts\LeaveApprovals;
 use App\Modules\Leave\Ledger\LeaveLedgerWriter;
 use App\Modules\Leave\Models\LeavePolicyVersion;
 use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\Leave\Models\LeaveType;
 use App\Modules\Leave\Models\StaffAttendanceDay;
+use App\Modules\Leave\Support\LeaveApprovalsService;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Database\Events\TransactionRolledBack;
@@ -22,6 +24,12 @@ use Livewire\Livewire;
  */
 class LeaveServiceProvider extends ServiceProvider
 {
+    public function register(): void
+    {
+        // Part 3's principal routes decide leave through this (L5, N12).
+        $this->app->bind(LeaveApprovals::class, LeaveApprovalsService::class);
+    }
+
     public function boot(): void
     {
         $this->loadViewsFrom(__DIR__.'/Resources/views', 'leave');

@@ -239,7 +239,7 @@ it('refuses an overlap with a waiting or approved request, and allows one over a
     // Overlapping and over the balance: the overlap is told first.
     expect(askRefusal($f, ['from_date' => '2027-03-17', 'to_date' => '2027-04-30'])[1])->toBe('leave.request.overlaps');
 
-    LeaveLedgers::approve($waiting);
+    $f->approve($f->principal, $waiting);
     expect(askRefusal($f, ['from_date' => '2027-03-16', 'to_date' => '2027-03-16']))
         ->toBe([409, 'leave.request.overlaps', 'You already have an approved request for Mon 15 Mar to Wed 17 Mar.']);
 
@@ -378,7 +378,8 @@ it('lets the staff member cancel while waiting only', function (): void {
         ->toBe([409, 'leave.request.not_waiting', 'This leave was already decided or cancelled.']);
 
     $approved = $f->ask($f->karma, ['from_date' => '2027-03-22', 'to_date' => '2027-03-22']);
-    LeaveLedgers::approve($approved);
+    $f->approve($f->principal, $approved);
+    ActsInSchool::signedIn($f->school, $f->karma);
     expect(LeaveAsks::refusal(fn () => app(CancelLeave::class)->handle($approved))[1])->toBe('leave.request.not_waiting');
     expect($approved->refresh()->status)->toBe(LeaveRequestStatus::Approved);
 });

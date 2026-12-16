@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Leave\Livewire\Balances;
+use App\Modules\Leave\Livewire\Requests;
 use App\Modules\Leave\Livewire\Types;
 use Illuminate\Support\Facades\Route;
 
@@ -20,4 +21,11 @@ Route::prefix('leave')->name('leave.')->middleware('can:leave.types.manage')->gr
 Route::prefix('leave')->name('leave.')->middleware('can:leave.balance.view_all')->group(function (): void {
     Route::livewire('/balances', Balances\Index::class)->name('balances');
     Route::livewire('/staff/{staff}', Balances\Staff::class)->name('staff');
+});
+
+// The leave requests waiting for a decision and those decided, and one request with Approve and Reject (L5). The
+// approvals inbox links the list (LeaveRequestsQueue::ROUTE).
+Route::prefix('leave')->name('leave.')->middleware('can:leave.request.decide')->group(function (): void {
+    Route::livewire('/requests', Requests\Index::class)->name('approvals');
+    Route::livewire('/requests/{request}', Requests\Show::class)->name('requests.show');
 });

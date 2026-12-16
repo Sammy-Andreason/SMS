@@ -120,7 +120,8 @@ it('grants approvals.view exactly when the role can decide an approval queue', f
             $queuePermissions[] = $queue instanceof ApprovalQueue ? $queue->permission() : throw new LogicException("{$class} is no ApprovalQueue");
         }
     }
-    expect($queuePermissions)->toHaveCount(6);
+    // The leave requests are the seventh (Stage 2 part 2 L5).
+    expect($queuePermissions)->toHaveCount(7);
 
     foreach ($queuePermissions as $permission) {
         // The tick that holds it: a Fees approve permission is ticked as the set (its first key).

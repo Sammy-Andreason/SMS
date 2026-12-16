@@ -90,7 +90,8 @@ final class PermissionRegistry
 
     /** @var array<string, list<string>> */
     public const array PLATFORM_GRANTS = [
-        'school_admin' => ['platform.support.manage', self::SETTINGS_MODULES, self::SETTINGS_MONEY, self::SETTINGS_SCHOOL, self::FILES_DOWNLOAD, self::INBOX_VIEW, self::ROLES_MANAGE],
+        // approvals.view: the school admin decides leave (Stage 2 part 2 L5, N8).
+        'school_admin' => ['platform.support.manage', self::SETTINGS_MODULES, self::SETTINGS_MONEY, self::SETTINGS_SCHOOL, self::FILES_DOWNLOAD, self::INBOX_VIEW, self::ROLES_MANAGE, self::APPROVALS_VIEW],
         'principal' => [self::SETTINGS_MONEY, self::FILES_DOWNLOAD, self::INBOX_VIEW, self::APPROVALS_VIEW],
         'accountant' => [self::FILES_DOWNLOAD, self::INBOX_VIEW],
         'facilitator' => [self::FILES_DOWNLOAD, self::INBOX_VIEW],

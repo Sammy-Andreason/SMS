@@ -27,9 +27,12 @@ use App\Modules\Fees\Livewire\Schedule;
 use App\Modules\Fees\Livewire\StartFees;
 use App\Modules\Leave\Livewire\Balances\Index as LeaveBalances;
 use App\Modules\Leave\Livewire\Balances\Staff as LeaveStaffBalances;
+use App\Modules\Leave\Livewire\Requests\Index as LeaveRequestsIndex;
+use App\Modules\Leave\Livewire\Requests\Show as LeaveRequestsShow;
 use App\Modules\Leave\Livewire\Types\Form as LeaveTypeForm;
 use App\Modules\Leave\Livewire\Types\Index as LeaveTypes;
 use App\Modules\Leave\Models\LeaveLedgerLine;
+use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\Ledger\Actions\ApplyChartTemplate;
 use App\Modules\Ledger\Livewire\Accounts\Form as AccountForm;
@@ -358,6 +361,8 @@ it('refuses mount and save on every form screen without its permission', functio
         Reminders::class => 'fees.reminder.schedule',
         Schedule::class => 'fees.setup.manage',
         StartFees::class => 'fees.setup.manage',
+        // Approve and Turn down of a leave request, each from its confirm dialog (Stage 2 part 2 L5).
+        LeaveRequestsShow::class => 'leave.request.decide',
         // A leave type and its policy (Stage 2 part 2 L1).
         LeaveTypeForm::class => 'leave.types.manage',
         AccountForm::class => 'ledger.setup.manage',
@@ -499,6 +504,43 @@ it('refuses the leave balances to every role without leave.balance.view_all, and
     ActsInSchool::none();
 
     expect(inSchool($a, fn (): int => LeaveYearOpening::query()->count() + LeaveLedgerLine::query()->count()))->toBe(0)
+        ->and(auditCount($a))->toBe($before);
+});
+
+it('refuses the leave requests, route, mount, the dialogs and the decisions, to every role without leave.request.decide', function (): void {
+    // The list and the request are on leave.request.decide (Stage 2 part 2 L5). Opening a dialog (askApprove,
+    // askReject) and deciding (confirmApprove, confirmReject) check it again on every request, so a page opened by a
+    // decider and acted on after the access changed is refused, and nothing is decided.
+    [$a] = twoSchools();
+    $admin = screenUser($a, Role::SchoolAdmin);
+    expect(ScreenPermissions::routePermission(LeaveRequestsIndex::class))->toBe('leave.request.decide')
+        ->and(ScreenPermissions::routePermission(LeaveRequestsShow::class))->toBe('leave.request.decide');
+
+    $outsiders = array_map(fn (Role $role): User => screenUser($a, $role), ScreenPermissions::rolesWithout('leave.request.decide'));
+    expect($outsiders)->not->toBeEmpty();
+    $request = inSchool($a, fn (): LeaveRequest => LeaveRequest::factory()->create());
+    ActsInSchool::none();
+    $before = auditCount($a);
+
+    foreach ($outsiders as $outsider) {
+        ActsInSchool::signedIn($a, $outsider);
+        Livewire::test(LeaveRequestsIndex::class)->assertForbidden();
+        Livewire::test(LeaveRequestsShow::class, ['request' => $request])->assertForbidden();
+
+        foreach (['askApprove', 'askReject', 'confirmApprove', 'confirmReject'] as $method) {
+            ActsInSchool::signedIn($a, $admin);
+            $page = Livewire::test(LeaveRequestsShow::class, ['request' => $request])->assertOk();
+            if (str_starts_with($method, 'confirm')) {
+                $page->call(str_replace('confirm', 'ask', $method))->set('reason', 'A reason given');
+            }
+            ActsInSchool::signedIn($a, $outsider);
+            $page->call($method)->assertForbidden();
+        }
+        ActsInSchool::none();
+    }
+
+    expect(inSchool($a, fn (): string => $request->refresh()->status->value))->toBe('waiting')
+        ->and(inSchool($a, fn (): int => LeaveLedgerLine::query()->count()))->toBe(0)
         ->and(auditCount($a))->toBe($before);
 });
 

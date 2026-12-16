@@ -5,13 +5,17 @@ declare(strict_types=1);
 namespace App\Modules\Leave\Models;
 
 use App\Modules\Leave\Database\Factories\LeaveRequestFactory;
+use App\Modules\Leave\LeavePermission;
 use App\Modules\Leave\LeaveRequestStatus;
 use App\Modules\People\Models\Staff;
+use App\Platform\Approvals\Approvable;
 use App\Platform\Approvals\ApprovalDecision;
+use App\Platform\Approvals\ApprovalRule;
 use App\Platform\Audit\Auditable;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
 use App\Platform\Identity\Models\User;
+use App\Platform\Money\Money;
 use App\Platform\Tenancy\BelongsToSchool;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -19,11 +23,14 @@ use Illuminate\Database\Eloquent\Attributes\UseFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Carbon;
 
 /**
- * A staff member's leave request (plan L2 makes the table; L4 asks, L5 decides and makes this model Approvable, N11):
- * its type, first and last day, a half day, its days (a multiple of 0.5), the leave year it is charged to, the reason,
- * and where it stands. While it waits its days are held back from the balance (LeaveBalances::available).
+ * A staff member's leave request (plan L2 makes the table; L4 asks, L5 decides): its type, first and last day, a half
+ * day, its days (a multiple of 0.5), the leave year it is charged to, the reason, and where it stands. While it waits
+ * its days are held back from the balance (LeaveBalances::available). Approvable (N11): a holder of
+ * leave.request.decide who did not submit it decides it, with no threshold (ApproveLeave, RejectLeave; the approvals
+ * inbox counts it in LeaveRequestsQueue).
  *
  * @property string $id
  * @property string $school_id
@@ -43,6 +50,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property CarbonImmutable|null $decided_at
  * @property ApprovalDecision|null $decision
  * @property string|null $decision_reason
+ * @property Carbon|null $created_at
  * @property-read Staff $staff
  * @property-read LeaveType $type
  * @property-read User|null $decider
@@ -50,12 +58,29 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 #[Fillable(['staff_id', 'leave_type_id', 'from_date', 'to_date', 'half_day', 'days', 'leave_year', 'reason', 'status', 'cancelled_at'])]
 #[Classified(DataClass::Master)]
 #[UseFactory(LeaveRequestFactory::class)]
-class LeaveRequest extends Model
+class LeaveRequest extends Model implements Approvable
 {
     /** @use HasFactory<LeaveRequestFactory> */
     use Auditable, BelongsToSchool, HasFactory;
 
     protected $table = 'leave_requests';
+
+    public function approvalRule(): ApprovalRule
+    {
+        return new ApprovalRule(LeavePermission::REQUEST_DECIDE);
+    }
+
+    /** The user who asked (AskLeave, the staff member themselves). */
+    public function makerUserId(): ?string
+    {
+        return $this->submitted_by_user_id;
+    }
+
+    /** Leave is days, not money: no threshold. */
+    public function approvalAmount(): ?Money
+    {
+        return null;
+    }
 
     /** @return BelongsTo<Staff, $this> */
     public function staff(): BelongsTo

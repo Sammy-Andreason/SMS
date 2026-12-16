@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Modules\Leave\Actions\ApproveLeave;
 use App\Modules\Leave\Actions\AskLeave;
+use App\Modules\Leave\Actions\RejectLeave;
 use App\Modules\Leave\LeaveSystemKey;
 use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\People\Models\Staff;
@@ -85,6 +87,24 @@ final readonly class LeaveAsks
             'reason' => 'A family wedding',
             ...$input,
         ]);
+    }
+
+    /** $user approves $request through ApproveLeave, with $note; leaves $user signed in. */
+    public function approve(User $user, LeaveRequest $request, ?string $note = null): LeaveRequest
+    {
+        ActsInSchool::signedIn($this->school, $user);
+        app(ApproveLeave::class)->handle($request, $note);
+
+        return $request->refresh();
+    }
+
+    /** $user rejects $request through RejectLeave, with $reason; leaves $user signed in. */
+    public function reject(User $user, LeaveRequest $request, string $reason = 'We are short of staff that week'): LeaveRequest
+    {
+        ActsInSchool::signedIn($this->school, $user);
+        app(RejectLeave::class)->handle($request, $reason);
+
+        return $request->refresh();
     }
 
     /**

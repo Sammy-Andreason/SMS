@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Leave\Approvals\LeaveRequestsQueue;
 use App\Modules\Leave\LeavePermission as P;
 use App\Modules\Leave\LeaveServiceProvider;
 
@@ -41,12 +42,16 @@ return [
         'support' => [P::ATTENDANCE_VIEW, P::TYPES_MANAGE, P::BALANCE_VIEW_ALL],
     ],
     'nav' => [
+        // The leave requests waiting for a decision, and those decided (L5).
+        ['group' => 'home', 'route' => 'leave.approvals', 'labelKey' => 'leave.nav.requests', 'icon' => 'list', 'permission' => P::REQUEST_DECIDE, 'active' => ['leave.approvals', 'leave.requests.*']],
         // The leave types and the leave year (L1). The starting types are seeded when this screen first opens, never
         // when a school is created (T50).
         // Every staff member's leave balances (L2).
         ['group' => 'school', 'route' => 'leave.balances', 'labelKey' => 'leave.nav.balances', 'icon' => 'users', 'permission' => P::BALANCE_VIEW_ALL, 'active' => ['leave.balances', 'leave.staff']],
         ['group' => 'settings', 'route' => 'leave.types', 'labelKey' => 'leave.nav.types', 'icon' => 'list', 'permission' => P::TYPES_MANAGE, 'active' => ['leave.types', 'leave.types.*']],
     ],
+    // The approvals inbox counts the leave requests waiting for the signed-in user's decision (L5, N11).
+    'approvals' => [LeaveRequestsQueue::class],
     'settings' => [
         // The month the leave year starts on the first of (T17). Changed only through SaveLeaveYearStart (L1), which
         // refuses once a year is opened.
