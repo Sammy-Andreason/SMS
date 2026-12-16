@@ -368,7 +368,12 @@ it('freezes a claim once it is checked', function (): void {
     $waiting->forceFill(['note' => 'Seen'])->save();
     expect($waiting->refresh()->note)->toBe('Seen');
 
-    foreach ([['reject_reason' => 'Another reason'], ['status' => 'waiting', 'checked_at' => null, 'checked_by_user_id' => null, 'reject_reason' => null], ['note' => 'Changed']] as $change) {
+    // Nor is the payment it stands on (m2, P123) set afterwards; and only a rejected claim may name one.
+    $payment = FeePayments::record([[$pema->id, 14_000]], on: '2026-11-10', ref: '11110001');
+    expect(fn () => DB::transaction(fn () => DB::table('fee_payment_claims')->where('id', $waiting->id)->update(['recorded_payment_id' => $payment->id])))
+        ->toThrow(QueryException::class, 'recorded_when_rejected');
+
+    foreach ([['reject_reason' => 'Another reason'], ['status' => 'waiting', 'checked_at' => null, 'checked_by_user_id' => null, 'reject_reason' => null], ['note' => 'Changed'], ['recorded_payment_id' => $payment->id]] as $change) {
         $refused = false;
         try {
             DB::transaction(fn () => DB::table('fee_payment_claims')->where('id', $rejected->id)->update($change));

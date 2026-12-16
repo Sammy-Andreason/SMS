@@ -4998,7 +4998,7 @@
     "fees.notice.claim_rejected.body": "Accounts could not match :amount (journal :journal) for :name: :reason Check the journal number and send it again, or call accounts.",
     "fees.notice.claim_rejected.subject": "Payment proof not matched",
     "fees.notice.claim_recorded.title": "Payment already recorded",
-    "fees.notice.claim_recorded.body": "Your payment of :amount (journal :journal) for :name is already recorded. Receipt :receipt.",
+    "fees.notice.claim_recorded.body": "Your payment for :name (journal :journal) is already recorded: :amount on receipt :receipt. Accounts said: :reason",
     "fees.notice.claim_recorded.subject": "Payment already recorded",
     "fees.notice.overdue.title": "Fees overdue for :first_name",
     "fees.notice.overdue.body": "Fees of :amount for :first_name are overdue since :date. Pay in mBoB or MPay, then send the proof in the app.",

@@ -60,6 +60,12 @@ class FeePaymentClaimFactory extends Factory
         return $this->checked(['status' => ClaimStatus::Rejected, 'reject_reason' => $reason]);
     }
 
+    /** Rejected because its number already stands on $payment, a payment with a line for the claim's child (P123). */
+    public function alreadyRecorded(FeePayment $payment, string $reason = 'Already recorded'): self
+    {
+        return $this->checked(['status' => ClaimStatus::Rejected, 'reject_reason' => $reason, 'recorded_payment_id' => $payment->id]);
+    }
+
     /** @param  array<string, mixed>  $outcome */
     private function checked(array $outcome): self
     {

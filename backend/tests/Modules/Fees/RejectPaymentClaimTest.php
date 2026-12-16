@@ -196,16 +196,35 @@ it('tells the family their payment is already recorded when its number stands on
 
     rpcReject($claim, 'Already recorded');
 
-    // Still rejected with the clerk's reason; the family is told it is in, with the receipt, and not to send again.
+    // Still rejected with the clerk's reason, and the payment it stands on kept with it (m2, P123); the family is told
+    // it is in, with the receipt and the clerk's reason, and not to send again.
     $claim->refresh();
-    $body = "Your payment of Nu. 14,000.00 (journal 7729 0415) for Pema is already recorded. Receipt {$web->receipt_no}.";
+    $body = "Your payment for Pema (journal 7729 0415) is already recorded: Nu. 14,000.00 on receipt {$web->receipt_no}. Accounts said: Already recorded.";
     expect($claim->status)->toBe(ClaimStatus::Rejected)
         ->and($claim->reject_reason)->toBe('Already recorded')
+        ->and($claim->recorded_payment_id)->toBe($web->id)
         ->and($claim->fee_payment_id)->toBeNull()
         ->and(FeePayment::query()->count())->toBe(1)
         ->and(InboxNotification::query()->where('type', 'fees.claim_rejected')->get()
             ->map(fn (InboxNotification $n): array => [$n->recipient_id, $n->title, $n->body])->sortBy(0)->values()->all())
         ->toBe(collect([[$deki->id, 'Payment already recorded', $body], [$tashi->id, 'Payment already recorded', $body]])->sortBy(0)->values()->all());
+});
+
+it('names the amount recorded for the child, not the amount claimed, with the clerk\'s reason', function (): void {
+    // Phase F re-review m1: the parent claimed Nu. 14,000; the bank line was Nu. 1,400, and the office recorded that,
+    // in one payment with Karma's Nu. 600. The notice gives Pema's line (1,400), never the claim's 14,000 nor the
+    // payment's 2,000, which would tell of another child's money.
+    ['pema' => $pema, 'deki' => $deki] = rpcSchool();
+    $karma = Student::query()->findOrFail(FeeEnrolments::enrol(Section::query()->firstOrFail(), 'Karma')->student_id);
+    $web = FeePayments::record([[$pema->id, 1_400], [$karma->id, 600]], on: '2026-11-14', ref: '77290415');
+    $claim = rpcClaim($pema, $deki);
+
+    rpcReject($claim, 'The bank shows Nu. 1,400, not 14,000');
+
+    expect($claim->fresh()?->recorded_payment_id)->toBe($web->id)
+        ->and(FeePayment::query()->count())->toBe(1)
+        ->and(InboxNotification::query()->where('type', 'fees.claim_rejected')->where('recipient_id', $deki->id)->sole()->body)
+        ->toBe("Your payment for Pema (journal 7729 0415) is already recorded: Nu. 1,400.00 on receipt {$web->receipt_no}. Accounts said: The bank shows Nu. 1,400, not 14,000.");
 });
 
 it('keeps the not-matched notice when the number stands only on a voided payment or on another child\'s payment', function (): void {
@@ -221,6 +240,8 @@ it('keeps the not-matched notice when the number stands only on a voided payment
     rpcReject($first, 'Voided');
     rpcReject($second, 'For Karma');
 
+    expect($first->fresh()?->recorded_payment_id)->toBeNull()
+        ->and($second->fresh()?->recorded_payment_id)->toBeNull();
     expect(InboxNotification::query()->where('recipient_id', $deki->id)->orderBy('created_at')->orderBy('id')->pluck('title')->all())
         ->toBe(['Payment proof not matched', 'Payment proof not matched']);
 });

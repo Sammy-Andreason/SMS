@@ -188,6 +188,27 @@ it('lists the child\'s claims newest first with their state', function (): void 
         ->and($next->json('meta.next_cursor'))->toBeNull();
 });
 
+it('shows a claim rejected as already recorded with its receipt, while that payment stands', function (): void {
+    // Phase F re-review m2: the notice said the payment is in; the claim must not read as a bare "rejected, could not
+    // match". The receipt is the one the family already sees in the child's payments (a standing payment with a line
+    // for the child). Once that payment is voided the claim reads as a plain rejection again, with no receipt (P125).
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema] = pcaSchool();
+    $deki = inSchool($school, fn (): Guardian => Guardian::query()->where('email', 'deki@example.com')->sole());
+    ActsInSchool::signedIn($school, $accountant);
+    $payment = FeePayments::record([[$pema->id, 1_400]], on: '2026-11-10', ref: '11110001');
+    $voided = FeePayments::record([[$pema->id, 2_000]], on: '2026-11-10', ref: '11110002');
+    app(VoidPayment::class)->handle($voided, 'Entered against the wrong number');
+    $claim = FeePaymentClaim::factory()->alreadyRecorded($payment, 'The bank shows Nu. 1,400.')->create(['id' => (string) Str::uuid7(), 'student_id' => $pema->id, 'sent_by_guardian_id' => $deki->id, 'journal_number' => '11110001', 'journal_key' => '11110001']);
+    $wasRecorded = FeePaymentClaim::factory()->alreadyRecorded($voided)->create(['id' => (string) Str::uuid7(), 'student_id' => $pema->id, 'sent_by_guardian_id' => $deki->id, 'journal_number' => '11110002', 'journal_key' => '11110002']);
+    $plain = FeePaymentClaim::factory()->rejected('No such transfer on the statement.')->create(['id' => (string) Str::uuid7(), 'student_id' => $pema->id, 'sent_by_guardian_id' => $deki->id]);
+
+    $byId = collect((array) pcaGet('deki@example.com', pcaPath($school, $pema))->assertOk()->json('data'))->keyBy('id');
+    expect($byId->get($claim->id))->toMatchArray(['status' => 'already_recorded', 'receipt_no' => $payment->receipt_no, 'payment_voided' => false, 'reject_reason' => 'The bank shows Nu. 1,400.'])
+        ->and($byId->get($wasRecorded->id))->toMatchArray(['status' => 'rejected', 'receipt_no' => null, 'payment_voided' => false, 'reject_reason' => 'Already recorded'])
+        ->and($byId->get($plain->id))->toMatchArray(['status' => 'rejected', 'receipt_no' => null, 'payment_voided' => false, 'reject_reason' => 'No such transfer on the statement.'])
+        ->and(array_keys((array) $byId->get($claim->id)))->toBe(['id', 'amount', 'method', 'journal_number', 'paid_on', 'note', 'status', 'sent_at', 'receipt_no', 'payment_voided', 'reject_reason']);
+});
+
 it('refuses fees.claim.create to a student and to staff', function (): void {
     ['school' => $school, 'pema' => $pema] = pcaSchool();
     ActsInSchool::none();

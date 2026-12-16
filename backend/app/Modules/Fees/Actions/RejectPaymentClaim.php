@@ -24,7 +24,8 @@ use App\Platform\Tenancy\SchoolClock;
  * told (`fees.claim_rejected`). Its journal number is free again: the waiting claims' index no longer holds it, so
  * the family can send the corrected claim. When the number already stands on a payment for the child
  * (ClaimJournal::recordedFor: the office recorded it while the proof waited), the family is told it is recorded, with
- * that receipt, and not to send it again (Phase F review I2, P105); the claim is rejected all the same.
+ * the child's amount on that receipt and the clerk's reason, and not to send it again (Phase F review I2, P105; m1,
+ * P124); the claim is rejected all the same, and keeps that payment as `recorded_payment_id` (m2, P123).
  */
 final readonly class RejectPaymentClaim
 {
@@ -47,20 +48,25 @@ final readonly class RejectPaymentClaim
 
         Transactions::run(function () use ($claim, $reason, $userId): void {
             $row = $this->check->lockWaiting($claim);
+            // Asked before the save: a checked claim never changes again (its freeze trigger).
+            $recorded = ClaimJournal::recordedFor($row->journal_key, $row->student_id);
 
             $row->forceFill([
                 'status' => ClaimStatus::Rejected,
                 'reject_reason' => $reason,
+                'recorded_payment_id' => $recorded?->id,
                 'checked_by_user_id' => $userId,
                 'checked_at' => $this->clock->now(),
             ])->save();
 
-            $values = ['amount' => $row->amount->format(), 'journal' => $row->journal_number, 'name' => $row->student->first_name];
-            $recorded = ClaimJournal::recordedFor($row->journal_key, $row->student_id);
+            $values = ['journal' => $row->journal_number, 'name' => $row->student->first_name, 'reason' => self::sentence($reason)];
             if ($recorded !== null) {
+                // The child's own line of it (one per child; P123), never the claimed amount or the payment's whole,
+                // which may cover another family's child.
+                $line = $recorded->lines()->where('student_id', $row->student_id)->sole();
                 $this->check->tell($row, 'fees.claim_rejected',
                     __('fees.notice.claim_recorded.title'),
-                    __('fees.notice.claim_recorded.body', $values + ['receipt' => $recorded->receipt_no]),
+                    __('fees.notice.claim_recorded.body', $values + ['amount' => $line->amount->format(), 'receipt' => $recorded->receipt_no]),
                     __('fees.notice.claim_recorded.subject'));
 
                 return;
@@ -68,7 +74,7 @@ final readonly class RejectPaymentClaim
 
             $this->check->tell($row, 'fees.claim_rejected',
                 __('fees.notice.claim_rejected.title'),
-                __('fees.notice.claim_rejected.body', $values + ['reason' => self::sentence($reason)]),
+                __('fees.notice.claim_rejected.body', $values + ['amount' => $row->amount->format()]),
                 __('fees.notice.claim_rejected.subject'));
         });
     }

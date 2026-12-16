@@ -45,10 +45,13 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property CarbonImmutable|null $checked_at
  * @property string|null $fee_payment_id the payment it was confirmed as
  * @property string|null $reject_reason
+ * @property string|null $recorded_payment_id on a claim rejected because its number already stood on this payment for
+ *                                            its child (RejectPaymentClaim; P123)
  * @property-read Student $student
  * @property-read Guardian $sentBy
  * @property-read StoredFile $screenshot
  * @property-read FeePayment|null $payment
+ * @property-read FeePayment|null $recordedPayment
  */
 #[Fillable(['student_id', 'sent_by_guardian_id', 'amount', 'method', 'journal_number', 'journal_key', 'paid_on', 'screenshot_file_id', 'note', 'status', 'sent_at'])]
 #[Classified(DataClass::Master)]
@@ -85,6 +88,12 @@ class FeePaymentClaim extends Model
     public function payment(): BelongsTo
     {
         return $this->belongsTo(FeePayment::class, 'fee_payment_id');
+    }
+
+    /** @return BelongsTo<FeePayment, $this> */
+    public function recordedPayment(): BelongsTo
+    {
+        return $this->belongsTo(FeePayment::class, 'recorded_payment_id');
     }
 
     /** @return array<string, string> */

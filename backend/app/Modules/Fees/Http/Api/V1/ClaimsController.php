@@ -94,7 +94,8 @@ final class ClaimsController
      * My child's payment proof.
      *
      * The claims sent for the child, newest first, with where each stands: waiting, confirmed (with its receipt, and
-     * whether that payment was voided since) or rejected (with the reason).
+     * whether that payment was voided since), rejected (with the reason), or already recorded (rejected because the
+     * payment was already recorded for the child: with the reason and, while that payment stands, its receipt).
      *
      * @throws Problem 404 resource.not_found
      *
@@ -106,6 +107,6 @@ final class ClaimsController
     {
         ChildGuard::check($student);
 
-        return CursorPage::respond(FeePaymentClaim::query()->where('student_id', $student->id)->with('payment'), $request, ClaimResource::class, newestFirst: true);
+        return CursorPage::respond(FeePaymentClaim::query()->where('student_id', $student->id)->with(['payment', 'recordedPayment']), $request, ClaimResource::class, newestFirst: true);
     }
 }
