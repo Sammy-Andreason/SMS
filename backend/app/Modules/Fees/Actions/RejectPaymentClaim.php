@@ -54,8 +54,17 @@ final readonly class RejectPaymentClaim
 
             $this->check->tell($row, 'fees.claim_rejected',
                 __('fees.notice.claim_rejected.title'),
-                __('fees.notice.claim_rejected.body', ['amount' => $row->amount->format(), 'journal' => $row->journal_number, 'name' => $row->student->first_name, 'reason' => $reason]),
+                __('fees.notice.claim_rejected.body', ['amount' => $row->amount->format(), 'journal' => $row->journal_number, 'name' => $row->student->first_name, 'reason' => self::sentence($reason)]),
                 __('fees.notice.claim_rejected.subject'));
         });
+    }
+
+    /**
+     * $reason as the notice shows it: the notice goes on with "Check the journal number...", so a reason the clerk
+     * ended without a full stop, question or exclamation mark gets a full stop (F5-m1). The reason kept is as typed.
+     */
+    private static function sentence(string $reason): string
+    {
+        return preg_match('/[.!?]\z/u', $reason) === 1 ? $reason : $reason.'.';
     }
 }

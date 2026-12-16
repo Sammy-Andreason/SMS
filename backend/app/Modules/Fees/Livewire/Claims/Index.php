@@ -22,12 +22,12 @@ use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\Support\ClaimAccounts;
 use App\Modules\Fees\Support\DepositAccounts;
 use App\Modules\Fees\Support\ReceiptLinks;
-use App\Platform\Files\FileStore;
 use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\OffersPostOnToday;
+use App\Platform\Ui\Forms\OpensFiles;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Str;
@@ -39,11 +39,12 @@ use Livewire\Component;
 /**
  * `/fees/claims` (F6): the payment proof parents send from the app (fees.claim.verify, checked on every request).
  * Waiting, oldest sent first: the child (name, class and section, admission number), what the child owes now, the
- * amount, method, journal number and paid date the parent gave, who sent it and when, the note, and the screenshot (a
- * 5-minute link shown in the browser). Check opens a claim: the account to confirm it into (those RecordPayment takes
- * for its method, the receiving account set for the method first, ClaimAccounts), the duplicate finding for that
- * account (DuplicateReference: the refusal RecordPayment would give, and the warnings; ClaimJournal: a standing payment
- * into another account, which ConfirmPaymentClaim refuses too, P81, P82), Confirm and Reject with a reason.
+ * amount, method, journal number and paid date the parent gave, who sent it and when, the note, and the screenshot
+ * (opened in a new tab by a 5-minute link signed when it is clicked, so a queue left open still opens it: F6-m1). Check
+ * opens a claim: the account to confirm it into (those RecordPayment takes for its method, the receiving account set
+ * for the method first, ClaimAccounts), the duplicate finding for that account (DuplicateReference: the refusal
+ * RecordPayment would give, and the warnings; ClaimJournal: a standing payment into another account, which
+ * ConfirmPaymentClaim refuses too, P81, P82), Confirm and Reject with a reason.
  *
  * Confirm is shown only to a holder of fees.payment.record as well (plan N4) and refused to anyone else. It calls
  * ConfirmPaymentClaim; a refusal shows above the panel's buttons; after a closed-month refusal "Post on today's date
@@ -55,7 +56,7 @@ use Livewire\Component;
 #[Layout('ui::layouts.school')]
 class Index extends Component
 {
-    use HandlesFieldErrors, OffersPostOnToday, RequiresPermission;
+    use HandlesFieldErrors, OffersPostOnToday, OpensFiles, RequiresPermission;
 
     /** The writes (the forms walk in ScreenPermissionsTest): each acts on the claim opened, or the accounts typed. */
     public const array SUBMITS = ['confirm', 'reject', 'saveAccounts'];
@@ -117,6 +118,18 @@ class Index extends Component
         $this->openId = $claim->id;
         $options = app(DepositAccounts::class)->forMethod($claim->method);
         $this->account = app(ClaimAccounts::class)->defaultFor($claim->method) ?? (count($options) === 1 ? (string) array_key_first($options) : '');
+    }
+
+    /**
+     * Opens claim $claimId's screenshot in a new tab, by a link signed now (OpensFiles), on any tab: a link signed when
+     * the page was drawn would have expired on a queue left open (F6-m1). A claim not in this school is not found.
+     */
+    public function openScreenshot(string $claimId): void
+    {
+        $claim = Str::isUuid($claimId) ? FeePaymentClaim::query()->with('screenshot')->find($claimId) : null;
+        abort_if($claim === null, 404);
+
+        $this->openFileInTab($claim->screenshot);
     }
 
     public function close(): void
@@ -239,7 +252,7 @@ class Index extends Component
     }
 
     /**
-     * @return array{id: string, child: string, section: string, admissionNo: string, owes: string, amount: string, method: string, journal: string, paidOn: string, sentBy: string, sentAt: string, note: string|null, screenshot: string, receipt: array{no: string, url: string}|null, reason: string|null, checkedAt: string|null}
+     * @return array{id: string, child: string, section: string, admissionNo: string, owes: string, amount: string, method: string, journal: string, paidOn: string, sentBy: string, sentAt: string, note: string|null, receipt: array{no: string, url: string}|null, reason: string|null, checkedAt: string|null}
      */
     private function row(FeePaymentClaim $claim, Money $owes): array
     {
@@ -259,7 +272,6 @@ class Index extends Component
             'sentBy' => $claim->sentBy->name,
             'sentAt' => $clock->local($claim->sent_at)->format('j M Y, H:i'),
             'note' => $claim->note,
-            'screenshot' => app(FileStore::class)->temporaryUrl($claim->screenshot, inline: true),
             'receipt' => $claim->payment === null ? null : ['no' => $claim->payment->receipt_no, 'url' => ReceiptLinks::page($claim->payment)],
             'reason' => $claim->reject_reason,
             'checkedAt' => $claim->checked_at === null ? null : $clock->local($claim->checked_at)->format('j M Y, H:i'),

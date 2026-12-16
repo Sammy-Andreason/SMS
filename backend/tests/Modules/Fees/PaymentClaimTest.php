@@ -377,3 +377,31 @@ it('freezes a claim once it is checked', function (): void {
     }
     expect($rejected->refresh()->status)->toBe(ClaimStatus::Rejected);
 });
+
+it('reads the waiting claims before the payments, so a confirm committing between the two reads is never missed by both', function (): void {
+    // Review F4+F5 minor 1: under READ COMMITTED each statement sees its own snapshot. Claims first: a confirm that
+    // commits after the claims read left its claim waiting there; one that commits before it shows its payment next.
+    pcSchool();
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    ClaimJournal::firstUse('77290415');
+    DB::disableQueryLog();
+
+    $reads = collect(DB::getQueryLog())->map(fn (array $q): ?string => match (true) {
+        str_contains($q['query'], '"fee_payment_claims"') => 'claims',
+        str_contains($q['query'], '"fee_payments"') => 'payments',
+        default => null,
+    })->filter()->values()->all();
+
+    expect($reads)->toBe(['claims', 'payments']);
+});
+
+it('ignores another school\'s payment and waiting claim with the same number', function (): void {
+    ['pema' => $pema, 'deki' => $deki] = pcSchool();
+    FeeClaims::takenInAnotherSchool('77290415');
+
+    pcAs($deki);
+
+    expect(ClaimJournal::firstUse('77290415'))->toBeNull()
+        ->and(pcSend($pema)->status)->toBe(ClaimStatus::Waiting);
+});

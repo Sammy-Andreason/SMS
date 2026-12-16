@@ -31,12 +31,15 @@ final class ClaimJournal
      */
     public static function firstUse(string $key): ?CarbonImmutable
     {
-        $paid = self::standing($key)->min('received_on');
-
+        // The claims first (F4+F5 review minor 1): each read is its own snapshot. A confirm committing after this read
+        // leaves its claim waiting here; one committing before it shows its payment to the read below. Payments first,
+        // a confirm committing between the two would be missed by both.
         $sent = FeePaymentClaim::query()
             ->where('status', ClaimStatus::Waiting)
             ->where('journal_key', $key)
             ->min('sent_at');
+
+        $paid = self::standing($key)->min('received_on');
 
         $days = [];
         if (is_string($paid)) {

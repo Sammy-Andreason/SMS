@@ -487,3 +487,82 @@ it('keeps the claim confirmed and frees its number when its payment is voided', 
         ->and($claim->fresh()?->fee_payment_id)->toBe($payment->id)
         ->and(ClaimJournal::firstUse('77290415'))->toBeNull();
 });
+
+it('names the earliest standing payment when the number stands in two other accounts', function (): void {
+    // F6 re-review m3: the later-dated payment is saved first, so only the order by bank date names the earlier one.
+    ['pema' => $pema, 'dawa' => $dawa] = cpcSchool();
+    $second = app(AddBankAccount::class)->handle('Bhutan National Bank');
+    $third = app(AddBankAccount::class)->handle('Druk PNB Bank');
+    FeePayments::record([[$pema->id, 14_000]], on: '2026-11-12', method: PaymentMethod::BankTransfer, account: $third->id, ref: '77290415');
+    $earliest = FeePayments::record([[$pema->id, 14_000]], on: '2026-11-08', method: PaymentMethod::BankTransfer, account: $second->id, ref: '77290415');
+    $claim = cpcClaim($dawa);
+
+    $refusal = null;
+    try {
+        cpcConfirm($claim);
+    } catch (FieldError $e) {
+        $refusal = $e;
+    }
+
+    expect($refusal?->messageKey)->toBe('fees.claim.journal_used_elsewhere')
+        ->and($refusal?->replace)->toBe(['receipt' => $earliest->receipt_no, 'date' => '8 Nov 2026']);
+});
+
+it('asks about the number only once the claim is locked and still waiting', function (): void {
+    // F6 re-review m3: the check runs under the claim's lock, after the waiting check. A claim already rejected whose
+    // number stands in another account is answered as not waiting, never as a number used elsewhere.
+    ['pema' => $pema, 'dawa' => $dawa] = cpcSchool();
+    $other = app(AddBankAccount::class)->handle('Bhutan National Bank');
+    FeePayments::record([[$pema->id, 14_000]], on: '2026-11-10', method: PaymentMethod::BankTransfer, account: $other->id, ref: '77290415');
+    $rejected = FeePaymentClaim::factory()->rejected()->create([
+        'student_id' => $dawa->id, 'sent_by_guardian_id' => Guardian::factory()->create()->id, 'journal_number' => '77290415', 'journal_key' => '77290415',
+    ]);
+
+    expect(refusedWith(fn () => cpcConfirm($rejected)))->toBe('form|fees.claim.not_waiting');
+});
+
+it('ignores another school\'s payment with the same number', function (): void {
+    // F6 re-review m2: the school-wide check is this school's only (SchoolScope, and RLS under it).
+    ['dawa' => $dawa] = cpcSchool();
+    FeeClaims::takenInAnotherSchool('77290415');
+    $claim = cpcClaim($dawa);
+
+    expect(cpcConfirm($claim)->deposit_account_id)->toBe(FeePayments::account())
+        ->and($claim->fresh()?->status)->toBe(ClaimStatus::Confirmed);
+});
+
+it('passes up RecordPayment\'s refusal of an account that takes no payment of the claim\'s kind', function (): void {
+    // F4+F5 review minor 6: cash on hand takes no mBoB payment.
+    ['dawa' => $dawa] = cpcSchool();
+    $claim = cpcClaim($dawa);
+
+    expect(refusedWith(fn () => cpcConfirm($claim, FeePayments::account('1010'))))->toBe('deposit_account_id|fees.payment.deposit_account_kind')
+        ->and($claim->fresh()?->status)->toBe(ClaimStatus::Waiting)
+        ->and(FeePayment::query()->count())->toBe(0);
+});
+
+it('posts nothing when another clerk rejects the claim at the same moment', function (): void {
+    // F4+F5 review minor 6: confirm and reject take the same single lock, so the confirm waits, then finds it rejected.
+    FeeRace::run(function (FeeRace $r): void {
+        $pema = Student::query()->findOrFail($r->enrolment('Pema')->student_id);
+        $claim = cpcClaim($pema);
+
+        $holder = RaceHolder::start('fees_claim_reject_holder', <<<'PHP'
+            $pdo->prepare("select id from fee_payment_claims where id = ? for update")->execute([$c['claim']]);
+            $pdo->prepare("update fee_payment_claims set status = 'rejected', reject_reason = 'Not on the statement', checked_by_user_id = ?, checked_at = now() where id = ?")
+                ->execute([$c['user'], $c['claim']]);
+            echo 'rejected';
+            PHP, ['school' => $r->school->id, 'claim' => $claim->id, 'user' => $r->user->id]);
+
+        $started = microtime(true);
+        $refusal = refusedWith(fn () => cpcConfirm($claim));
+        $waited = microtime(true) - $started;
+
+        expect($holder->output())->toBe('rejected')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and($refusal)->toBe('form|fees.claim.not_waiting')
+            ->and(FeePayment::query()->count())->toBe(0)
+            ->and(DB::table('journals')->count())->toBe(0)
+            ->and(DB::table('document_counters')->where('counter_key', ReceiptNumbers::COUNTER)->count())->toBe(0);
+    });
+});

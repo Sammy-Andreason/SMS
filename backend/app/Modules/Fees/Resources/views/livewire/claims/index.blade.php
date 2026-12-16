@@ -101,7 +101,7 @@
                             <td>{{ $row['paidOn'] }}</td>
                             <td>{{ $row['sentBy'] }} <span class="block text-muted">{{ $row['sentAt'] }}</span></td>
                             <td>{{ $row['note'] }}</td>
-                            <td><a href="{{ $row['screenshot'] }}" target="_blank" rel="noopener" class="text-accent hover:underline">{{ __('fees.claims.view_screenshot') }}</a></td>
+                            <td><button type="button" class="text-accent hover:underline" wire:click="openScreenshot('{{ $row['id'] }}')">{{ __('fees.claims.view_screenshot') }}</button></td>
                             @if ($tab === 'confirmed')
                                 <td>
                                     @if ($row['receipt'] !== null)

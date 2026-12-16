@@ -42,7 +42,8 @@ use Illuminate\Http\UploadedFile;
  *  6. a note of at most 500 characters, trimmed, if any.
  *
  * The API creates with the phone's id (CreatesWithClientId): it calls fill() inside the trait's create, and answers a
- * second waiting claim with the same number saved at the same moment through refuseTaken(). handle() is fill and save.
+ * second waiting claim with the same number saved at the same moment through refuseTaken(). handle() is fill and save
+ * with no client id: no production code calls it; it is the rule tests' seam (PaymentClaimTest, P100).
  */
 final readonly class SendPaymentClaim
 {
@@ -61,7 +62,8 @@ final readonly class SendPaymentClaim
     public function __construct(private SchoolClock $clock, private BooksSetup $books, private FileStore $files) {}
 
     /**
-     * fill() and save, in one transaction: the claim, or the refusal with nothing stored.
+     * fill() and save, in one transaction: the claim, or the refusal with nothing stored. The rule tests' seam: the API
+     * goes through fill() inside CreatesWithClientId instead, and its own tests cover that path (P100).
      *
      * @param  array<string, mixed>  $input  amount, method, journal_number, paid_on, note
      */

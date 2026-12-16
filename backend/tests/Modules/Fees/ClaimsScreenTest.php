@@ -36,6 +36,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
+use Tests\Support\FeeClaims;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
@@ -124,10 +125,39 @@ it('lists waiting claims oldest first with the screenshot link and what the chil
         ->assertSee('For March')
         ->assertDontSee('Not on the statement');
 
-    // The screenshot is a short-lived signed link, shown in the browser.
-    $html = $screen->html();
-    expect($html)->toContain($first->screenshot_file_id)->toContain($later->screenshot_file_id)
-        ->toContain('inline=1')->toContain('signature=');
+    // The screenshot opens by a link signed when it is clicked (F6-m1), shown in the browser: none sits in the page to
+    // expire while the queue is left open.
+    expect($screen->html())->not->toContain('signature=');
+    foreach ([$first, $later] as $claim) {
+        $screen->call('openScreenshot', $claim->id)->assertDispatched('ui-open-tab', function (string $name, array $params) use ($claim): bool {
+            $url = is_string($params['url'] ?? null) ? $params['url'] : '';
+
+            return str_contains($url, $claim->screenshot_file_id) && str_contains($url, 'inline=1') && str_contains($url, 'signature=');
+        });
+    }
+});
+
+it('signs the screenshot link when it is opened, so a queue left open still opens it', function (): void {
+    ['pema' => $pema] = csqSchool();
+    $claim = csqClaim($pema);
+    $rejected = FeePaymentClaim::factory()->rejected()->create(['student_id' => $pema->id]);
+    $screen = Livewire::test(Index::class);
+
+    // Ten minutes later, twice the link's life: the link is signed now and opens for five more minutes.
+    Carbon::setTestNow(now()->addMinutes(10));
+    $screen->call('openScreenshot', $claim->id)->assertDispatched('ui-open-tab', function (string $name, array $params) use ($claim): bool {
+        $url = is_string($params['url'] ?? null) ? $params['url'] : '';
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+
+        return str_contains($url, $claim->screenshot_file_id) && (int) ($query['expires'] ?? 0) > now()->getTimestamp();
+    });
+
+    // A checked claim's screenshot opens from its own tab; a claim that is not there, or is another school's, is not
+    // found.
+    $screen->set('tab', 'rejected')->call('openScreenshot', $rejected->id)->assertDispatched('ui-open-tab');
+    $screen->call('openScreenshot', 'nope')->assertNotFound();
+    $theirs = inSchool(FeeClaims::takenInAnotherSchool('77290415'), fn (): string => FeePaymentClaim::query()->sole()->id);
+    Livewire::test(Index::class)->call('openScreenshot', $theirs)->assertNotFound();
 });
 
 it('confirms a claim into the default account and shows the receipt', function (): void {

@@ -8,6 +8,7 @@ use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\Queries\ClaimJournal;
 use App\Modules\People\Models\Guardian;
+use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\AccessContext;
@@ -146,3 +147,34 @@ it('refuses an empty reason, a checked claim and the sender\'s own claim', funct
         ->and($own->fresh()?->status)->toBe(ClaimStatus::Rejected)
         ->and($last->fresh()?->status)->toBe(ClaimStatus::Waiting);
 });
+
+it('refuses a clerk bound to the sending guardian though their link to the child has ended', function (): void {
+    // F4+F5 review minor 6: the reject side of P73.
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema, 'deki' => $deki] = rpcSchool();
+    $claim = rpcClaim($pema, $deki);
+    bindLogin(SubjectKind::Guardian, $deki->id, $accountant);
+    GuardianStudent::query()->where('guardian_id', $deki->id)->firstOrFail()->forceFill(['ended_at' => now(), 'ended_by_user_id' => $accountant->id, 'end_reason' => 'Moved away'])->save();
+    $access = ActsInSchool::signedIn($school, $accountant);
+
+    expect($access->guardianIds)->toBe([])
+        ->and(refusedWith(fn () => rpcReject($claim)))->toBe('form|fees.claim.own')
+        ->and($claim->fresh()?->status)->toBe(ClaimStatus::Waiting);
+});
+
+it('ends the reason with a full stop in the notice only when the clerk left it off', function (string $typed, string $shown): void {
+    // F5-m1: the notice goes on "Check the journal number...", so the reason must end as a sentence. What is kept is
+    // the reason as typed (trimmed), which the queue, the app and the audit show.
+    ['pema' => $pema, 'deki' => $deki] = rpcSchool();
+    $claim = rpcClaim($pema, $deki);
+
+    rpcReject($claim, $typed);
+
+    expect($claim->fresh()?->reject_reason)->toBe(trim($typed))
+        ->and(InboxNotification::query()->where('type', 'fees.claim_rejected')->where('recipient_id', $deki->id)->sole()->body)
+        ->toBe("Accounts could not match Nu. 14,000.00 (journal 7729 0415) for Pema: {$shown} Check the journal number and send it again, or call accounts.");
+})->with([
+    'no full stop' => ['Not on the statement', 'Not on the statement.'],
+    'a full stop' => ['Not on the statement.', 'Not on the statement.'],
+    'a question' => ['  Which account? ', 'Which account?'],
+    'an exclamation' => ['Wrong amount!', 'Wrong amount!'],
+]);
