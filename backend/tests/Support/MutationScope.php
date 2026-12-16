@@ -51,6 +51,8 @@ final class MutationScope
         'App\Modules\Discipline\Actions',
         // Stage 2 part 2 L1: the leave year, leave days (a part year's grant, a request's days) and the starting types.
         'App\Modules\Leave\Support',
+        // Stage 2 part 2 L2: the leave ledger's one writer and the yearly opening (grant, carry-forward, lapse).
+        'App\Modules\Leave\Ledger',
     ];
 
     /**

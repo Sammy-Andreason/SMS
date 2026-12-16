@@ -48,7 +48,9 @@ it('keeps at least the scope the plan has reached', function (): void {
             'app/Modules/People/Queries/StaffEndReminders.php',
         )
         // Stage 2 part 2 L1: the leave year, leave days and the starting leave types.
-        ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Leave\Support');
+        ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Leave\Support')
+        // Stage 2 part 2 L2: the leave ledger's writer and the yearly opening.
+        ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Leave\Ledger');
 });
 
 it('takes in every module\'s Posting and Calculation directory, and the ledger\'s Verify', function (): void {

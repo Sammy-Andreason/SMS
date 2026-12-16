@@ -6,6 +6,7 @@ namespace App\Modules\Leave\Queries;
 
 use App\Modules\Leave\Models\LeavePolicyVersion;
 use App\Modules\Leave\Models\LeaveType;
+use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\Leave\Support\LeaveYear;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\SchoolClock;
@@ -28,12 +29,13 @@ final readonly class LeavePolicies
     }
 
     /**
-     * Whether $type's own version for exactly $year was used by a year opening: SaveLeaveType then refuses to change
-     * that year's policy. A version carried from an earlier year does not count.
+     * Whether $year was opened for $type for anyone (a leave_year_openings row, ruling T113): its grants are made, so
+     * SaveLeaveType then refuses to change that year's policy, whether the version in force is the year's own or one
+     * carried from an earlier year.
      */
     public function isOpened(LeaveType $type, int $year): bool
     {
-        return LeavePolicyVersion::query()->where('leave_type_id', $type->id)->where('effective_year', $year)->whereNotNull('used_at')->exists();
+        return LeaveYearOpening::query()->where('leave_type_id', $type->id)->where('leave_year', $year)->exists();
     }
 
     /** The month the school's leave year starts on the first of. */

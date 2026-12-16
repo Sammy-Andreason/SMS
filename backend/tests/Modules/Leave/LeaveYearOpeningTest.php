@@ -1,0 +1,361 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Leave\Actions\AdjustLeaveBalance;
+use App\Modules\Leave\Actions\SaveLeaveType;
+use App\Modules\Leave\Actions\SaveLeaveYearStart;
+use App\Modules\Leave\LeaveSystemKey;
+use App\Modules\Leave\Ledger\OpenLeaveYear;
+use App\Modules\Leave\Livewire\Balances\Index;
+use App\Modules\Leave\Livewire\Types\Index as TypesIndex;
+use App\Modules\Leave\Models\LeaveLedgerLine;
+use App\Modules\Leave\Models\LeavePolicyVersion;
+use App\Modules\Leave\Models\LeaveType;
+use App\Modules\Leave\Models\LeaveYearOpening;
+use App\Modules\Leave\Queries\LeavePolicies;
+use App\Modules\People\Models\Staff;
+use App\Platform\Settings\Settings;
+use Illuminate\Support\Carbon;
+use Livewire\Livewire;
+use Tests\Support\ActsInSchool;
+use Tests\Support\LeaveLedgers;
+
+beforeEach(function (): void {
+    // Leave year 2027 (the default January start), in March.
+    Carbon::setTestNow('2027-03-15 10:00:00');
+    [$a] = twoSchools();
+    ActsInSchool::setupAdmin($a);
+});
+
+afterEach(function (): void {
+    Carbon::setTestNow();
+    ActsInSchool::none();
+});
+
+/**
+ * Each type's days of $staff in $year, by starting key: [granted, carried in, carried out, lapsed, balance].
+ *
+ * @return array<string, list<float>>
+ */
+function openedDays(Staff $staff, int $year): array
+{
+    $days = [];
+    foreach (LeaveSystemKey::cases() as $key) {
+        $balance = LeaveLedgers::balance($staff, $key, $year);
+        $days[$key->value] = [$balance->granted, $balance->carriedForward, $balance->carriedOut, $balance->lapsed, $balance->balance];
+    }
+
+    return $days;
+}
+
+it('opens nothing on the daily run until the school has pressed Grant now once', function (): void {
+    $staff = Staff::factory()->create();
+
+    // The daily run seeds the starting types (T50) but opens no year: the school has never granted.
+    LeaveLedgers::runDaily();
+    expect(LeaveType::query()->count())->toBe(5)
+        ->and(LeaveYearOpening::query()->count())->toBe(0)
+        ->and(LeaveLedgerLine::query()->count())->toBe(0)
+        ->and(LeavePolicyVersion::query()->whereNotNull('used_at')->count())->toBe(0);
+
+    // The screen says so; its confirm does nothing unless the dialog was opened.
+    Livewire::test(Index::class)->assertOk()->assertSee(__('leave.balances.never_granted'))->assertSee(__('leave.balances.not_granted'))
+        ->call('confirmGrant');
+    expect(LeaveYearOpening::query()->count())->toBe(0);
+
+    Livewire::test(Index::class)->call('askGrant')
+        ->assertSee(__('leave.balances.grant_warning'))
+        ->assertSee('This fixes this year\'s leave days for every type. Check the leave types first.')
+        ->call('confirmGrant')->assertSee(__('leave.balances.granted', ['year' => 2027]))
+        ->assertDontSee(__('leave.balances.never_granted'));
+    expect(LeaveYearOpening::query()->where('staff_id', $staff->id)->where('leave_year', 2027)->count())->toBe(5)
+        ->and(openedDays($staff, 2027)['casual'])->toBe([10.0, 0.0, 0.0, 0.0, 10.0]);
+
+    // From then on the daily run opens a joiner on the day they join, and nothing twice.
+    $joiner = Staff::factory()->create(['joined_on' => '2027-03-15']);
+    $later = Staff::factory()->create(['joined_on' => '2027-03-16']);
+    LeaveLedgers::runDaily();
+    LeaveLedgers::runDaily();
+    expect(openedDays($joiner, 2027)['casual'])->toBe([8.5, 0.0, 0.0, 0.0, 8.5])
+        ->and(LeaveYearOpening::query()->where('staff_id', $later->id)->count())->toBe(0)
+        ->and(LeaveLedgerLine::query()->where('staff_id', $joiner->id)->count())->toBe(5);
+});
+
+it('grants each type its yearly days at the start of the leave year, once however often it runs', function (): void {
+    $staff = Staff::factory()->create();
+    expect(LeaveLedgers::grantNow())->toBe(2027);
+    LeaveLedgers::grantNow();
+    LeaveLedgers::runDaily();
+
+    expect(openedDays($staff, 2027))->toBe([
+        'casual' => [10.0, 0.0, 0.0, 0.0, 10.0],
+        'medical' => [10.0, 0.0, 0.0, 0.0, 10.0],
+        'earned' => [12.0, 0.0, 0.0, 0.0, 12.0],
+        'paternity' => [10.0, 0.0, 0.0, 0.0, 10.0],
+        'maternity' => [180.0, 0.0, 0.0, 0.0, 180.0],
+    ]);
+    $opening = LeaveYearOpening::query()->where('staff_id', $staff->id)->where('leave_type_id', LeaveLedgers::type(LeaveSystemKey::Earned)->id)->sole();
+    expect($opening->granted_days)->toBe(12.0)->and($opening->carried_days)->toBe(0.0)
+        ->and($opening->policy_version_id)->toBe(app(LeavePolicies::class)->for(LeaveLedgers::type(LeaveSystemKey::Earned), 2027)?->id);
+
+    // The last evening of the year: still 2027 in Thimphu. Nothing new.
+    Carbon::setTestNow('2027-12-31 17:59:00');
+    LeaveLedgers::runDaily();
+    expect(LeaveYearOpening::query()->where('staff_id', $staff->id)->count())->toBe(5);
+
+    // 00:30 UTC on 1 January is 06:30 in Thimphu: 2028 opens, the old year closes, and a second run changes nothing.
+    Carbon::setTestNow('2028-01-01 00:30:00');
+    LeaveLedgers::runDaily();
+    LeaveLedgers::runDaily();
+    app(OpenLeaveYear::class)->handle($staff, 2028);
+
+    expect(openedDays($staff, 2028))->toBe([
+        'casual' => [10.0, 0.0, 0.0, 0.0, 10.0],
+        'medical' => [10.0, 0.0, 0.0, 0.0, 10.0],
+        'earned' => [12.0, 12.0, 0.0, 0.0, 24.0],
+        'paternity' => [10.0, 0.0, 0.0, 0.0, 10.0],
+        'maternity' => [180.0, 0.0, 0.0, 0.0, 180.0],
+    ])->and(openedDays($staff, 2027))->toBe([
+        'casual' => [10.0, 0.0, 0.0, 10.0, 0.0],
+        'medical' => [10.0, 0.0, 0.0, 10.0, 0.0],
+        'earned' => [12.0, 0.0, 12.0, 0.0, 0.0],
+        'paternity' => [10.0, 0.0, 0.0, 10.0, 0.0],
+        'maternity' => [180.0, 0.0, 0.0, 180.0, 0.0],
+    ])->and(LeaveYearOpening::query()->where('staff_id', $staff->id)->count())->toBe(10)
+        ->and(LeaveLedgerLine::query()->where('staff_id', $staff->id)->count())->toBe(5 + 5 + 4 + 2);
+});
+
+it('refuses changing the leave year start once a year was opened', function (): void {
+    Staff::factory()->create();
+    app(SaveLeaveYearStart::class)->handle(2);
+    app(SaveLeaveYearStart::class)->handle(1);
+
+    LeaveLedgers::grantNow();
+
+    expect(refusedWith(fn () => app(SaveLeaveYearStart::class)->handle(7)))->toBe('month|leave.year_start.opened')
+        ->and(refusedWith(fn () => app(SaveLeaveYearStart::class)->handle(1)))->toBe('month|leave.year_start.opened');
+    Livewire::test(TypesIndex::class)->set('yearStartMonth', '7')->call('saveYearStart')
+        ->assertHasErrors(['yearStartMonth' => __('leave.year_start.opened')]);
+    expect(app(Settings::class)->fresh('leave.year_start_month')->int('leave.year_start_month'))->toBe(1);
+});
+
+it('prorates a joiner by the months left and grants nothing before they join', function (): void {
+    $june = Staff::factory()->create(['joined_on' => '2027-06-10']);
+    $april = Staff::factory()->create(['joined_on' => '2027-04-01']);
+    $nextYear = Staff::factory()->create(['joined_on' => '2028-02-01']);
+    LeaveLedgers::grantNow();
+
+    // Not joined yet: nothing.
+    expect(LeaveYearOpening::query()->whereIn('staff_id', [$june->id, $april->id, $nextYear->id])->count())->toBe(0);
+
+    // On 1 April, April to December is 9 months: 10 x 9 / 12 = 7.5; 12 x 9 / 12 = 9; 180 x 9 / 12 = 135.
+    Carbon::setTestNow('2027-04-01 01:00:00');
+    LeaveLedgers::runDaily();
+    expect(array_map(fn (array $days): float => $days[0], openedDays($april, 2027)))
+        ->toBe(['casual' => 7.5, 'medical' => 7.5, 'earned' => 9.0, 'paternity' => 7.5, 'maternity' => 135.0])
+        ->and(LeaveYearOpening::query()->where('staff_id', $june->id)->count())->toBe(0);
+
+    // On 10 June, June to December is 7 months: 10 x 7 / 12 = 5.83, to the nearest half day 6; 12 x 7 / 12 = 7.
+    Carbon::setTestNow('2027-06-10 01:00:00');
+    LeaveLedgers::runDaily();
+    expect(array_map(fn (array $days): float => $days[0], openedDays($june, 2027)))
+        ->toBe(['casual' => 6.0, 'medical' => 6.0, 'earned' => 7.0, 'paternity' => 6.0, 'maternity' => 105.0]);
+
+    // Opened for a year before they join: an opening with nothing granted, and no line.
+    app(OpenLeaveYear::class)->handle($nextYear, 2027);
+    expect(LeaveYearOpening::query()->where('staff_id', $nextYear->id)->pluck('granted_days')->unique()->values()->all())->toBe([0.0])
+        ->and(LeaveLedgerLine::query()->where('staff_id', $nextYear->id)->count())->toBe(0);
+});
+
+it('grants a full year to a staff member with no joined date', function (): void {
+    $staff = Staff::factory()->create(['joined_on' => null]);
+    $before = Staff::factory()->create(['joined_on' => '2019-08-01']);
+    $first = Staff::factory()->create(['joined_on' => '2027-01-01']);
+    LeaveLedgers::grantNow();
+
+    foreach ([$staff, $before, $first] as $member) {
+        expect(array_map(fn (array $days): float => $days[0], openedDays($member, 2027)))
+            ->toBe(['casual' => 10.0, 'medical' => 10.0, 'earned' => 12.0, 'paternity' => 10.0, 'maternity' => 180.0]);
+    }
+});
+
+it('carries the earned balance up to the cap and lapses the rest; casual lapses whole', function (): void {
+    $staff = Staff::factory()->create();
+    LeaveLedgers::grantNow();
+    // Earned: 12 granted and 85 by hand (an opening balance) is 97, over the cap of 90. Casual: 10, 3 taken away.
+    app(AdjustLeaveBalance::class)->handle($staff, LeaveLedgers::type(LeaveSystemKey::Earned), 85, 'Opening balance');
+    app(AdjustLeaveBalance::class)->handle($staff, LeaveLedgers::type(LeaveSystemKey::Casual), -3, 'Correction');
+
+    Carbon::setTestNow('2028-01-01 00:30:00');
+    LeaveLedgers::runDaily();
+
+    $earned2027 = LeaveLedgers::balance($staff, LeaveSystemKey::Earned, 2027);
+    $earned2028 = LeaveLedgers::balance($staff, LeaveSystemKey::Earned, 2028);
+    $casual2027 = LeaveLedgers::balance($staff, LeaveSystemKey::Casual, 2027);
+    expect([$earned2027->carriedOut, $earned2027->lapsed, $earned2027->balance])->toBe([90.0, 7.0, 0.0])
+        ->and([$earned2028->carriedForward, $earned2028->granted, $earned2028->balance])->toBe([90.0, 12.0, 102.0])
+        ->and([$casual2027->carriedOut, $casual2027->lapsed, $casual2027->balance])->toBe([0.0, 7.0, 0.0])
+        ->and(LeaveLedgers::balance($staff, LeaveSystemKey::Casual, 2028)->balance)->toBe(10.0)
+        ->and(LeaveYearOpening::query()->where('staff_id', $staff->id)->where('leave_year', 2028)->where('leave_type_id', LeaveLedgers::type(LeaveSystemKey::Earned)->id)->sole()->carried_days)->toBe(90.0);
+
+    // The year after: 102 is over the cap again, so 90 carries and 12 lapse.
+    Carbon::setTestNow('2029-01-01 00:30:00');
+    LeaveLedgers::runDaily();
+    expect(LeaveLedgers::balance($staff, LeaveSystemKey::Earned, 2028)->lapsed)->toBe(12.0)
+        ->and(LeaveLedgers::balance($staff, LeaveSystemKey::Earned, 2029)->balance)->toBe(102.0);
+});
+
+it('holds back waiting days in the closing year instead of carrying or lapsing them', function (): void {
+    $staff = Staff::factory()->create();
+    LeaveLedgers::grantNow();
+    // Asked on 29 December for days in that year, still waiting when 2028 opens (Review Focus 1).
+    Carbon::setTestNow('2027-12-29 04:00:00');
+    LeaveLedgers::waiting($staff, LeaveSystemKey::Earned, '2027-12-29', '2027-12-31', 3, 2027);
+    LeaveLedgers::waiting($staff, LeaveSystemKey::Casual, '2027-12-20', '2027-12-21', 2, 2027);
+
+    Carbon::setTestNow('2028-01-01 00:30:00');
+    LeaveLedgers::runDaily();
+
+    $earned2027 = LeaveLedgers::balance($staff, LeaveSystemKey::Earned, 2027);
+    $casual2027 = LeaveLedgers::balance($staff, LeaveSystemKey::Casual, 2027);
+    // Earned: 12 less the 3 waiting is 9, all carried; the 3 stay in 2027. Casual: 10 less 2 is 8, lapsed.
+    expect([$earned2027->carriedOut, $earned2027->lapsed, $earned2027->balance, $earned2027->waiting, $earned2027->available])->toBe([9.0, 0.0, 3.0, 3.0, 0.0])
+        ->and([$casual2027->carriedOut, $casual2027->lapsed, $casual2027->balance, $casual2027->waiting, $casual2027->available])->toBe([0.0, 8.0, 2.0, 2.0, 0.0])
+        ->and(LeaveLedgers::balance($staff, LeaveSystemKey::Earned, 2028)->balance)->toBe(21.0)
+        ->and(LeaveLedgers::balance($staff, LeaveSystemKey::Casual, 2028)->balance)->toBe(10.0);
+});
+
+it('ends the closed year at 0 once nothing waits', function (): void {
+    $staff = Staff::factory()->create();
+    LeaveLedgers::grantNow();
+    $earned = LeaveLedgers::waiting($staff, LeaveSystemKey::Earned, '2027-12-29', '2027-12-31', 3, 2027);
+    $casual = LeaveLedgers::waiting($staff, LeaveSystemKey::Casual, '2027-12-20', '2027-12-21', 2, 2027);
+
+    Carbon::setTestNow('2028-01-03 04:00:00');
+    LeaveLedgers::runDaily();
+
+    // Decided on 3 January: approving takes the days from 2027, rejecting lapses them there.
+    LeaveLedgers::approve($earned);
+    LeaveLedgers::rejectInClosedYear($casual);
+
+    foreach ([LeaveSystemKey::Earned, LeaveSystemKey::Casual] as $key) {
+        $closed = LeaveLedgers::balance($staff, $key, 2027);
+        expect([$closed->balance, $closed->waiting, $closed->available])->toBe([0.0, 0.0, 0.0])
+            ->and(LeaveLedgers::ledgerSum($staff, $key, 2027))->toBe(0.0);
+    }
+    expect(LeaveLedgers::balance($staff, LeaveSystemKey::Earned, 2027)->taken)->toBe(3.0)
+        ->and(LeaveLedgers::balance($staff, LeaveSystemKey::Casual, 2027)->lapsed)->toBe(10.0)
+        // The new year's carry-forward never counted the held days.
+        ->and(LeaveLedgers::balance($staff, LeaveSystemKey::Earned, 2028)->balance)->toBe(21.0);
+});
+
+it('does not carry a negative balance', function (): void {
+    $staff = Staff::factory()->create();
+    LeaveLedgers::grantNow();
+    // 14 days of earned leave taken of 12 (a request approved over the balance, as an office correction may leave it).
+    LeaveLedgers::approve(LeaveLedgers::waiting($staff, LeaveSystemKey::Earned, '2027-05-03', '2027-05-20', 14, 2027));
+    expect(LeaveLedgers::balance($staff, LeaveSystemKey::Earned, 2027)->balance)->toBe(-2.0);
+
+    Carbon::setTestNow('2028-01-01 00:30:00');
+    LeaveLedgers::runDaily();
+
+    $closed = LeaveLedgers::balance($staff, LeaveSystemKey::Earned, 2027);
+    expect([$closed->carriedOut, $closed->lapsed, $closed->balance])->toBe([0.0, 0.0, -2.0])
+        ->and(LeaveLedgers::balance($staff, LeaveSystemKey::Earned, 2028)->balance)->toBe(12.0)
+        ->and(LeaveYearOpening::query()->where('staff_id', $staff->id)->where('leave_year', 2028)->where('leave_type_id', LeaveLedgers::type(LeaveSystemKey::Earned)->id)->sole()->carried_days)->toBe(0.0);
+});
+
+it('opens a type added mid-year with its full days', function (): void {
+    $staff = Staff::factory()->create();
+    LeaveLedgers::grantNow();
+
+    Carbon::setTestNow('2027-06-01 04:00:00');
+    $study = app(SaveLeaveType::class)->handle(null, ['name' => 'Study leave', 'is_paid' => true, 'counting' => 'school_days', 'yearly_days' => '6', 'carries_forward' => false, 'carry_forward_cap' => null, 'effective_year' => 2027]);
+    // An archived type, and a type with no policy for the year, are not opened.
+    $archived = LeaveType::factory()->create(['archived_at' => now()]);
+    LeavePolicyVersion::factory()->create(['leave_type_id' => $archived->id, 'effective_year' => 2027]);
+    $later = LeaveType::factory()->create();
+    LeavePolicyVersion::factory()->create(['leave_type_id' => $later->id, 'effective_year' => 2028]);
+
+    Carbon::setTestNow('2027-06-02 00:30:00');
+    LeaveLedgers::runDaily();
+
+    expect(LeaveLedgers::balance($staff, $study, 2027)->granted)->toBe(6.0)
+        ->and(LeaveYearOpening::query()->whereIn('leave_type_id', [$archived->id, $later->id])->count())->toBe(0)
+        ->and(LeaveYearOpening::query()->where('staff_id', $staff->id)->count())->toBe(6);
+});
+
+it('marks the policy version used, so it can no longer be changed', function (): void {
+    Staff::factory()->create();
+    LeaveLedgers::grantNow();
+    $casual = LeaveLedgers::type(LeaveSystemKey::Casual);
+    $version = LeavePolicyVersion::query()->where('leave_type_id', $casual->id)->sole();
+    $usedAt = $version->used_at ?? throw new LogicException('The version was not marked used.');
+    expect(LeavePolicyVersion::query()->whereNull('used_at')->count())->toBe(0)
+        ->and(app(LeavePolicies::class)->isOpened($casual, 2027))->toBeTrue()
+        ->and(app(LeavePolicies::class)->isOpened($casual, 2028))->toBeFalse();
+
+    $save = fn (string $days, int $year) => app(SaveLeaveType::class)->handle($casual, ['name' => 'Casual leave', 'is_paid' => true, 'counting' => 'school_days', 'yearly_days' => $days, 'carries_forward' => false, 'carry_forward_cap' => null, 'effective_year' => $year]);
+    expect(refusedWith(fn () => $save('12', 2027)))->toBe('effective_year|leave.policy.year_opened');
+    // The same days, or a change from next year, go through.
+    $save('10', 2027);
+    $save('12', 2028);
+    expectViolation(fn () => $version->refresh()->forceFill(['yearly_days' => 11])->save(), 'leave_policy_versions_freeze');
+
+    // Opened again (a joiner), the version keeps the first time it was used.
+    Carbon::setTestNow('2027-04-01 01:00:00');
+    Staff::factory()->create(['joined_on' => '2027-04-01']);
+    LeaveLedgers::runDaily();
+    expect($version->refresh()->used_at?->equalTo($usedAt))->toBeTrue();
+});
+
+it('refuses a new version for a year already opened on a version carried from an earlier year', function (): void {
+    // Ruling T113: the only version is 2026's; 2027 is opened on it, so 2027 can no longer get its own.
+    $staff = Staff::factory()->create();
+    $type = LeaveType::factory()->create(['name' => 'Study leave']);
+    $carried = LeavePolicyVersion::factory()->create(['leave_type_id' => $type->id, 'effective_year' => 2026, 'yearly_days' => 4]);
+    $policies = app(LeavePolicies::class);
+    expect($policies->isOpened($type, 2027))->toBeFalse();
+
+    app(OpenLeaveYear::class)->handle($staff, 2027);
+
+    expect($carried->refresh()->used_at)->not->toBeNull()
+        ->and(LeaveLedgers::balance($staff, $type, 2027)->granted)->toBe(4.0)
+        ->and($policies->isOpened($type, 2027))->toBeTrue()
+        ->and($policies->isOpened($type, 2026))->toBeFalse();
+
+    $save = fn (string $days, int $year) => app(SaveLeaveType::class)->handle($type, ['name' => 'Study leave', 'is_paid' => true, 'counting' => 'school_days', 'yearly_days' => $days, 'carries_forward' => false, 'carry_forward_cap' => null, 'effective_year' => $year]);
+    expect(refusedWith(fn () => $save('7', 2027)))->toBe('effective_year|leave.policy.year_opened')
+        ->and(LeavePolicyVersion::query()->where('leave_type_id', $type->id)->count())->toBe(1);
+    // What is in force already, and next year, go through.
+    $save('4', 2027);
+    $save('7', 2028);
+    expect($policies->for($type, 2027)?->id)->toBe($carried->id)
+        ->and($policies->for($type, 2028)?->yearly_days)->toBe(7.0);
+});
+
+it('follows a July leave year start', function (): void {
+    app(SaveLeaveYearStart::class)->handle(7);
+    // 15 March 2027 is in the leave year that started on 1 July 2026.
+    $staff = Staff::factory()->create();
+    $joiner = Staff::factory()->create(['joined_on' => '2026-10-15']);
+    expect(LeaveLedgers::grantNow())->toBe(2026);
+
+    // October to June is 9 months: 10 x 9 / 12 = 7.5.
+    expect(LeaveLedgers::balance($staff, LeaveSystemKey::Casual, 2026)->granted)->toBe(10.0)
+        ->and(LeaveLedgers::balance($joiner, LeaveSystemKey::Casual, 2026)->granted)->toBe(7.5)
+        ->and(LeaveYearOpening::query()->where('leave_year', 2027)->count())->toBe(0);
+
+    // 30 June is still 2026; on 1 July 2027 the year 2027 opens and 2026 closes.
+    Carbon::setTestNow('2027-06-30 12:00:00');
+    LeaveLedgers::runDaily();
+    expect(LeaveYearOpening::query()->where('leave_year', 2027)->count())->toBe(0);
+
+    Carbon::setTestNow('2027-07-01 00:30:00');
+    LeaveLedgers::runDaily();
+    expect(LeaveLedgers::balance($staff, LeaveSystemKey::Casual, 2027)->granted)->toBe(10.0)
+        ->and(LeaveLedgers::balance($joiner, LeaveSystemKey::Casual, 2027)->granted)->toBe(10.0)
+        ->and(LeaveLedgers::balance($joiner, LeaveSystemKey::Casual, 2026)->lapsed)->toBe(7.5)
+        ->and(LeaveLedgers::balance($joiner, LeaveSystemKey::Earned, 2027)->carriedForward)->toBe(9.0);
+});

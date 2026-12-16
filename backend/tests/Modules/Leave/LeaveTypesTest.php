@@ -12,6 +12,7 @@ use App\Modules\Leave\Livewire\Types\Form;
 use App\Modules\Leave\Livewire\Types\Index;
 use App\Modules\Leave\Models\LeavePolicyVersion;
 use App\Modules\Leave\Models\LeaveType;
+use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\Leave\Queries\LeavePolicies;
 use App\Modules\Leave\Support\StartingLeaveTypes;
 use App\Platform\Audit\Models\AuditEvent;
@@ -190,8 +191,9 @@ it('changes this year\'s days while unused and refuses once the year was opened,
         ->and($policies->for($type, 2027)?->carries_forward)->toBeTrue()
         ->and($policies->for($type, 2027)?->carry_forward_cap)->toBe(30.0);
 
-    // L2 opens the year: the version is used and frozen.
+    // L2 opens the year: the version is used and frozen, and the year has an opening (ruling T113).
     $version->refresh()->forceFill(['used_at' => now()])->save();
+    LeaveYearOpening::factory()->create(['leave_type_id' => $type->id, 'leave_year' => 2027, 'policy_version_id' => $version->id]);
 
     expect(refusedWith(fn () => saveLeaveType(['yearly_days' => '14', 'carries_forward' => true, 'carry_forward_cap' => '30'], $type)))->toBe('effective_year|leave.policy.year_opened')
         ->and(__('leave.policy.year_opened'))->toBe('This year\'s leave was already granted. Change it from next year, or adjust each person\'s balance.')
@@ -214,9 +216,12 @@ it('changes this year\'s days while unused and refuses once the year was opened,
     Livewire::test(Form::class, ['type' => $type])->assertSet('effectiveYear', '2028')->assertSet('yearlyDays', '14')
         ->assertSee(__('leave.policy.this_year_opened'));
 
-    // A used version carried from an earlier year is not this year's: the form and the Action both leave 2027 open.
+    // A version used by an earlier year's opening: 2027 is not opened, so the form and the Action both leave it open
+    // (ruling T113: opened means a 2027 opening of the type, whatever version it used).
     $carried = LeaveType::factory()->create();
-    LeavePolicyVersion::factory()->create(['leave_type_id' => $carried->id, 'effective_year' => 2026, 'yearly_days' => 4])->forceFill(['used_at' => now()])->save();
+    $used = LeavePolicyVersion::factory()->create(['leave_type_id' => $carried->id, 'effective_year' => 2026, 'yearly_days' => 4]);
+    $used->forceFill(['used_at' => now()])->save();
+    LeaveYearOpening::factory()->create(['leave_type_id' => $carried->id, 'leave_year' => 2026, 'policy_version_id' => $used->id]);
     Livewire::test(Form::class, ['type' => $carried])->assertSet('effectiveYear', '2027')->assertSet('yearlyDays', '4')
         ->assertDontSee(__('leave.policy.this_year_opened'));
     expect($policies->isOpened($carried, 2026))->toBeTrue()

@@ -59,7 +59,7 @@ class Index extends Component
         $typed = trim($this->yearStartMonth);
         $month = preg_match('/^\d{1,2}$/', $typed) === 1 ? (int) $typed : 0;
 
-        if ($this->attempt(fn () => app(SaveLeaveYearStart::class)->handle($month), fields: ['year_start_month' => 'yearStartMonth'])) {
+        if ($this->attempt(fn () => app(SaveLeaveYearStart::class)->handle($month), fields: ['year_start_month' => 'yearStartMonth', 'month' => 'yearStartMonth'])) {
             $this->policies = [];
             $this->showSaved(__('leave.year_start.saved'));
         }

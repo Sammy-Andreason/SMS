@@ -43,6 +43,8 @@ return [
     'nav' => [
         // The leave types and the leave year (L1). The starting types are seeded when this screen first opens, never
         // when a school is created (T50).
+        // Every staff member's leave balances (L2).
+        ['group' => 'school', 'route' => 'leave.balances', 'labelKey' => 'leave.nav.balances', 'icon' => 'users', 'permission' => P::BALANCE_VIEW_ALL, 'active' => ['leave.balances', 'leave.staff']],
         ['group' => 'settings', 'route' => 'leave.types', 'labelKey' => 'leave.nav.types', 'icon' => 'list', 'permission' => P::TYPES_MANAGE, 'active' => ['leave.types', 'leave.types.*']],
     ],
     'settings' => [

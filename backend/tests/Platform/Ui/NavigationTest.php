@@ -40,15 +40,16 @@ function navRoutes(array $roles): array
 it('builds navigation only from items the user may see', function (): void {
     // In a school with no module switched on: a switchable module's entries (the principal's Fee approvals) ask it.
     ActsInSchool::as(School::factory()->create());
-    // Home, then each module's entries in module order (People's students, staff, parents with no email and promotion,
+    // Home, then each heading's entries in module order: under School, Leave balances (Stage 2 part 2 L2, the leave
+    // module first by its key), then People's students, staff, parents with no email and promotion,
     // School's setup), then the fixture's, then Attendance's reports (B6, attendance.reports.view_own), held attendance, month finalise (the principal's alone) and settings (B7), then the Website start page (shown while the website is off: it is how it
     // gets switched on), then Leave types under the settings heading (Stage 2 part 2 L1), then the Platform's settings and support access (the school admin's alone: support may not grant itself).
-    expect(navRoutes([Role::SchoolAdmin]))->toBe(['school.home', 'people.students', 'people.staff', 'people.guardians.no_email', 'people.promotion', 'school.setup.years', 'fixture.things', 'fixture.things.new', 'attendance.reports', 'attendance.review', 'attendance.settings', 'website.start', 'leave.types', 'platform.settings.school', 'platform.support'])
+    expect(navRoutes([Role::SchoolAdmin]))->toBe(['school.home', 'leave.balances', 'people.students', 'people.staff', 'people.guardians.no_email', 'people.promotion', 'school.setup.years', 'fixture.things', 'fixture.things.new', 'attendance.reports', 'attendance.review', 'attendance.settings', 'website.start', 'leave.types', 'platform.settings.school', 'platform.support'])
         ->and(navRoutes([Role::Support]))->not->toContain('platform.settings.school')
         ->and(navRoutes([Role::Support]))->not->toContain('platform.support')
         ->and(navRoutes([Role::Facilitator]))->toBe(['school.home', 'people.students', 'school.setup.years', 'fixture.things', 'attendance.reports'])
         // The principal's one settings page is the money settings (settings.money.manage).
-        ->and(navRoutes([Role::Principal]))->toBe(['school.home', 'people.students', 'people.staff', 'school.setup.years', 'fixture.things', 'attendance.reports', 'attendance.review', 'attendance.finalise', 'attendance.settings', 'website.start', 'leave.types', 'platform.settings.money'])
+        ->and(navRoutes([Role::Principal]))->toBe(['school.home', 'leave.balances', 'people.students', 'people.staff', 'school.setup.years', 'fixture.things', 'attendance.reports', 'attendance.review', 'attendance.finalise', 'attendance.settings', 'website.start', 'leave.types', 'platform.settings.money'])
         // A parent may sign in to the school but holds none of these permissions.
         ->and(navRoutes([Role::Parent]))->toBe([])
         ->and(navRoutes([]))->toBe([]);

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Leave\Livewire\Balances;
 use App\Modules\Leave\Livewire\Types;
 use Illuminate\Support\Facades\Route;
 
@@ -13,4 +14,10 @@ Route::prefix('leave')->name('leave.')->middleware('can:leave.types.manage')->gr
     Route::livewire('/types', Types\Index::class)->name('types');
     Route::livewire('/types/create', Types\Form::class)->name('types.create');
     Route::livewire('/types/{type}/edit', Types\Form::class)->name('types.edit');
+});
+
+// The leave balances: every staff member's, and one person's with their ledger lines and Adjust (L2).
+Route::prefix('leave')->name('leave.')->middleware('can:leave.balance.view_all')->group(function (): void {
+    Route::livewire('/balances', Balances\Index::class)->name('balances');
+    Route::livewire('/staff/{staff}', Balances\Staff::class)->name('staff');
 });

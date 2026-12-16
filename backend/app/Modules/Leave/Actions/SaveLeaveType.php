@@ -22,8 +22,8 @@ use Illuminate\Database\QueryException;
  * $input: `name` (required, at most 60 characters, unique in the school whatever its case), `is_paid`, `counting`
  * (LeaveCounting), and the policy: `yearly_days` (0 to 366, a multiple of 0.5), `carries_forward`,
  * `carry_forward_cap` (blank: no cap; only with carry-forward) and `effective_year` (the current leave year or the
- * next). That year's own version is changed while unused and refused once a year opening used it
- * (`leave.policy.year_opened`); with none, a version is added, unless the policy in force then already says the same.
+ * next). That year's own version is changed, or one is added, until that year is opened for the type
+ * (`leave.policy.year_opened`, ruling T113), unless the policy in force then already says the same.
  * A policy left as it is changes nothing, so a rename is never refused. Audited. Needs leave.types.manage.
  */
 final readonly class SaveLeaveType
@@ -92,21 +92,22 @@ final readonly class SaveLeaveType
     {
         $version = LeavePolicyVersion::query()->where('leave_type_id', $type->id)->where('effective_year', $year)->lockForUpdate()->first();
 
-        if ($version === null) {
-            $inForce = $this->policies->for($type, $year);
-            if ($inForce === null || ! self::says($inForce, $policy)) {
-                LeavePolicyVersion::query()->create(['leave_type_id' => $type->id, 'effective_year' => $year, ...$policy]);
-            }
-
+        // The policy in force that year already says this: nothing changes, so nothing is refused (T103).
+        $inForce = $version ?? $this->policies->for($type, $year);
+        if ($inForce !== null && self::says($inForce, $policy)) {
             return;
         }
 
-        if (self::says($version, $policy)) {
-            return;
-        }
-
-        if ($version->used_at !== null) {
+        // Once the year was opened for this type (for anyone), its grants are made on the policy in force then, its
+        // own or one carried from an earlier year (ruling T113): a change goes to next year.
+        if ($this->policies->isOpened($type, $year) || $version?->used_at !== null) {
             throw new FieldError('effective_year', 'leave.policy.year_opened');
+        }
+
+        if ($version === null) {
+            LeavePolicyVersion::query()->create(['leave_type_id' => $type->id, 'effective_year' => $year, ...$policy]);
+
+            return;
         }
 
         $version->fill($policy)->save();

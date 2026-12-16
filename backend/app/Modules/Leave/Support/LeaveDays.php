@@ -37,6 +37,12 @@ final class LeaveDays
         };
     }
 
+    /** $days as a plain number with no trailing ".0": "10", "2.5", "-1", and "0" (never "-0"). */
+    public static function number(float $days): string
+    {
+        return (string) ($days + 0.0);
+    }
+
     /** $days in words, with no trailing ".0": "half a day", "1 day", "2.5 days" (prototype fmtDays). */
     public static function label(float $days): string
     {

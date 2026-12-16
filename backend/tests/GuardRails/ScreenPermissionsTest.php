@@ -25,8 +25,12 @@ use App\Modules\Fees\Livewire\Payments\Record as PaymentRecord;
 use App\Modules\Fees\Livewire\Reminders;
 use App\Modules\Fees\Livewire\Schedule;
 use App\Modules\Fees\Livewire\StartFees;
+use App\Modules\Leave\Livewire\Balances\Index as LeaveBalances;
+use App\Modules\Leave\Livewire\Balances\Staff as LeaveStaffBalances;
 use App\Modules\Leave\Livewire\Types\Form as LeaveTypeForm;
 use App\Modules\Leave\Livewire\Types\Index as LeaveTypes;
+use App\Modules\Leave\Models\LeaveLedgerLine;
+use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\Ledger\Actions\ApplyChartTemplate;
 use App\Modules\Ledger\Livewire\Accounts\Form as AccountForm;
 use App\Modules\Ledger\Livewire\Accounts\Index as AccountIndex;
@@ -61,6 +65,7 @@ use App\Modules\People\Livewire\Students\Promote as PromoteForm;
 use App\Modules\People\Livewire\Students\Readmit as ReadmitForm;
 use App\Modules\People\Models\Staff as StaffRecord;
 use App\Modules\People\Models\StaffDocument;
+use App\Modules\People\Models\StaffRole;
 use App\Modules\School\Livewire\AcademicYears\Form as YearForm;
 use App\Modules\School\Livewire\AcademicYears\Index as YearIndex;
 use App\Modules\School\Livewire\Calendar\Index as SchoolCalendarIndex;
@@ -80,8 +85,12 @@ use App\Modules\Website\Livewire\People as WebsitePeople;
 use App\Modules\Website\Livewire\Posts\Form as PostForm;
 use App\Modules\Website\Livewire\Start as WebsiteStart;
 use App\Platform\Audit\Models\PlatformAuditEvent;
+use App\Platform\Authorization\Models\SchoolRole;
+use App\Platform\Authorization\Models\SchoolRolePermission;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
+use App\Platform\Identity\Identifier;
+use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\Models\User;
 use App\Platform\Owner\Http\EnsurePlatformOwner;
 use App\Platform\Settings\Livewire\Modules;
@@ -432,6 +441,65 @@ it('refuses the leave year start, mount and save, to every role without leave.ty
     }
 
     expect(auditCount($a))->toBe($before);
+});
+
+it('refuses the leave balances to every role without leave.balance.view_all, and Grant now and Adjust without their own', function (): void {
+    // The two screens are on leave.balance.view_all; their writes need their own permission, checked on every request:
+    // Grant now (confirmGrant) leave.types.manage, Adjust (saveAdjustment) leave.balance.adjust.
+    [$a] = twoSchools();
+    $admin = screenUser($a, Role::SchoolAdmin);
+    expect(ScreenPermissions::routePermission(LeaveBalances::class))->toBe('leave.balance.view_all')
+        ->and(ScreenPermissions::routePermission(LeaveStaffBalances::class))->toBe('leave.balance.view_all');
+
+    $outsiders = array_map(fn (Role $role): User => screenUser($a, $role), ScreenPermissions::rolesWithout('leave.balance.view_all'));
+    expect($outsiders)->not->toBeEmpty();
+    foreach ([LeaveBalances::class, LeaveStaffBalances::class] as $screen) {
+        foreach (ScreenPermissions::routesOf($screen) as $route) {
+            $path = RouteWalker::pathFor($route, $a);
+            foreach ($outsiders as $outsider) {
+                expect(RouteWalker::callAs($outsider, $route, $path)->getStatusCode())->toBe(403);
+            }
+            expect(RouteWalker::callAs($admin, $route, $path)->getStatusCode())->toBe(200);
+        }
+    }
+
+    // No built-in role sees the balances without managing the types, so Grant now is probed with a custom role that
+    // only sees them.
+    $email = 'leave-viewer@example.com';
+    $staff = inSchool($a, function () use ($email): StaffRecord {
+        $role = SchoolRole::factory()->create(['name' => 'Leave viewer']);
+        SchoolRolePermission::factory()->create(['role_id' => $role->id, 'permission' => 'leave.balance.view_all', 'granted' => true]);
+        $staff = StaffRecord::factory()->create(['email' => $email]);
+        StaffRole::factory()->forRole($role)->create(['staff_id' => $staff->id]);
+
+        return $staff;
+    });
+    $viewer = app(IdentityBinder::class)->onVerified(Identifier::parse($email) ?? throw new LogicException('Not an email.'));
+    // Every role that sees the balances but may not adjust them (made first: making a user writes audit events).
+    $adjusters = array_map(fn (Role $role): User => screenUser($a, $role), ScreenPermissions::rolesWithout('leave.balance.adjust', has: 'leave.balance.view_all'));
+    expect($adjusters)->not->toBeEmpty();
+    $before = auditCount($a);
+
+    ActsInSchool::signedIn($a, $admin);
+    $grant = Livewire::test(LeaveBalances::class)->assertOk()->assertSee(__('leave.balances.grant_now'))->call('askGrant');
+    ActsInSchool::signedIn($a, $viewer);
+    $grant->call('confirmGrant')->assertForbidden();
+    Livewire::test(LeaveBalances::class)->assertOk()->assertDontSee(__('leave.balances.grant_now'))->call('askGrant')->assertForbidden();
+
+    // Adjust: those roles, and the custom viewer.
+    foreach ([...$adjusters, $viewer] as $user) {
+        ActsInSchool::signedIn($a, $admin);
+        $form = Livewire::test(LeaveStaffBalances::class, ['staff' => $staff])->assertOk()
+            ->set('adjustDays', '2')->set('adjustNote', 'Opening balance');
+        ActsInSchool::signedIn($a, $user);
+        $form->call('saveAdjustment')->assertForbidden();
+        Livewire::test(LeaveStaffBalances::class, ['staff' => $staff])->assertOk()->assertDontSee(__('leave.adjust.title', ['year' => 2026]))
+            ->assertDontSee(__('leave.adjust.title', ['year' => 2027]));
+    }
+    ActsInSchool::none();
+
+    expect(inSchool($a, fn (): int => LeaveYearOpening::query()->count() + LeaveLedgerLine::query()->count()))->toBe(0)
+        ->and(auditCount($a))->toBe($before);
 });
 
 it('refuses the module switches, mount and switch, to every role without settings.modules.manage', function (): void {

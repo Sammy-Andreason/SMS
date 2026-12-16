@@ -1,0 +1,88 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Leave\Models;
+
+use App\Modules\Leave\Database\Factories\LeaveRequestFactory;
+use App\Modules\Leave\LeaveRequestStatus;
+use App\Modules\People\Models\Staff;
+use App\Platform\Approvals\ApprovalDecision;
+use App\Platform\Audit\Auditable;
+use App\Platform\Database\Classified;
+use App\Platform\Database\DataClass;
+use App\Platform\Tenancy\BelongsToSchool;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+/**
+ * A staff member's leave request (plan L2 makes the table; L4 asks, L5 decides and makes this model Approvable, N11):
+ * its type, first and last day, a half day, its days (a multiple of 0.5), the leave year it is charged to, the reason,
+ * and where it stands. While it waits its days are held back from the balance (LeaveBalances::available).
+ *
+ * @property string $id
+ * @property string $school_id
+ * @property string $staff_id
+ * @property string $leave_type_id
+ * @property CarbonImmutable $from_date
+ * @property CarbonImmutable $to_date
+ * @property bool $half_day
+ * @property float $days
+ * @property int $leave_year
+ * @property string $reason
+ * @property LeaveRequestStatus $status
+ * @property CarbonImmutable|null $cancelled_at
+ * @property string|null $submitted_by_user_id
+ * @property CarbonImmutable|null $submitted_at
+ * @property string|null $decided_by_user_id
+ * @property CarbonImmutable|null $decided_at
+ * @property ApprovalDecision|null $decision
+ * @property string|null $decision_reason
+ * @property-read Staff $staff
+ * @property-read LeaveType $type
+ */
+#[Fillable(['staff_id', 'leave_type_id', 'from_date', 'to_date', 'half_day', 'days', 'leave_year', 'reason', 'status', 'cancelled_at'])]
+#[Classified(DataClass::Master)]
+#[UseFactory(LeaveRequestFactory::class)]
+class LeaveRequest extends Model
+{
+    /** @use HasFactory<LeaveRequestFactory> */
+    use Auditable, BelongsToSchool, HasFactory;
+
+    protected $table = 'leave_requests';
+
+    /** @return BelongsTo<Staff, $this> */
+    public function staff(): BelongsTo
+    {
+        return $this->belongsTo(Staff::class);
+    }
+
+    /** @return BelongsTo<LeaveType, $this> */
+    public function type(): BelongsTo
+    {
+        return $this->belongsTo(LeaveType::class, 'leave_type_id');
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'from_date' => 'immutable_date',
+            'to_date' => 'immutable_date',
+            'half_day' => 'boolean',
+            'days' => 'float',
+            'leave_year' => 'integer',
+            'status' => LeaveRequestStatus::class,
+            'cancelled_at' => 'immutable_datetime',
+            'submitted_at' => 'immutable_datetime',
+            'decided_at' => 'immutable_datetime',
+            'decision' => ApprovalDecision::class,
+        ];
+    }
+}
