@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Attendance\Models\ChildLeaveRequest;
+use App\Modules\Attendance\Queries\ChildLeaveQueue;
 use App\Modules\Leave\Models\StaffAttendanceDay;
 use App\Modules\Leave\StaffDaySource;
 use App\Modules\Leave\StaffDayStatus;
@@ -12,6 +13,7 @@ use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\Section;
 use App\Platform\Authorization\Role;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
@@ -180,4 +182,32 @@ it('lists a waiting request to the one who may answer it: the taker of its secti
     L::answer($f['school'], $f['karma'], $monday, true)->assertForbidden()->assertJsonPath('code', 'child_leave.not_yours_to_answer');
     L::answer($f['school'], $f['karma'], $thursday, true)->assertOk();
     L::queue($f['school'], $f['karma'])->assertOk()->assertJsonPath('data', []);
+});
+
+it('asks who takes a section once for each first day, however many requests wait for that day (ChildLeaveQueue)', function (): void {
+    $f = S::school();
+    [, $chokiParent] = L::parentOf($f['school'], $f['choki']);
+    $thursday = L::asked($f['school'], $chokiParent, $f['choki'], L::body('2026-05-07', '2026-05-07'));
+    // The queries one waitingFor() makes, and what it lists to Karma, the class facilitator of A.
+    $queue = fn (): array => inSchool($f['school'], function () use ($f): array {
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $ids = app(ChildLeaveQueue::class)->waitingFor($f['karmaStaff']->id);
+
+        return [$ids, count(DB::getQueryLog())];
+    });
+    [$listed, $queriesForOne] = $queue();
+    expect($listed)->toBe([$thursday]);
+
+    // Two more children of A, away from the same Thursday: three requests, one section and one first day.
+    $more = [$thursday];
+    foreach (['Tashi' => 'tashi.parent@example.com', 'Dorji' => 'dorji.parent@example.com'] as $first => $email) {
+        $child = inSchool($f['school'], fn () => S::placed($f['a'], $first, null, '2026-03-01'));
+        [, $parent] = L::parentOf($f['school'], $child, "{$first} Parent", $email);
+        $more[] = L::asked($f['school'], $parent, $child, L::body('2026-05-07', '2026-05-07'));
+    }
+
+    [$listed, $queriesForThree] = $queue();
+    expect($listed)->toEqualCanonicalizing($more)
+        ->and($queriesForThree)->toBe($queriesForOne);
 });

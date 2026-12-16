@@ -25,13 +25,18 @@ final readonly class ChildLeaveQueue
         $waiting = ChildLeaveRequest::query()->where('status', LeaveStatus::Waiting)->get(['id', 'section_id', 'first_day']);
         $sections = Section::query()->whereKey($waiting->pluck('section_id')->unique()->values()->all())->get()->keyBy('id');
 
+        // By section id, then first day: nested, not a joined key, and array_key_exists so a day with no taker is not
+        // asked again (Stage 2 Part 2 landing, T228).
+        /** @var array<string, array<string, string|null>> $takers */
         $takers = [];
         $ids = [];
         foreach ($waiting as $request) {
-            $section = $sections->get($request->section_id);
-            $key = $request->section_id.'|'.$request->first_day->toDateString();
-            $takers[$key] ??= $section === null ? null : $this->rollCall->forSection($section, CarbonImmutable::instance($request->first_day));
-            if ($takers[$key] === $staffId) {
+            $day = $request->first_day->toDateString();
+            if (! array_key_exists($day, $takers[$request->section_id] ?? [])) {
+                $section = $sections->get($request->section_id);
+                $takers[$request->section_id][$day] = $section === null ? null : $this->rollCall->forSection($section, CarbonImmutable::instance($request->first_day));
+            }
+            if ($takers[$request->section_id][$day] === $staffId) {
                 $ids[] = $request->id;
             }
         }

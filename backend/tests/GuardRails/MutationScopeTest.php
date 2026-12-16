@@ -54,7 +54,9 @@ it('keeps at least the scope the plan has reached', function (): void {
         // Stage 2 part 2 Phase L fix wave (review I2): the leave Actions and queries that guard the balance, the daily
         // opening job and the ledger line model.
         ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Leave\Actions', 'App\Modules\Leave\Queries')
-        ->and(MutationScope::FILES)->toContain('app/Modules/Leave/Jobs/OpenLeaveYears.php', 'app/Modules/Leave/Models/LeaveLedgerLine.php');
+        ->and(MutationScope::FILES)->toContain('app/Modules/Leave/Jobs/OpenLeaveYears.php', 'app/Modules/Leave/Models/LeaveLedgerLine.php')
+        // Stage 2 part 2 landing: the roll-call taker (who answers a child's leave) and the child leave queue.
+        ->and(MutationScope::FILES)->toContain('app/Modules/Attendance/Queries/RollCallTaker.php', 'app/Modules/Attendance/Queries/ChildLeaveQueue.php');
 });
 
 it('takes in every module\'s Posting and Calculation directory, and the ledger\'s Verify', function (): void {

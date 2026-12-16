@@ -90,6 +90,11 @@ final class MutationScope
         // Stage 2 part 2 Phase L fix wave (review I2): when each leave year opens, and how a ledger line reads back.
         'app/Modules/Leave/Jobs/OpenLeaveYears.php',
         'app/Modules/Leave/Models/LeaveLedgerLine.php',
+        // Stage 2 part 2 landing: who takes a section's roll call on a day and answers its child leave (Phase D), and
+        // the waiting child leave listed to that one person (review Minor 4). The rest of Attendance\Queries is
+        // screens' and reports' reads, run by the suite but not mutated.
+        'app/Modules/Attendance/Queries/RollCallTaker.php',
+        'app/Modules/Attendance/Queries/ChildLeaveQueue.php',
     ];
 
     /**

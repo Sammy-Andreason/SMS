@@ -18,7 +18,12 @@ use App\Platform\Tenancy\CurrentSchool;
  */
 final class DeciderNames
 {
-    /** @var array<string, string|null> by school and user id */
+    /**
+     * By school id, then user id: one user may hold a staff record, under another name, in each of two schools. Nested,
+     * not a joined key, so no equivalent mutant of a string key is left (Stage 2 Part 2 landing, T227).
+     *
+     * @var array<string, array<string, string|null>>
+     */
     private array $names = [];
 
     public function __construct(private readonly IdentityBinder $binder, private readonly CurrentSchool $current) {}
@@ -36,12 +41,12 @@ final class DeciderNames
     /** The name on $user's staff record in this school, or null when none of theirs holds here. */
     public function staffName(User $user): ?string
     {
-        $key = $this->current->require()->id.'|'.$user->id;
-        if (! array_key_exists($key, $this->names)) {
-            $this->names[$key] = $this->lookUp($user);
+        $school = $this->current->require()->id;
+        if (! array_key_exists($user->id, $this->names[$school] ?? [])) {
+            $this->names[$school][$user->id] = $this->lookUp($user);
         }
 
-        return $this->names[$key];
+        return $this->names[$school][$user->id];
     }
 
     private function lookUp(User $user): ?string

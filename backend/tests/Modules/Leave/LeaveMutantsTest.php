@@ -28,6 +28,7 @@ use App\Modules\Leave\Queries\LeaveOverlaps;
 use App\Modules\Leave\Queries\LeavePolicies;
 use App\Modules\Leave\StaffDaySource;
 use App\Modules\Leave\StaffDayStatus;
+use App\Modules\Leave\Support\DeciderNames;
 use App\Modules\Leave\Support\LeaveApprovalsService;
 use App\Modules\Leave\Support\LeaveDays;
 use App\Modules\Leave\Support\LeaveYear;
@@ -541,4 +542,29 @@ it('opens the types after one with no policy for the year', function (): void {
     LeaveLedgers::grantNow();
 
     expect(LeaveLedgers::balance($f->karmaStaff, $training, 2027)->granted)->toBe(4.0);
+});
+
+it('names one decider by each school\'s own staff record, and looks each one up once a school (DeciderNames)', function (): void {
+    [$east, $west] = twoSchools();
+    $email = 'sonam.decides@example.com';
+    $sonam = ActsInSchool::userWithRole($east, Role::Principal, $email);
+    expect(ActsInSchool::userWithRole($west, Role::Principal, $email)->id)->toBe($sonam->id);
+    inSchool($east, fn () => Staff::query()->where('email', $email)->update(['name' => 'Sonam Choden']));
+    inSchool($west, fn () => Staff::query()->where('email', $email)->update(['name' => 'Sonam C. Wangmo']));
+    $names = app(DeciderNames::class);
+
+    // One user, two schools, two staff records: each school reads its own name, in either order, from one instance.
+    expect(inSchool($east, fn () => $names->staffName($sonam)))->toBe('Sonam Choden')
+        ->and(inSchool($west, fn () => $names->staffName($sonam)))->toBe('Sonam C. Wangmo')
+        ->and(inSchool($east, fn () => $names->staffName($sonam)))->toBe('Sonam Choden');
+
+    // Asked again in a school it has read, it asks the database nothing.
+    $queries = inSchool($west, function () use ($names, $sonam): array {
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        expect($names->staffName($sonam))->toBe('Sonam C. Wangmo');
+
+        return DB::getQueryLog();
+    });
+    expect($queries)->toBe([]);
 });
