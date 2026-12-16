@@ -121,7 +121,7 @@ it('switching fees on starts a draft with Nu. 14,000 for every class', function 
     expect($draft->status)->toBe(ScheduleStatus::Draft)
         ->and($draft->effective_from->toDateString())->toBe('2026-03-01')
         ->and(scheduleLines($draft))->toBe([['TUI', null, 'Nu. 14,000.00']])
-        ->and(scheduleRates($draft))->toBe(['annual' => '0.000000', 'half_yearly' => '0.000000', 'monthly' => '0.000000'])
+        ->and(scheduleRates($draft))->toBe(['annual' => '0.000000', 'half_yearly' => '0.000000', 'monthly' => '0.000000', 'quarterly' => '0.000000'])
         ->and(auditTextIn($a, $draft->id)[0])->toStartWith('fees.schedule.created ');
 
     // A draft prices nothing: nothing is charged until it is published (R2).
@@ -167,7 +167,7 @@ it('saves a draft: a class price over every class, the plan discounts, and refus
 
     saveDraft($draft, [$line($tuition, null, 14_000), $line($tuition, $five, 15_000), $line($development, null, 3_000)], ['half_yearly' => '0.05', 'annual' => '0.1']);
     expect(scheduleLines($draft))->toBe([['DEV', null, 'Nu. 3,000.00'], ['TUI', null, 'Nu. 14,000.00'], ['TUI', 'V', 'Nu. 15,000.00']])
-        ->and(scheduleRates($draft))->toBe(['annual' => '0.100000', 'half_yearly' => '0.050000', 'monthly' => '0.000000']);
+        ->and(scheduleRates($draft))->toBe(['annual' => '0.100000', 'half_yearly' => '0.050000', 'monthly' => '0.000000', 'quarterly' => '0.000000']);
 
     // The list is the whole price list: a line left out is removed (audited), one changed is updated.
     $classLine = FeeScheduleLine::query()->where('class_id', $five->id)->sole();

@@ -41,7 +41,7 @@ use Livewire\Component;
 /**
  * `/fees/schedule?year=&version=`: one academic year's fee schedule (design 7.1). The year's draft is a grid of the
  * generated heads by class (every class, then each class overriding it), each a money field holding the monthly
- * price of a plan head or the whole of a once head, and the three plans' discounts in percent; the plans'
+ * price of a plan head or the whole of a once head, and each plan's discount in percent; the plans'
  * instalments and year totals are shown as calculated (InstalmentAmount, with the template's instalments and months
  * per plan). Save draft keeps it (SaveScheduleDraft). Publish asks for the effective month (one of the year's twelve
  * fee months, the first no published version has by default) and confirms; then PublishSchedule writes the grid

@@ -204,7 +204,14 @@ function moneySeeds(): array
     // to 180 at 160 steps, each its own test, all keep the books right (107 makes too few charges). A paid release
     // voided is reached by 6 (40, 71, 89, 98, 145, 179), a bill payment void reversed on today by 4, a bill payment
     // posted on today by 4; 3, 13, 42, 143 and 145 between them do every operation and count (exact cover search).
-    return ['seed 3' => [3, 160], 'seed 13' => [13, 160], 'seed 42' => [42, 160], 'seed 143' => [143, 160], 'seed 145' => [145, 160]];
+    // Pilot plan F1.1 added the quarterly plan, which "set a plan" picks among four, and that moved every seed again
+    // (3, 13, 42, 143 and 145 no longer void a payment that reversed a release). Seeds 1 to 180 at 160 steps, each its
+    // own test (6 parallel files): 56 and 82 met a replayed void of a void release signed in as the principal (the
+    // harness now signs in the accountant for it, as the Action asks fees.deposit.record of a void release), then all
+    // keep the books right (107 makes too few charges). A bill payment void reversed on today is reached by 4, a bill
+    // payment posted on today by 4, a paid release voided by 6; 8, 13, 16, 89 and 101 between them do every operation
+    // and count (exact cover search).
+    return ['seed 8' => [8, 160], 'seed 13' => [13, 160], 'seed 16' => [16, 160], 'seed 89' => [89, 160], 'seed 101' => [101, 160]];
 }
 
 /**

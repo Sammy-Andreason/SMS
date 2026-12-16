@@ -6,6 +6,7 @@ use App\Modules\Fees\Approvals\AdjustmentsQueue;
 use App\Modules\Fees\Approvals\ConcessionsQueue;
 use App\Modules\Fees\Approvals\DepositReleasesQueue;
 use App\Modules\Fees\Approvals\RefundsQueue;
+use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\FeesServiceProvider;
 use App\Modules\Fees\Reports\CollectionsByPeriod;
 use App\Modules\Fees\Reports\ConcessionsRefundsWriteOffs;
@@ -110,7 +111,7 @@ return [
         // D4: no grace days.
         'fees.grace_days' => ['type' => 'int', 'default' => 0, 'rules' => ['integer', 'between:0,90'], 'permission' => 'fees.setup.manage'],
         // D5: a new student's plan until the office sets another.
-        'fees.default_plan' => ['type' => 'string', 'default' => 'monthly', 'rules' => ['in:monthly,half_yearly,annual'], 'permission' => 'fees.setup.manage'],
+        'fees.default_plan' => ['type' => 'string', 'default' => 'monthly', 'rules' => ['in:'.implode(',', array_column(FeePlan::cases(), 'value'))], 'permission' => 'fees.setup.manage'],
         // D3: the calendar month the instalments after it are issued in (12: January and February with December);
         // null, the default, bills each instalment in its own month (CreateFeeCalendar, C3). One value for the school.
         'fees.calendar.last_issue_month' => ['type' => 'int', 'default' => null, 'nullable' => true, 'rules' => ['integer', 'between:1,12'], 'permission' => 'fees.setup.manage'],

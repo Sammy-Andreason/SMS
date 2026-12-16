@@ -9,7 +9,7 @@ use App\Platform\Money\Money;
 use App\Platform\Money\RoundingMode;
 use Carbon\CarbonImmutable;
 
-it('the default schedule gives 14,000, 84,000 and 168,000', function (): void {
+it('the default schedule gives 14,000, 42,000, 84,000 and 168,000', function (): void {
     // From the template, not from literals here: tuition's one line (every class) and each plan's instalments and
     // months (D1, D2), at the school's rounding (fees.rounding, half-up to the ngultrum).
     $template = FeesTemplate::rows();
@@ -23,12 +23,14 @@ it('the default schedule gives 14,000, 84,000 and 168,000', function (): void {
         $amounts[$plan->value] = [$instalments, $each->chhetrum, $each->times($instalments)->chhetrum];
     }
 
-    // Monthly 12 x Nu. 14,000; half-yearly 2 x Nu. 84,000; annual 1 x Nu. 168,000: each Nu. 168,000 a year.
+    // Monthly 12 x Nu. 14,000; quarterly 4 x Nu. 42,000; half-yearly 2 x Nu. 84,000; annual 1 x Nu. 168,000: each Nu. 168,000 a year.
     expect($amounts)->toBe([
         'monthly' => [12, 1_400_000, 16_800_000],
+        'quarterly' => [4, 4_200_000, 16_800_000],
         'half_yearly' => [2, 8_400_000, 16_800_000],
         'annual' => [1, 16_800_000, 16_800_000],
     ])
+        ->and(Money::chhetrum($amounts['quarterly'][1])->format())->toBe('Nu. 42,000.00')
         ->and(Money::chhetrum($amounts['half_yearly'][1])->format())->toBe('Nu. 84,000.00')
         ->and(Money::chhetrum($amounts['annual'][1])->format())->toBe('Nu. 168,000.00');
 });

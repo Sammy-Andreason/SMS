@@ -46,7 +46,7 @@ function calendarRows(AcademicYear $year, FeePlan $plan): array
         ->all());
 }
 
-it('creates 12, 2 and 1 instalments covering the same twelve months', function (): void {
+it('creates 12, 4, 2 and 1 instalments covering the same twelve months', function (): void {
     $year = FeeCalendars::year()['year'];
     app(CreateFeeCalendar::class)->handle($year, null);
 
@@ -54,6 +54,7 @@ it('creates 12, 2 and 1 instalments covering the same twelve months', function (
     expect($monthly)->toHaveCount(12)
         ->and($monthly[0])->toBe(['2026-03-01', '2026-03-31', '2026-03-01', '2026-03-10'])
         ->and($monthly[11])->toBe(['2027-02-01', '2027-02-28', '2027-02-01', '2027-02-10'])
+        ->and(array_column(calendarRows($year, FeePlan::Quarterly), 0))->toBe(['2026-03-01', '2026-06-01', '2026-09-01', '2026-12-01'])
         ->and(calendarRows($year, FeePlan::HalfYearly))->toBe([
             ['2026-03-01', '2026-08-31', '2026-03-01', '2026-03-10'],
             ['2026-09-01', '2027-02-28', '2026-09-01', '2026-09-10'],
@@ -72,9 +73,9 @@ it('creates 12, 2 and 1 instalments covering the same twelve months', function (
         ->and(FeeMonths::forYear($year)[11]->toDateString())->toBe('2027-02-01');
 
     // Audited row by row, and refused a second time, adding nothing.
-    expect(AuditEvent::query()->where('action', 'fees.instalment.created')->count())->toBe(15);
+    expect(AuditEvent::query()->where('action', 'fees.instalment.created')->count())->toBe(19);
     expect(fn () => app(CreateFeeCalendar::class)->handle($year, null))->toThrow(FieldError::class, 'fees.calendar.exists');
-    expect(FeePlanInstalment::query()->count())->toBe(15);
+    expect(FeePlanInstalment::query()->count())->toBe(19);
 });
 
 it('instalments of a plan cannot overlap', function (): void {
@@ -97,7 +98,7 @@ it('instalments of a plan cannot overlap', function (): void {
         expect(fn () => FeePlanInstalment::factory()->create(['academic_year_id' => $year->id, 'plan' => FeePlan::Monthly, 'seq' => 13, 'issue_on' => '2026-04-01', 'due_on' => '2026-04-10', ...$attributes]))
             ->toThrow(QueryException::class);
     }
-    expect(FeePlanInstalment::query()->count())->toBe(15);
+    expect(FeePlanInstalment::query()->count())->toBe(19);
 });
 
 it('due dates fall on the 10th of months 1 and 7 for half-yearly', function (): void {
@@ -203,7 +204,7 @@ it('recreates an unused calendar from the template and the setting', function ()
     app(SaveInstalment::class)->handle(FeeCalendars::instalmentOf($year, FeePlan::Monthly, 4), CarbonImmutable::parse('2026-06-02'), CarbonImmutable::parse('2026-06-12'));
 
     // D3 settled the other way after the calendar was made: recreating bills January and February with December
-    // and puts June's hand-moved dates back, in the same fifteen rows.
+    // and puts June's hand-moved dates back, in the same nineteen rows.
     $updates = AuditEvent::query()->where('action', 'fees.instalment.updated')->count();
     app(RecreateFeeCalendar::class)->handle($year, 12);
 
@@ -220,7 +221,7 @@ it('recreates an unused calendar from the template and the setting', function ()
     expect(calendarRows($year, FeePlan::Monthly)[0])->toBe(['2026-04-01', '2026-04-30', '2026-04-01', '2026-04-10'])
         ->and(calendarRows($year, FeePlan::Monthly)[11][0])->toBe('2027-03-01')
         ->and(calendarRows($year, FeePlan::HalfYearly)[1][0])->toBe('2026-10-01')
-        ->and(FeePlanInstalment::query()->count())->toBe(15);
+        ->and(FeePlanInstalment::query()->count())->toBe(19);
 });
 
 it('a used instalment cannot be edited', function (): void {

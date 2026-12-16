@@ -42,7 +42,7 @@ it('creates the default calendar from the screen and edits a date', function ():
     $settingWrites = fn (): int => AuditEvent::query()->where('subject_type', 'platform.school_setting')->count();
     $afterCreate = $settingWrites();
     expect(app(Settings::class)->intOrNull('fees.calendar.last_issue_month'))->toBe(12)
-        ->and(FeePlanInstalment::query()->count())->toBe(15)
+        ->and(FeePlanInstalment::query()->count())->toBe(19)
         ->and(FeeCalendars::instalmentOf($year, FeePlan::Monthly, 11)->issue_on->toDateString())->toBe('2026-12-01')
         ->and(FeeCalendars::instalmentOf($year, FeePlan::Monthly, 12)->due_on->toDateString())->toBe('2026-12-10');
     $screen->assertSee('January 2027')->assertSee('1 Dec 2026')->assertSee('March 2026 to August 2026');
@@ -106,7 +106,7 @@ it('marks the instalments that fall after the academic year ends, before the cal
 
     // Created with the default (each in its own month), the setting is left unstored: nothing to audit.
     $screen->set('lastIssueMonth', '')->call('create')->assertSee(__('fees.calendar.created'));
-    expect(FeePlanInstalment::query()->count())->toBe(15)
+    expect(FeePlanInstalment::query()->count())->toBe(19)
         ->and(SchoolSetting::query()->where('key', 'fees.calendar.last_issue_month')->exists())->toBeFalse();
 });
 

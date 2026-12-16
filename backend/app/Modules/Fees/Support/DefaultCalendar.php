@@ -24,7 +24,9 @@ final class DefaultCalendar
     public const string LAST_ISSUE_MONTH = 'fees.calendar.last_issue_month';
 
     /**
-     * The fifteen rows (12 monthly, 2 half-yearly, 1 annual with the standard template), by plan then seq.
+     * The nineteen rows (12 monthly, 4 quarterly, 2 half-yearly, 1 annual with the standard template), by plan then
+     * seq. A calendar made before quarterly existed (pilot plan F1.1) keeps its fifteen until its quarterly rows are
+     * added (RecreateFeeCalendar on an unused year creates the missing rows).
      *
      * @return list<array{plan: FeePlan, seq: int, covers_from: CarbonImmutable, covers_to: CarbonImmutable, issue_on: CarbonImmutable, due_on: CarbonImmutable}>
      */
