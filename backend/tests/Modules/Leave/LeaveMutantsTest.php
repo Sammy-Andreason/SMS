@@ -184,6 +184,22 @@ it('checks the shape of every asked field before any rule', function (string $fi
     'a last day in another format' => ['to_date', '2027-3-17'],
 ]);
 
+it('refuses a request with no leave type, first day or last day given at all', function (string $field): void {
+    $f = LeaveAsks::school();
+    $input = ['leave_type_id' => LeaveLedgers::type(LeaveSystemKey::Casual)->id, 'from_date' => '2027-03-15', 'to_date' => '2027-03-17', 'reason' => 'A family wedding'];
+    unset($input[$field]);
+
+    expect(fn () => app(AskLeave::class)->handle($input))
+        ->toThrow(fn (ValidationException $e) => expect(array_keys($e->errors()))->toBe([$field]));
+})->with(['leave_type_id', 'from_date', 'to_date']);
+
+it('reads a ledger line\'s year as a number even before it is stored', function (): void {
+    $line = new LeaveLedgerLine;
+    $line->setAttribute('leave_year', '2027');
+
+    expect($line->leave_year)->toBe(2027);
+});
+
 it('takes an id of null as none, and stores an id given in capitals as the lowercase id it answers again', function (): void {
     $f = LeaveAsks::school();
     expect($f->ask($f->karma, ['id' => null])->status)->toBe(LeaveRequestStatus::Waiting);

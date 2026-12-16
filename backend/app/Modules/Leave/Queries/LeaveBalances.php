@@ -133,11 +133,11 @@ final readonly class LeaveBalances
         throw new \UnexpectedValueException('A text column read as '.get_debug_type($value).'.');
     }
 
-    /** A numeric(5,1) sum as the database gives it (a string), as a float (adding 0.0 makes it one): halves are exact. */
+    /** A numeric(5,1) sum as the database gives it (a string), as a float: halves are exact. */
     private static function days(mixed $value): float
     {
         if (is_numeric($value)) {
-            return $value + 0.0;
+            return (float) $value;
         }
 
         throw new \UnexpectedValueException('A days sum read as '.get_debug_type($value).'.');

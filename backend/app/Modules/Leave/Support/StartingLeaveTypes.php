@@ -47,7 +47,9 @@ final readonly class StartingLeaveTypes
      */
     public function seedIfNone(): bool
     {
-        $this->current->require();
+        // Said first for the reader; with no school the query below refuses the same way, so the removal mutant is
+        // ignored.
+        $this->current->require(); // @pest-mutate-ignore: RemoveMethodCall
 
         if (LeaveType::query()->exists()) {
             return false;
