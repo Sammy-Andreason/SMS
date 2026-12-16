@@ -291,6 +291,7 @@ class Index extends Component
         if (Str::isUuid($this->account)) {
             $finding = DuplicateReference::lookup($this->account, $claim->method, $claim->journal_number);
             $refusal = $finding->refusal?->message();
+            // The payments' warnings only: the waiting proof with this number ($finding->claimWaiting) is this claim.
             $warnings = array_map(fn (DuplicateWarning $warning): string => $warning->message(), $finding->warnings);
             $elsewhere = ClaimJournal::usedElsewhere($claim->journal_key, $this->account)?->message();
         }

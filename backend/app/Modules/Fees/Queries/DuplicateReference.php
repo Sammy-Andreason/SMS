@@ -20,7 +20,10 @@ use App\Modules\Fees\PaymentMethod;
  * (BankRefKey), read now. The standing one, unless the payment being typed is a cheque, is the refusal the save
  * would give (DuplicateBankReference, with the first receipt). The rest are warnings that refuse nothing: on a
  * voided payment, on another account, or on that account where either is a cheque. A method that takes no reference
- * (cash, an opening credit), or nothing typed, finds nothing.
+ * (cash, an opening credit), or nothing typed, finds nothing. Payment proof from a parent waiting in the queue with
+ * the key (ClaimJournal::waiting) is a warning too, for any method but a cheque, whose number is no journal number
+ * (Phase F review I2, P105): the clerk confirms the proof instead, so the parent is told it is matched. The claims
+ * queue does not show it: there the proof opened is that waiting claim.
  */
 final class DuplicateReference
 {
@@ -41,7 +44,11 @@ final class DuplicateReference
             }, $payment);
         }
 
-        return new DuplicateFinding($standing === null ? null : DuplicateBankReference::of($standing), $warnings);
+        return new DuplicateFinding(
+            $standing === null ? null : DuplicateBankReference::of($standing),
+            $warnings,
+            $method !== PaymentMethod::Cheque && ClaimJournal::waiting($key),
+        );
     }
 
     /** The standing (not voided) payment, not a cheque, into $depositAccountId with the reference key $key. */

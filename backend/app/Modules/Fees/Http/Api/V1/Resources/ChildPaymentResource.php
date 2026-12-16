@@ -33,6 +33,9 @@ final class ChildPaymentResource extends JsonResource
         $line = $this->resource;
         $payment = $line->payment;
         $mine = $request->attributes->get(self::MY_CHILDREN);
+        $mine = is_array($mine) ? array_values(array_filter($mine, 'is_string')) : ChildGuard::children();
+        // A line for a child not the caller's: the whole payment less this child's part is that child's (P107).
+        $othersInIt = $payment->lines->contains(fn (FeePaymentLine $other): bool => ! in_array($other->student_id, $mine, true));
 
         return [
             'payment_id' => $payment->id,
@@ -45,13 +48,13 @@ final class ChildPaymentResource extends JsonResource
             'journal_number' => $payment->bank_ref,
             /** The child's part of the payment. */
             'amount' => $line->amount->formatPlain(),
-            /** The whole payment. */
-            'payment_amount' => $payment->amount->formatPlain(),
+            /** The whole payment; the child's part (as `amount`) when it also paid for a child not the caller's. */
+            'payment_amount' => ($othersInIt ? $line->amount : $payment->amount)->formatPlain(),
             /** Whether the payment also paid for another child (a sibling, or another family's). */
             'covers_other_children' => $payment->lines->contains(fn (FeePaymentLine $other): bool => $other->student_id !== $line->student_id),
             'voided' => $payment->voided_at !== null,
             /** Whether `.../receipt` gives a link: the payment stands and names only the caller's children. */
-            'receipt_available' => ChildFees::receiptBlocker($payment, is_array($mine) ? array_values(array_filter($mine, 'is_string')) : ChildGuard::children()) === null,
+            'receipt_available' => ChildFees::receiptBlocker($payment, $mine) === null,
         ];
     }
 }

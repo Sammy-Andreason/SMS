@@ -11,6 +11,7 @@ use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\ClaimJournal;
 use App\Modules\Ledger\Actions\AddBankAccount;
 use App\Modules\People\Models\Guardian;
+use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\AccessContext;
@@ -23,6 +24,7 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
@@ -404,4 +406,72 @@ it('ignores another school\'s payment and waiting claim with the same number', f
 
     expect(ClaimJournal::firstUse('77290415'))->toBeNull()
         ->and(pcSend($pema)->status)->toBe(ClaimStatus::Waiting);
+});
+
+/** The 409 detail $send is refused with, or null when it is not refused so. */
+function pcDetail(Closure $send): ?string
+{
+    try {
+        $send();
+    } catch (Problem $e) {
+        $body = json_decode((string) $e->toResponse()->getContent(), true);
+
+        return is_array($body) && is_string($body['detail'] ?? null) ? $body['detail'] : null;
+    }
+
+    return null;
+}
+
+it('tells a parent who sent proof with the number already to call accounts, and nobody else', function (): void {
+    ['pema' => $pema, 'dawa' => $dawa, 'deki' => $deki, 'kinley' => $kinley] = pcSchool();
+    // Deki is the parent of Dawa too: one transfer paid for both (review I3, P106).
+    GuardianStudent::factory()->create(['guardian_id' => $deki->id, 'student_id' => $dawa->id, 'is_primary' => false]);
+    $tashi = FeeClaims::guardian('Tashi Dorji', $pema);
+    pcAs($deki);
+    pcSend($pema, ['journal_number' => '77290415', 'paid_on' => '2026-11-14']);
+    $own = 'You already sent proof with this number. If one transfer paid for more than one child, call accounts.';
+    $generic = 'This journal number was already used on 15 Nov 2026. Check the number on your mBoB or MPay screenshot.';
+
+    // Her own proof holds it: the same code and date, and words that say what to do.
+    expect(pcRefusal(fn () => pcSend($dawa, ['journal_number' => '7729 0415'])))->toBe('409|fees.duplicate_journal_number|{"first_used_on":"2026-11-15"}')
+        ->and(pcDetail(fn () => pcSend($dawa, ['journal_number' => '7729 0415'])))->toBe($own)
+        ->and(pcDetail(fn () => pcSend($pema, ['journal_number' => '77290415'])))->toBe($own);
+
+    // Pema's other parent, another guardian record, and another family: the plain refusal, naming nobody.
+    pcAs($tashi);
+    expect(pcDetail(fn () => pcSend($pema, ['journal_number' => '77290415'])))->toBe($generic);
+    pcAs($kinley);
+    expect(pcDetail(fn () => pcSend($dawa, ['journal_number' => '77290415'])))->toBe($generic)
+        ->and(FeePaymentClaim::query()->count())->toBe(1);
+});
+
+it('answers a save that broke the waiting-number index as the check would, and rethrows anything else', function (): void {
+    ['pema' => $pema, 'deki' => $deki, 'kinley' => $kinley] = pcSchool();
+    FeePaymentClaim::factory()->create(['student_id' => $pema->id, 'sent_by_guardian_id' => $deki->id, 'journal_number' => '77290415', 'journal_key' => '77290415']);
+    $action = app(SendPaymentClaim::class);
+    $broke = fn (?string $index): UniqueConstraintViolationException => (new UniqueConstraintViolationException('pgsql', 'insert', [], new RuntimeException('duplicate')))->setIndex($index);
+    $mine = new FeePaymentClaim(['journal_key' => '77290415']);
+    $free = new FeePaymentClaim(['journal_key' => '77290416']);
+    $rethrown = function (Closure $refuse): ?string {
+        try {
+            $refuse();
+        } catch (UniqueConstraintViolationException $e) {
+            return $e->index ?? 'none';
+        }
+
+        return null;
+    };
+
+    // Another index, or no claim: the save's own failure stands.
+    pcAs($deki);
+    expect($rethrown(fn () => $action->refuseTaken($broke('other_index'), $mine)))->toBe('other_index')
+        ->and($rethrown(fn () => $action->refuseTaken($broke(SendPaymentClaim::WAITING_JOURNAL_ONCE), null)))->toBe(SendPaymentClaim::WAITING_JOURNAL_ONCE)
+        // The other claim was rejected in between: nothing to name.
+        ->and($rethrown(fn () => $action->refuseTaken($broke(SendPaymentClaim::WAITING_JOURNAL_ONCE), $free)))->toBe(SendPaymentClaim::WAITING_JOURNAL_ONCE);
+
+    // The number is held: Deki is told it is her own proof; Kinley gets the plain refusal.
+    expect(pcDetail(fn () => $action->refuseTaken($broke(SendPaymentClaim::WAITING_JOURNAL_ONCE), $mine)))->toBe('You already sent proof with this number. If one transfer paid for more than one child, call accounts.');
+    pcAs($kinley);
+    expect(pcRefusal(fn () => $action->refuseTaken($broke(SendPaymentClaim::WAITING_JOURNAL_ONCE), $mine)))->toBe('409|fees.duplicate_journal_number|{"first_used_on":"2026-11-15"}')
+        ->and(pcDetail(fn () => $action->refuseTaken($broke(SendPaymentClaim::WAITING_JOURNAL_ONCE), $mine)))->toBe('This journal number was already used on 15 Nov 2026. Check the number on your mBoB or MPay screenshot.');
 });

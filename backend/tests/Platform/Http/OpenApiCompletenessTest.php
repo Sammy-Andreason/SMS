@@ -185,3 +185,13 @@ it('names no contact or identity field anywhere', function (): void {
 
     expect(array_values($contact))->toBe([]);
 });
+
+it('keeps a problem\'s own member that the action declares, as an optional field', function (): void {
+    // The claim POST's 409 carries first_used_on with fees.duplicate_journal_number, never with resource.id_conflict
+    // (Phase F review minor 5): a client generated from the file has the field to read the date from.
+    $conflict = data_get(openApiOperations()['post /v1/schools/{school}/children/{student}/fees/claims'], 'responses.409.content.application/problem+json.schema');
+
+    expect(data_get($conflict, 'properties.first_used_on.type'))->toBe('string')
+        ->and(data_get($conflict, 'properties.code.enum'))->toBe(['fees.duplicate_journal_number', 'resource.id_conflict'])
+        ->and(data_get($conflict, 'required'))->toBe(['type', 'title', 'status', 'code', 'detail']);
+});

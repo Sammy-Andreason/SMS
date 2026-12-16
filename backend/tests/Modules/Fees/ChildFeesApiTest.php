@@ -223,9 +223,10 @@ it('refuses a receipt naming a child the parent is not linked to, and gives it t
     // One transfer for both children.
     $shared = FeePayments::record([[$pema->id, 14_000], [$karma->id, 10_000]], on: '2026-11-12', ref: 'MB-4007');
 
+    // Sonam is not Karma's parent: the whole payment would show Karma's part, so she is given her child's (P107).
     $sonam = cfaGet('sonam@example.com', cfaPath($a, $pema, '/payments'))->assertOk();
     expect($sonam->json('data.0'))->toMatchArray([
-        'payment_id' => $shared->id, 'amount' => '14000.00', 'payment_amount' => '24000.00', 'covers_other_children' => true, 'receipt_available' => false,
+        'payment_id' => $shared->id, 'amount' => '14000.00', 'payment_amount' => '14000.00', 'covers_other_children' => true, 'receipt_available' => false,
     ]);
     cfaGet('sonam@example.com', cfaPath($a, $pema, "/payments/{$shared->id}/receipt"))
         ->assertStatus(409)->assertJsonPath('code', 'fees.receipt_shared');

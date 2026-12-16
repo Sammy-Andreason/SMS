@@ -54,6 +54,19 @@ final class ClaimJournal
     }
 
     /**
+     * Whether a waiting claim holds $key (the waiting claims' unique index allows one), in the current school; with
+     * $sentBy, only one sent by one of those guardian records.
+     *
+     * @param  list<string>|null  $sentBy
+     */
+    public static function waiting(string $key, ?array $sentBy = null): bool
+    {
+        return FeePaymentClaim::query()->where('status', ClaimStatus::Waiting)->where('journal_key', $key)
+            ->when($sentBy !== null, fn (Builder $claims) => $claims->whereIn('sent_by_guardian_id', $sentBy ?? []))
+            ->exists();
+    }
+
+    /**
      * The clerk's side of the same rule (F6; P81, P82): the earliest standing mBoB, MPay or bank-transfer payment with
      * $key paid into an account other than $accountId, which a claim may not be confirmed over. One into $accountId
      * itself is RecordPayment's own refusal (DuplicateReference::standing), and no other claim can be waiting with $key
@@ -63,6 +76,19 @@ final class ClaimJournal
     {
         return self::standing($key)
             ->where('deposit_account_id', '<>', $accountId)
+            ->orderBy('received_on')->orderBy('id')
+            ->first();
+    }
+
+    /**
+     * The earliest standing mBoB, MPay or bank-transfer payment with $key, in any account, that has a line for
+     * $studentId: the payment a claim for that child with that number already stands on (Phase F review I2, P105).
+     * RejectPaymentClaim tells the family it is recorded, rather than to send the proof again.
+     */
+    public static function recordedFor(string $key, string $studentId): ?FeePayment
+    {
+        return self::standing($key)
+            ->whereHas('lines', fn (Builder $lines) => $lines->where('student_id', $studentId))
             ->orderBy('received_on')->orderBy('id')
             ->first();
     }

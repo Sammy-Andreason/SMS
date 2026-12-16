@@ -3,13 +3,16 @@
 declare(strict_types=1);
 
 use App\Modules\Fees\Actions\RejectPaymentClaim;
+use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\ClaimStatus;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\Queries\ClaimJournal;
+use App\Modules\Ledger\Actions\AddBankAccount;
 use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
+use App\Modules\School\Models\Section;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\PermissionRegistry;
@@ -26,6 +29,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeClaims;
+use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
 
 /*
@@ -178,3 +182,41 @@ it('ends the reason with a full stop in the notice only when the clerk left it o
     'a question' => ['  Which account? ', 'Which account?'],
     'an exclamation' => ['Wrong amount!', 'Wrong amount!'],
 ]);
+
+it('tells the family their payment is already recorded when its number stands on a payment for the child', function (): void {
+    ['pema' => $pema, 'deki' => $deki, 'tashi' => $tashi] = rpcSchool();
+    $other = app(AddBankAccount::class)->handle('Bhutan National Bank');
+    // The office typed the payment in while the proof waited (review I2, P105): into another account, by its number.
+    $web = FeePayments::record([[$pema->id, 14_000]], account: $other->id, on: '2026-11-14', ref: '7729-0415');
+    $claim = rpcClaim($pema, $deki);
+
+    rpcReject($claim, 'Already recorded');
+
+    // Still rejected with the clerk's reason; the family is told it is in, with the receipt, and not to send again.
+    $claim->refresh();
+    $body = "Your payment of Nu. 14,000.00 (journal 7729 0415) for Pema is already recorded. Receipt {$web->receipt_no}.";
+    expect($claim->status)->toBe(ClaimStatus::Rejected)
+        ->and($claim->reject_reason)->toBe('Already recorded')
+        ->and($claim->fee_payment_id)->toBeNull()
+        ->and(FeePayment::query()->count())->toBe(1)
+        ->and(InboxNotification::query()->where('type', 'fees.claim_rejected')->get()
+            ->map(fn (InboxNotification $n): array => [$n->recipient_id, $n->title, $n->body])->sortBy(0)->values()->all())
+        ->toBe(collect([[$deki->id, 'Payment already recorded', $body], [$tashi->id, 'Payment already recorded', $body]])->sortBy(0)->values()->all());
+});
+
+it('keeps the not-matched notice when the number stands only on a voided payment or on another child\'s payment', function (): void {
+    ['pema' => $pema, 'deki' => $deki] = rpcSchool();
+    $karma = Student::query()->findOrFail(FeeEnrolments::enrol(Section::query()->firstOrFail(), 'Karma')->student_id);
+    // A payment for Pema with the number, voided; and one for Karma alone with the next number.
+    $voided = FeePayments::record([[$pema->id, 14_000]], on: '2026-11-14', ref: '77290415');
+    app(VoidPayment::class)->handle($voided, 'Entered twice');
+    FeePayments::record([[$karma->id, 14_000]], on: '2026-11-14', ref: '77290416');
+    $first = rpcClaim($pema, $deki);
+    $second = FeePaymentClaim::factory()->create(['student_id' => $pema->id, 'sent_by_guardian_id' => $deki->id, 'journal_number' => '77290416', 'journal_key' => '77290416']);
+
+    rpcReject($first, 'Voided');
+    rpcReject($second, 'For Karma');
+
+    expect(InboxNotification::query()->where('recipient_id', $deki->id)->orderBy('created_at')->orderBy('id')->pluck('title')->all())
+        ->toBe(['Payment proof not matched', 'Payment proof not matched']);
+});

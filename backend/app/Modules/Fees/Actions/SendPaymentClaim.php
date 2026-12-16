@@ -37,7 +37,9 @@ use Illuminate\Http\UploadedFile;
  *  2. the journal number, once spaces and dashes are taken out, is 5 to 12 digits (as typed, at most 40 characters);
  *  3. the day paid is a date, not after today, not more than 120 days back, and not before the books' switch-over;
  *  4. the journal number is not taken (ClaimJournal): else 409 `fees.duplicate_journal_number`, naming only the day it
- *     was first used;
+ *     was first used; when the caller's own guardian record sent the waiting claim that holds it, the detail says so
+ *     and to call accounts if one transfer paid for more than one child (Phase F review I3, P106; never for a claim
+ *     another family or another guardian record sent);
  *  5. a screenshot, a JPEG, PNG or WebP picture, stored re-encoded (FileStore::putImage);
  *  6. a note of at most 500 characters, trimmed, if any.
  *
@@ -106,7 +108,7 @@ final readonly class SendPaymentClaim
         [$typed, $key] = $this->journal($input['journal_number'] ?? null);
         $paidOn = $this->paidOn($input['paid_on'] ?? null);
 
-        $this->refuseIfTaken($key);
+        $this->refuseIfTaken($key, $access->guardianIds);
 
         if ($screenshot === null) {
             throw new FieldError('screenshot', 'fees.claim.screenshot_required');
@@ -151,17 +153,19 @@ final readonly class SendPaymentClaim
             throw $e;
         }
 
-        $this->refuseIfTaken($claim->journal_key);
+        $this->refuseIfTaken($claim->journal_key, AccessContext::require(FeesPermission::CLAIM_CREATE)->guardianIds);
 
         // The other claim was checked and rejected in between: nothing to name, so the save's own failure stands.
         throw $e;
     }
 
-    private function refuseIfTaken(string $key): void
+    /** @param  list<string>  $guardianIds  the caller's guardian records */
+    private function refuseIfTaken(string $key, array $guardianIds): void
     {
         $first = ClaimJournal::firstUse($key);
         if ($first !== null) {
-            throw new Problem(409, ProblemCodes::FEES_DUPLICATE_JOURNAL_NUMBER, extra: ['first_used_on' => $first->toDateString()], replace: ['date' => $first->translatedFormat('j M Y')]);
+            throw new Problem(409, ProblemCodes::FEES_DUPLICATE_JOURNAL_NUMBER, extra: ['first_used_on' => $first->toDateString()], replace: ['date' => $first->translatedFormat('j M Y')],
+                detailKey: ClaimJournal::waiting($key, $guardianIds) ? 'fees.duplicate_journal_number_own' : null);
         }
     }
 

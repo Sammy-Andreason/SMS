@@ -7,6 +7,7 @@ namespace App\Modules\Fees\Actions;
 use App\Modules\Fees\ClaimStatus;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeePaymentClaim;
+use App\Modules\Fees\Queries\ClaimJournal;
 use App\Modules\Fees\Support\ClaimCheck;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
@@ -21,7 +22,9 @@ use App\Platform\Tenancy\SchoolClock;
  * In one transaction: the claim's row locked and still waiting (`form|fees.claim.not_waiting`), then rejected,
  * checked by the clerk now (audited `fees.claim.rejected` by Auditable), and each current guardian of the child
  * told (`fees.claim_rejected`). Its journal number is free again: the waiting claims' index no longer holds it, so
- * the family can send the corrected claim.
+ * the family can send the corrected claim. When the number already stands on a payment for the child
+ * (ClaimJournal::recordedFor: the office recorded it while the proof waited), the family is told it is recorded, with
+ * that receipt, and not to send it again (Phase F review I2, P105); the claim is rejected all the same.
  */
 final readonly class RejectPaymentClaim
 {
@@ -52,9 +55,20 @@ final readonly class RejectPaymentClaim
                 'checked_at' => $this->clock->now(),
             ])->save();
 
+            $values = ['amount' => $row->amount->format(), 'journal' => $row->journal_number, 'name' => $row->student->first_name];
+            $recorded = ClaimJournal::recordedFor($row->journal_key, $row->student_id);
+            if ($recorded !== null) {
+                $this->check->tell($row, 'fees.claim_rejected',
+                    __('fees.notice.claim_recorded.title'),
+                    __('fees.notice.claim_recorded.body', $values + ['receipt' => $recorded->receipt_no]),
+                    __('fees.notice.claim_recorded.subject'));
+
+                return;
+            }
+
             $this->check->tell($row, 'fees.claim_rejected',
                 __('fees.notice.claim_rejected.title'),
-                __('fees.notice.claim_rejected.body', ['amount' => $row->amount->format(), 'journal' => $row->journal_number, 'name' => $row->student->first_name, 'reason' => self::sentence($reason)]),
+                __('fees.notice.claim_rejected.body', $values + ['reason' => self::sentence($reason)]),
                 __('fees.notice.claim_rejected.subject'));
         });
     }

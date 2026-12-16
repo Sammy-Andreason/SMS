@@ -2,10 +2,12 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Actions\RejectPaymentClaim;
 use App\Modules\Fees\Actions\SaveReminderSettings;
 use App\Modules\Fees\Actions\SendFeeReminders;
 use App\Modules\Fees\Livewire\Reminders;
 use App\Modules\Fees\Livewire\RemindersLog;
+use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\Models\FeeReminder;
 use App\Modules\Fees\ReminderOutcome;
 use App\Modules\Fees\Support\ReminderRecipient;
@@ -341,4 +343,24 @@ it('labels the new outcomes in the log, and keeps their guardian rule in the dat
         ->and($refused(ReminderOutcome::SkippedNoParent, $deki->id))->toBeTrue()
         ->and($refused(ReminderOutcome::Notified, $deki->id, (string) Str::uuid7()))->toBeTrue()
         ->and($refused(ReminderOutcome::Notified, $deki->id))->toBeFalse();
+});
+
+it('sends no reminder while payment proof for the child waits, and reminds again once it is rejected', function (): void {
+    ['pema' => $pema] = appRmSchool();
+    $deki = appRmGuardian($pema, 'Deki Dorji', email: 'deki@example.com');
+    appRmSettings('3, 5');
+    // Deki sent proof on the 12th; it waits for accounts (review I1, P104).
+    $claim = FeePaymentClaim::factory()->create(['student_id' => $pema->student_id, 'sent_by_guardian_id' => $deki->id, 'paid_on' => '2026-03-12']);
+    // An earlier proof, rejected, silences nothing.
+    FeePaymentClaim::factory()->rejected()->create(['student_id' => $pema->student_id, 'sent_by_guardian_id' => $deki->id, 'paid_on' => '2026-03-11']);
+
+    expect(appRmRun('2026-03-13'))->toMatchArray(['due' => 0, 'notified' => 0])
+        ->and(FeeReminder::query()->count())->toBe(0)
+        ->and(InboxNotification::query()->count())->toBe(0);
+
+    // The accountant rejects it: the next run owes the step and tells her.
+    app(RejectPaymentClaim::class)->handle($claim, 'The journal number is not on the bank statement.');
+
+    expect(appRmRun('2026-03-14'))->toMatchArray(['due' => 1, 'notified' => 1])
+        ->and(appRmRows())->toBe([['2026-03-14', 'Pema', 1, 'notified']]);
 });

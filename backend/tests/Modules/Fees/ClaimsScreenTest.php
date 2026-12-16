@@ -283,7 +283,9 @@ it('shows the duplicate finding for the account chosen', function (): void {
     $screen->call('open', $claim->id)
         ->set('account', FeePayments::account('1100'))
         ->assertSee($web->receipt_no)
-        ->assertSee(__('fees.claims.duplicate_refused'));
+        ->assertSee(__('fees.claims.duplicate_refused'))
+        // The opened claim is the waiting proof with this number: the payment form's queue warning is not for it.
+        ->assertDontSee(__('fees.payment.reference_warning.claim_waiting'));
 
     // Into another account: the school-wide rule (ClaimJournal), which the confirm refuses too (P81, P82).
     $screen->set('account', $other->id)

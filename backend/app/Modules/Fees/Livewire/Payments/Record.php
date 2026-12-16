@@ -15,7 +15,6 @@ use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Queries\DuplicateReference;
-use App\Modules\Fees\Queries\DuplicateWarning;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\Queries\StudentLookup;
 use App\Modules\Fees\Support\DepositAccounts;
@@ -344,7 +343,7 @@ class Record extends Component
         if ($finding->refusal !== null) {
             $this->addError('bankRef', $finding->refusal->message());
         }
-        $this->warnings = array_map(fn (DuplicateWarning $warning): string => $warning->message(), $finding->warnings);
+        $this->warnings = $finding->warningMessages();
     }
 
     /** Save and print (from a statement line, Save: the receipt is printed from the Reconcile screen, live re-test N7). */

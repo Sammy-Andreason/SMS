@@ -6,6 +6,7 @@ namespace App\Modules\Fees\Queries;
 
 use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\ChargeSource;
+use App\Modules\Fees\ClaimStatus;
 use App\Modules\Fees\RefundStatus;
 use App\Modules\Fees\ReminderOutcome;
 use App\Modules\Fees\Support\ReminderSettings;
@@ -22,14 +23,17 @@ use Illuminate\Support\Facades\DB;
  *
  * Overdue is fee status's rule (C12 carry; ChargeStatus, and Outstanding::overdue(), the one SQL of it, with the same
  * grace days): owed above nothing on a charge whose due day plus the grace days is before today, owed being
- * Outstanding::owed()'s one statement. Unlike fee status, three things are left out:
+ * Outstanding::owed()'s one statement. Unlike fee status, four things are left out:
  *
  * - a charge with a cancellation or write-off request waiting for the principal (design 9.2, plan N3: it may not be
  *   owed at all);
  * - unless the school asked for them (`fees.opening_arrears_reminders`, D53), an opening balance's charge (C15);
  * - a student waiting to be settled (NeedsAttention::awaitingSettlement(): a leaver to settle, or months away to
  *   settle; review I2, ruled on the owner's behalf), whose charges the settlement will cancel in part. Once settled,
- *   what is still owed for the months attended is reminded.
+ *   what is still owed for the months attended is reminded;
+ * - a student with payment proof waiting for accounts (a waiting claim; Phase F review I1, P104): the family has paid,
+ *   by their word, and is not told to pay until accounts reject the proof. False proof pauses the reminders only until
+ *   then. No reminder row is written, so the step is owed again on the first run after the claim is checked.
  *
  * What is left is net of the advance the student may still use (review I1): a student it covers is not in arrears.
  *
@@ -71,6 +75,9 @@ final class StudentsInArrears
             ->selectRaw("(select max(r.reminder_date)::text from fee_reminders r where r.student_id = a.student_id and r.oldest_due_on = a.since::date and r.outcome in ({$takingIn})) as last_taken", $taking)
             ->selectRaw("(select max(r.reminder_date)::text from fee_reminders r where r.student_id = a.student_id and r.outcome in ({$toldIn})) as last_sent", $told)
             ->selectRaw('exists (select 1 from fee_reminders r where r.student_id = a.student_id and r.reminder_date = ?) as done_today', [$day])
+            ->whereNotExists(fn (QueryBuilder $claim) => $claim->selectRaw('1')->from('fee_payment_claims')
+                ->whereColumn('fee_payment_claims.student_id', 'a.student_id')
+                ->where('fee_payment_claims.status', ClaimStatus::Waiting->value))
             ->orderBy('a.student_id')->get();
 
         $waiting = $rows->isEmpty() ? [] : array_flip($waiting ?? NeedsAttention::awaitingSettlement($studentIds));

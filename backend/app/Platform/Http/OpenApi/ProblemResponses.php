@@ -15,6 +15,7 @@ use Dedoc\Scramble\Support\Generator\Types\ArrayType;
 use Dedoc\Scramble\Support\Generator\Types\IntegerType;
 use Dedoc\Scramble\Support\Generator\Types\ObjectType;
 use Dedoc\Scramble\Support\Generator\Types\StringType;
+use Dedoc\Scramble\Support\Generator\Types\Type;
 use Dedoc\Scramble\Support\RouteInfo;
 use LogicException;
 use PHPStan\PhpDocParser\Ast\Type\IdentifierTypeNode;
@@ -28,11 +29,15 @@ use Symfony\Component\HttpFoundation\Response as HttpResponse;
  * action with a `cursor` query parameter: CursorPage) also gets the 422 validation.failed CursorPage answers for a
  * cursor that is not one of its own, which Scramble cannot see through the call. A route behind the `idempotent`
  * middleware gets its required `Idempotency-Key` header and the 400 and 409 that middleware answers (S250), so no
- * action has to repeat them.
+ * action has to repeat them. A member a Problem adds through `extra` (the claim POST's `first_used_on`) is kept from
+ * the action's own #[Response] of that status, as an optional field, since only some of its codes carry it.
  */
 final class ProblemResponses extends OperationExtension
 {
     public const string CONTENT_TYPE = 'application/problem+json';
+
+    /** The members every problem has. */
+    private const array MEMBERS = ['type', 'title', 'status', 'code', 'detail'];
 
     public function handle(Operation $operation, RouteInfo $routeInfo): void
     {
@@ -58,19 +63,21 @@ final class ProblemResponses extends OperationExtension
         foreach ($declared as $status => $codes) {
             $existing = [];
             $errors = false;
+            $extras = [];
             $kept = [];
 
             foreach ($operation->responses ?? [] as $response) {
                 if ($response instanceof Response && (int) $response->code === $status) {
                     $existing = self::codesOf($response);
                     $errors = self::hasErrors($response);
+                    $extras = self::extrasOf($response);
 
                     continue;
                 }
                 $kept[] = $response;
             }
 
-            $operation->responses = [...$kept, self::response($status, array_values(array_unique([...$existing, ...$codes])), $errors)];
+            $operation->responses = [...$kept, self::response($status, array_values(array_unique([...$existing, ...$codes])), $errors, $extras)];
         }
     }
 
@@ -94,11 +101,12 @@ final class ProblemResponses extends OperationExtension
 
     /**
      * The problem+json response for a status: `type`, `title`, `status`, `code` (one of $codes) and `detail`, plus
-     * `errors` (field => messages) for validation.
+     * `errors` (field => messages) for validation, and $extras, members only some codes carry (not required).
      *
      * @param  list<string>  $codes
+     * @param  array<string, Type>  $extras
      */
-    public static function response(int $status, array $codes, bool $errors = false): Response
+    public static function response(int $status, array $codes, bool $errors = false, array $extras = []): Response
     {
         $errors = $errors || in_array(ProblemCodes::VALIDATION_FAILED, $codes, true);
 
@@ -121,7 +129,10 @@ final class ProblemResponses extends OperationExtension
         $body->addProperty('status', $statusType);
         $body->addProperty('code', $code);
         $body->addProperty('detail', $detail);
-        $body->setRequired(['type', 'title', 'status', 'code', 'detail']);
+        foreach ($extras as $name => $extra) {
+            $body->addProperty($name, $extra);
+        }
+        $body->setRequired(self::MEMBERS);
 
         if ($errors) {
             $messages = new ArrayType;
@@ -171,6 +182,28 @@ final class ProblemResponses extends OperationExtension
         }
 
         return false;
+    }
+
+    /**
+     * The members of $response's body, in any of its content types, that are not a Problem's own (MEMBERS, `errors`):
+     * those an action's #[Response] adds for its Problem's `extra`.
+     *
+     * @return array<string, Type>
+     */
+    private static function extrasOf(Response $response): array
+    {
+        $extras = [];
+        foreach ($response->content as $schema) {
+            if ($schema instanceof Schema && $schema->type instanceof ObjectType) {
+                foreach ($schema->type->properties as $name => $type) {
+                    if ($type !== null && ! in_array($name, [...self::MEMBERS, 'errors'], true)) {
+                        $extras[$name] = $type;
+                    }
+                }
+            }
+        }
+
+        return $extras;
     }
 
     /** @return list<string> */
