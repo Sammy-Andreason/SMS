@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Modules\Leave\LeaveRequestStatus;
+use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\GuardianStudent;
@@ -303,6 +305,7 @@ final class RouteWalker
     {
         self::addressToCaller($user, $route, $path);
         self::linkChildToCaller($user, $route, $path);
+        self::ownLeaveRequestToCaller($user, $route, $path);
         $path = self::entitleReportCaller($user, $route, $path);
 
         if (self::isWeb($route)) {
@@ -394,6 +397,40 @@ final class RouteWalker
                 if (Str::isUuid($studentId) && ! $linked && Student::query()->whereKey($studentId)->exists()) {
                     GuardianStudent::factory()->create(['guardian_id' => $guardianIds[0], 'student_id' => $studentId]);
                 }
+            }
+        });
+    }
+
+    /**
+     * Before a call, makes each leave request named in $path (a staff member's own leave, `leave/requests/{request}`,
+     * Leave L4) the caller's own, when $user has a staff record in the path's school and the request lives there: a
+     * staff member reaches only their own request (any other is a 404, as MyLeaveController answers), so the positive
+     * control needs it to be theirs. It is made cancelled too, so two of the caller's requests never meet the
+     * no-overlap constraint. A request of another school is left alone, so its 404 still comes from tenancy alone.
+     */
+    private static function ownLeaveRequestToCaller(User $user, Route $route, string $path): void
+    {
+        $requests = array_keys(array_filter(self::modelParameters($route), fn (string $class): bool => $class === LeaveRequest::class));
+        if ($requests === []) {
+            return;
+        }
+
+        $values = self::pathValues($route, $path);
+        $key = $values['school'] ?? '';
+        $school = School::query()->where(Str::isUuid($key) ? 'id' : 'slug', $key)->first();
+        if ($school === null) {
+            return;
+        }
+
+        app(CurrentSchool::class)->run($school, function () use ($user, $school, $requests, $values): void {
+            $staffId = app(SchoolAccess::class)->resolve($user, $school)->staffId;
+            if ($staffId === null) {
+                return;
+            }
+
+            foreach ($requests as $name) {
+                $request = LeaveRequest::query()->find(Str::isUuid($values[$name] ?? '') ? $values[$name] : null);
+                $request?->forceFill(['staff_id' => $staffId, 'status' => LeaveRequestStatus::Cancelled, 'cancelled_at' => now()])->save();
             }
         });
     }

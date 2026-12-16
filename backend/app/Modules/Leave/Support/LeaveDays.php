@@ -43,6 +43,14 @@ final class LeaveDays
         return (string) ($days + 0.0);
     }
 
+    /** The days from $from to $to as the app shows them (prototype fmtRange): "Mon 15 Mar", "Mon 15 Mar to Wed 17 Mar". */
+    public static function range(CarbonImmutable $from, CarbonImmutable $to): string
+    {
+        $first = $from->format('D j M');
+
+        return $from->isSameDay($to) ? $first : (string) __('leave.request.range', ['from' => $first, 'to' => $to->format('D j M')]);
+    }
+
     /** $days in words, with no trailing ".0": "half a day", "1 day", "2.5 days" (prototype fmtDays). */
     public static function label(float $days): string
     {

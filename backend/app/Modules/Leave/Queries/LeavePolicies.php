@@ -38,6 +38,16 @@ final readonly class LeavePolicies
         return LeaveYearOpening::query()->where('leave_type_id', $type->id)->where('leave_year', $year)->exists();
     }
 
+    /**
+     * Whether leave year $year is closed for $staffId's $typeId: the year after it was opened for them, which carried
+     * its free days forward or let them lapse (OpenLeaveYear). Only a request waiting when it closed is still charged
+     * to it (T19); nothing new is (ruling T138).
+     */
+    public function isClosedFor(string $staffId, string $typeId, int $year): bool
+    {
+        return LeaveYearOpening::query()->where('staff_id', $staffId)->where('leave_type_id', $typeId)->where('leave_year', $year + 1)->exists();
+    }
+
     /** The month the school's leave year starts on the first of. */
     public function startMonth(): int
     {

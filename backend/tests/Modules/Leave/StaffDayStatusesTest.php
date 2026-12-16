@@ -159,16 +159,31 @@ it('ranks a present row above every other source', function (): void {
     LeaveLedgers::grantNow();
 
     // Karma's approved leave covers 1 to 4 March, yet he checked in on the 1st and the office marked him present on
-    // the 4th: present, whoever wrote it, ranks above the leave (L4 adds the leave to the order below it).
+    // the 4th: present, whoever wrote it, ranks above the leave. The leave ranks above the office's absent mark of the
+    // 2nd (T32, L4).
     $leave = LeaveLedgers::waiting($karma, LeaveSystemKey::Casual, '2027-03-01', '2027-03-04', 4, 2027);
     LeaveLedgers::approve($leave);
     StaffAttendanceDay::factory()->create(['staff_id' => $karma->id, 'date' => '2027-03-04', 'status' => StaffDayStatus::Present, 'source' => StaffDaySource::Office]);
 
     expect(dayStatuses($karma->id, '2027-03-01', '2027-03-04'))->toBe([
-        '2027-03-01' => 'present', '2027-03-02' => 'absent', '2027-03-03' => 'leave', '2027-03-04' => 'present',
+        '2027-03-01' => 'present', '2027-03-02' => 'leave', '2027-03-03' => 'leave', '2027-03-04' => 'present',
     ]);
     $fourth = app(StaffDayStatuses::class)->forDay(CarbonImmutable::parse('2027-03-04'))[$karma->id];
     expect([$fourth['status'], $fourth['source'], $fourth['leave_request_id']])->toBe(['present', StaffDaySource::Office, null]);
+    $second = app(StaffDayStatuses::class)->forDay(CarbonImmutable::parse('2027-03-02'))[$karma->id];
+    expect($second)->toBe(['status' => 'leave', 'source' => StaffDaySource::LeaveApproval, 'checked_in_at' => null, 'leave_request_id' => $leave->id]);
+    $secondInMonth = app(StaffDayStatuses::class)->forStaff($karma->id, CarbonImmutable::parse('2027-03-02'), CarbonImmutable::parse('2027-03-02'))[0];
+    expect([$secondInMonth['status'], $secondInMonth['source']])->toBe(['leave', StaffDaySource::LeaveApproval]);
+
+    // Approved leave decides a school day up to today only: not the weekend inside it, not a day still to come. A
+    // waiting, rejected or cancelled request decides nothing.
+    $next = LeaveLedgers::waiting($karma, LeaveSystemKey::Casual, '2027-03-05', '2027-03-11', 4, 2027);
+    LeaveLedgers::approve($next);
+    LeaveLedgers::waiting($karma, LeaveSystemKey::Medical, '2027-03-12', '2027-03-12', 1, 2027);
+    expect(dayStatuses($karma->id, '2027-03-05', '2027-03-12', all: true))->toBe([
+        '2027-03-05' => null, '2027-03-06' => null, '2027-03-07' => null, '2027-03-08' => 'leave', '2027-03-09' => 'leave',
+        '2027-03-10' => 'leave', '2027-03-11' => null, '2027-03-12' => null,
+    ]);
 });
 
 it('counts a month for the app', function (): void {

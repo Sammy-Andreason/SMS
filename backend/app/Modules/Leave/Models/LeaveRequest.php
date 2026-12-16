@@ -11,6 +11,7 @@ use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Audit\Auditable;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
+use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\BelongsToSchool;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -44,6 +45,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string|null $decision_reason
  * @property-read Staff $staff
  * @property-read LeaveType $type
+ * @property-read User|null $decider
  */
 #[Fillable(['staff_id', 'leave_type_id', 'from_date', 'to_date', 'half_day', 'days', 'leave_year', 'reason', 'status', 'cancelled_at'])]
 #[Classified(DataClass::Master)]
@@ -65,6 +67,16 @@ class LeaveRequest extends Model
     public function type(): BelongsTo
     {
         return $this->belongsTo(LeaveType::class, 'leave_type_id');
+    }
+
+    /**
+     * The user who approved or rejected it.
+     *
+     * @return BelongsTo<User, $this>
+     */
+    public function decider(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'decided_by_user_id');
     }
 
     /**
