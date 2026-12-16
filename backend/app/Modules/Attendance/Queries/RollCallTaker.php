@@ -83,7 +83,9 @@ final readonly class RollCallTaker
      */
     private static function ids(array $ids): array
     {
-        return array_values(array_filter($ids, is_string(...)));
+        // For the type checker: pluck('id') of a uuid key is already a list of strings, so both wrappers are
+        // equivalent mutants (Phase D fix wave, T226).
+        return array_values(array_filter($ids, is_string(...))); // @pest-mutate-ignore: UnwrapArrayFilter,UnwrapArrayValues
     }
 
     /** The first not-archived staff member holding the built-in principal role, by name (S41). */

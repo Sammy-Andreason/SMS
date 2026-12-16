@@ -22,7 +22,8 @@ final readonly class StaffTodayHomeCard implements HomeCard
 
     public function title(): string
     {
-        return (string) __('staff_attendance.home.title');
+        // `(string)` here and below is for the type checker: __() of a key with text is a string (mutants ignored).
+        return (string) __('staff_attendance.home.title'); // @pest-mutate-ignore: RemoveStringCast
     }
 
     public function permission(): string
@@ -37,7 +38,7 @@ final readonly class StaffTodayHomeCard implements HomeCard
 
         $items = [];
         foreach ($counts as $key => $count) {
-            $items[] = ['label' => (string) __('staff_attendance.home.'.$key), 'count' => $count, 'url' => $url];
+            $items[] = ['label' => (string) __('staff_attendance.home.'.$key), 'count' => $count, 'url' => $url]; // @pest-mutate-ignore: RemoveStringCast
         }
 
         return $items;

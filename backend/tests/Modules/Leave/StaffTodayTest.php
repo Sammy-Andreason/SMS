@@ -14,6 +14,7 @@ use App\Modules\People\Models\Staff;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Tests\Support\ActsInSchool;
+use Tests\Support\ChildLeaves;
 use Tests\Support\StaffBoard;
 
 /*
@@ -174,4 +175,15 @@ it('leaves out archived staff and those who join later', function (): void {
     expect(StaffBoard::names($board->on())['not_marked'])->toBe(['Deki Wangmo', 'Joined Today', 'Pema Choden', 'Tshering Wangdi']);
     Carbon::setTestNow('2027-03-11 04:00:00');
     expect(StaffBoard::names($board->on())['not_marked'])->toBe(['Deki Wangmo', 'Joined Today', 'Joins Tomorrow', 'Pema Choden', 'Tshering Wangdi']);
+});
+
+it('lists someone with a row on a holiday after passing over those without one (Phase D mutant, StaffTodayFromDays)', function (): void {
+    $board = StaffBoard::school();
+    ChildLeaves::holiday($board->leave->school, '2027-03-09');
+    // Deki, Karma and Pema sort before Tshering and have no status on the holiday; Tshering has a row from before it was one.
+    inSchool($board->leave->school, fn () => StaffAttendanceDay::factory()->create([
+        'staff_id' => $board->tshering->id, 'date' => '2027-03-09', 'status' => StaffDayStatus::Present, 'source' => StaffDaySource::Office, 'marked_by_user_id' => $board->leave->admin->id,
+    ]));
+
+    expect(StaffBoard::names($board->on('2027-03-09')))->toBe(['present' => ['Tshering Wangdi'], 'on_leave' => [], 'absent' => [], 'not_marked' => []]);
 });

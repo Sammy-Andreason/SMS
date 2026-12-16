@@ -28,12 +28,12 @@ final readonly class StaffTodayFromDays implements StaffToday
     {
         $day = $date->startOfDay();
         $statuses = $this->statuses->forDay($day);
-        $ids = array_map('strval', array_keys($statuses));
+        $ids = array_keys($statuses);
 
         $people = Staff::query()->whereKey($ids)->orderBy('name')->orderBy('id')->get(['id', 'name']);
         $positions = $this->positionsOn($day, $ids);
-        $requestIds = array_values(array_filter(array_column($statuses, 'leave_request_id')));
-        $requests = LeaveRequest::query()->with('type')->whereKey($requestIds)->get()->keyBy('id');
+        // A null id (no leave decides that day) matches no request.
+        $requests = LeaveRequest::query()->with('type')->whereKey(array_column($statuses, 'leave_request_id'))->get()->keyBy('id');
 
         $lists = ['present' => [], 'leave' => [], 'absent' => [], 'not_marked' => []];
         foreach ($people as $person) {
