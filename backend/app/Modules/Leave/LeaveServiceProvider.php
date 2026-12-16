@@ -16,10 +16,14 @@ use App\Modules\Leave\Support\DeciderNames;
 use App\Modules\Leave\Support\LeaveApprovalsService;
 use App\Modules\Leave\Support\StaffAwayFromLeave;
 use App\Modules\Leave\Support\StaffTodayFromDays;
+use App\Platform\Identity\Models\User;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Database\Events\TransactionRolledBack;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Livewire\Livewire;
 
@@ -29,6 +33,9 @@ use Livewire\Livewire;
  */
 class LeaveServiceProvider extends ServiceProvider
 {
+    /** How many of Leave's app writes (check-in, ask, cancel) one person may make a minute (review Minor 9, T225). */
+    public const int WRITES_PER_MINUTE = 30;
+
     public function register(): void
     {
         // Part 3's principal routes decide leave through this (L5, N12).
@@ -57,5 +64,11 @@ class LeaveServiceProvider extends ServiceProvider
         // The ledger writer's remembered staff row locks follow the transactions that hold them (LeaveLedgerWriter).
         Event::listen(TransactionCommitted::class, fn (TransactionCommitted $event) => LeaveLedgerWriter::transactionEnded($event->connection, committed: true));
         Event::listen(TransactionRolledBack::class, fn (TransactionRolledBack $event) => LeaveLedgerWriter::transactionEnded($event->connection, committed: false));
+
+        // The app's writes (review Minor 9): one allowance a signed-in person across the three, so a looping app cannot
+        // ask and cancel leave, each ask telling every decider, without end. Over it: 429 auth.too_many_requests.
+        // The routes sit behind auth:sanctum, so the key is always the user.
+        RateLimiter::for('leave.writes', fn (Request $request): Limit => Limit::perMinute(self::WRITES_PER_MINUTE)
+            ->by('leave|'.($request->user() instanceof User ? $request->user()->id : $request->ip())));
     }
 }

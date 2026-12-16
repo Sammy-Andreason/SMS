@@ -225,3 +225,24 @@ it('names the decider by their staff record here, never the sign-in name, and th
     leaveApp($f->karma)->getJson("{$base}/requests/{$first->id}")->assertOk()->assertJsonPath('data.decided_by', 'The office');
     leaveApp($f->karma)->getJson("{$base}/requests/{$second->id}")->assertOk()->assertJsonPath('data.decided_by', 'Deki Wangmo');
 });
+
+it('limits each person to 30 leave writes a minute: check-in, ask and cancel share one allowance (review Minor 9, T225)', function (): void {
+    $f = LeaveAsks::school();
+    ActsInSchool::none();
+    $school = "/api/v1/schools/{$f->school->id}";
+
+    for ($i = 0; $i < 30; $i++) {
+        leaveApp($f->karma)->postJson("{$school}/staff-attendance/check-in")->assertOk();
+    }
+    leaveApp($f->karma)->postJson("{$school}/staff-attendance/check-in")->assertStatus(429)
+        ->assertJsonPath('code', 'auth.too_many_requests')->assertHeader('Retry-After');
+    leaveApp($f->karma)->postJson("{$school}/leave/requests", ['id' => (string) Str::uuid7(), ...leaveBody($f)])->assertStatus(429);
+    leaveApp($f->karma)->withHeader('Idempotency-Key', (string) Str::uuid7())->postJson("{$school}/leave/requests/".Str::uuid7().'/cancel')->assertStatus(429);
+    // Reading is not limited, and the allowance is Karma's alone.
+    leaveApp($f->karma)->getJson("{$school}/leave/requests")->assertOk();
+    leaveApp($f->principal)->postJson("{$school}/staff-attendance/check-in")->assertOk();
+
+    // A minute later, Karma may write again.
+    Carbon::setTestNow('2027-03-10 04:01:01');
+    leaveApp($f->karma)->postJson("{$school}/staff-attendance/check-in")->assertOk();
+});
