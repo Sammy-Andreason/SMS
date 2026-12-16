@@ -11,9 +11,11 @@ use App\Modules\Fees\Actions\ReverseAdjustment;
 use App\Modules\Fees\Actions\SetFeePlan;
 use App\Modules\Fees\Actions\SwitchFeesOn;
 use App\Modules\Fees\Actions\VoidDeposit;
+use App\Modules\Fees\Actions\VoidDepositRelease;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Actions\VoidRefund;
 use App\Modules\Fees\AdjustmentKind;
+use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
@@ -29,6 +31,7 @@ use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Posting\ConcessionApplied;
 use App\Modules\Fees\Posting\DepositKept;
 use App\Modules\Fees\Posting\DepositReceived;
+use App\Modules\Fees\Posting\DepositRefundPaid;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Posting\RefundPaid;
 use App\Modules\Fees\Queries\Outstanding;
@@ -203,6 +206,9 @@ final class MoneyProperty
         'deposit releases with damages' => 0,
         'deposit releases with fees' => 0,
         'deposit releases rejected' => 0,
+        'deposit releases paid' => 0,
+        'deposit releases voided' => 0,
+        'paid deposit releases voided' => 0,
         'opening charges cancelled' => 0,
         'returns in the month left' => 0,
         'returns the month after' => 0,
@@ -558,6 +564,9 @@ final class MoneyProperty
             DB::select('select id, voided_at from money_transfers order by id'),
             DB::select('select id, voided_at from bank_adjustments order by id'),
             DB::select('select id from bank_accounts order by id'),
+            // The security deposits and their releases (pilot plan B2.2a, B2.4b, B2.5): a replayed paid or void changes nothing again.
+            DB::select('select id, voided_at from fee_deposits order by id'),
+            DB::select('select id, status, refund_no, voided_at from fee_deposit_releases order by id'),
         ]));
     }
 
@@ -704,6 +713,49 @@ final class MoneyProperty
             $this->counts['deposit releases with fees']++;
         }
         $this->recordApplied();
+    }
+
+    /** Records a deposit release's refund paid (again, when replayed: then nothing is new): its P20, and what the student holds less it. */
+    public function depositReleasePaid(FeeDepositRelease $release): void
+    {
+        $key = DepositRefundPaid::SOURCE_TYPE." {$release->id} ".DepositRefundPaid::EVENT;
+        if (isset($this->expectedJournals[$key])) {
+            return;
+        }
+        $this->expectedJournals[$key] = 1;
+        $this->subledger->held[$release->student_id] -= $release->refund_amount->chhetrum;
+        $this->counts['deposit releases paid']++;
+    }
+
+    /**
+     * Records a deposit release voided from $was (pilot plan B2.5): one waiting changes nothing posted; one approved
+     * or paid has its P21 and P20 reversed and what they took held for the student again, and its payment from the
+     * deposit voided ($before, beforeVoid()'s read: each journal reversed, each allocation released owed again). Not
+     * counted as a payment voided: the required counts of VoidPayment stay its own.
+     *
+     * @param  array{journals: list<string>, released: list<array{string, int}>, p8: int, p9: int}|null  $before
+     */
+    public function depositReleaseVoided(FeeDepositRelease $release, DepositReleaseStatus $was, ?array $before): void
+    {
+        $this->counts['deposit releases voided']++;
+        if (! in_array($was, DepositReleaseStatus::posted(), true)) {
+            return;
+        }
+        $this->subledger->held[$release->student_id] += $release->damages_amount->chhetrum + $release->fees_amount->chhetrum;
+        if ($release->damages_amount->isPositive()) {
+            $this->expectedJournals[DepositKept::SOURCE_TYPE." {$release->id} ".VoidDepositRelease::KEPT_VOIDED] = 1;
+        }
+        if ($was === DepositReleaseStatus::Paid) {
+            $this->subledger->held[$release->student_id] += $release->refund_amount->chhetrum;
+            $this->expectedJournals[DepositRefundPaid::SOURCE_TYPE." {$release->id} ".VoidDepositRelease::REFUND_VOIDED] = 1;
+            $this->counts['paid deposit releases voided']++;
+        }
+        foreach ($before['journals'] ?? [] as $source) {
+            $this->expectedJournals[$source.VoidPayment::EVENT] = 1;
+        }
+        foreach ($before['released'] ?? [] as [$studentId, $chhetrum]) {
+            $this->subledger->owed[$studentId] += $chhetrum;
+        }
     }
 
     /**

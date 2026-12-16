@@ -13,7 +13,8 @@ use App\Platform\Money\Money;
  * What the school holds of each student's security deposits (pilot plan B2.2a, B2.4b; spec 4.3): the deposits not
  * voided, received and opening alike, less what releases take. Two figures:
  * - perStudent(): what the books hold, the tie of FeesSubledgerChecks: less the damages and fees parts of the releases
- *   approved or paid (P21 and P22 post on approval; DepositReleaseStatus::posted()). B2.5 adds a paid one's refund part.
+ *   approved or paid (P21 and P22 post on approval; DepositReleaseStatus::posted()), and the refund part of those paid
+ *   (P20 posts when it is marked paid, B2.5).
  * - available(): what a new release may still take, and what a void must leave (VoidDeposit): less every part of the
  *   releases that hold (DepositReleaseStatus::holding(): requested, approved, paid). The trigger `fee_deposits_held`
  *   (Schema\DepositTriggers) sums the same.
@@ -28,8 +29,9 @@ final class DepositsHeld
         foreach (FeeDeposit::query()->whereNull('voided_at')->groupBy('student_id')->selectRaw('student_id, sum(amount)::bigint as held')->get() as $row) {
             $held[$row->student_id] = self::int($row->getAttribute('held'));
         }
+        // A paid release's refund has left the books too (P20, B2.5).
         $released = FeeDepositRelease::query()->whereIn('status', array_column(DepositReleaseStatus::posted(), 'value'))
-            ->groupBy('student_id')->selectRaw('student_id, sum(damages_amount + fees_amount)::bigint as released')->get();
+            ->groupBy('student_id')->selectRaw('student_id, sum(damages_amount + fees_amount + case when status = ? then refund_amount else 0 end)::bigint as released', [DepositReleaseStatus::Paid->value])->get();
         foreach ($released as $row) {
             $held[$row->student_id] = ($held[$row->student_id] ?? 0) - self::int($row->getAttribute('released'));
         }

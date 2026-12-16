@@ -8,6 +8,7 @@ use App\Modules\Fees\Actions\MarkRefundPaid;
 use App\Modules\Fees\Actions\RecordOpeningCredit;
 use App\Modules\Fees\Actions\ReverseAdjustment;
 use App\Modules\Fees\Actions\VoidDeposit;
+use App\Modules\Fees\Actions\VoidDepositRelease;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Actions\VoidRefund;
 use App\Modules\Fees\DepositKind;
@@ -26,6 +27,7 @@ use App\Modules\Fees\Posting\AllocationReleased;
 use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Posting\DepositKept;
 use App\Modules\Fees\Posting\DepositReceived;
+use App\Modules\Fees\Posting\DepositRefundPaid;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Posting\RefundPaid;
 use App\Modules\Fees\Queries\ReceiptRegister;
@@ -148,12 +150,22 @@ final class FeeDocumentChecks
             $deposits[$deposit->id] = [$events(DepositReceived::EVENT, $deposit->voided_at !== null ? VoidDeposit::EVENT : null)];
         }
 
-        // A release of a deposit (pilot plan B2.4b): its damages part's P21 once approved (or paid); nothing else of
-        // its own yet (its fees part's P22 is the payment's record, above; the refund's P20 and the voids are B2.5's).
+        // A release of a deposit (pilot plan B2.4b, B2.5): its damages part's P21 once approved, its refund's P20 once
+        // paid; a void reverses what had posted, each under its own event (`kept_voided`, `refund_voided`). A void
+        // release's shape follows what had posted (its entry date, its paid day), not its status. Its fees part's P22 is
+        // the payment's record, above.
         $releases = [];
-        foreach (FeeDepositRelease::query()->get(['id', 'status', 'damages_amount']) as $release) {
-            $kept = in_array($release->status, DepositReleaseStatus::posted(), true) && $release->damages_amount->isPositive();
-            $releases[$release->id] = [$kept ? $events(DepositKept::EVENT) : []];
+        foreach (FeeDepositRelease::query()->get(['id', 'status', 'damages_amount', 'entry_date', 'paid_on']) as $release) {
+            $void = $release->status === DepositReleaseStatus::Void;
+            $shape = [];
+            if ($release->entry_date !== null && $release->damages_amount->isPositive()) {
+                $shape += $events(DepositKept::EVENT, $void ? VoidDepositRelease::KEPT_VOIDED : null);
+            }
+            if ($release->paid_on !== null) {
+                $shape += $events(DepositRefundPaid::EVENT, $void ? VoidDepositRelease::REFUND_VOIDED : null);
+            }
+            ksort($shape);
+            $releases[$release->id] = [$shape];
         }
 
         return [
@@ -195,7 +207,11 @@ final class FeeDocumentChecks
             ...FeeDeposit::query()->where('kind', DepositKind::Opening)->pluck('receipt_no')->all(),
         ];
         $problems = [...$problems, ...self::counted('opening document', RecordOpeningCredit::COUNTER, RecordOpeningCredit::FORMAT, $opening)];
-        $vouchers = FeeRefund::query()->whereNotNull('voucher_no')->pluck('voucher_no')->all();
+        // One RF- counter numbers the fee refunds and the deposit releases' refunds together (pilot plan B2.5).
+        $vouchers = [
+            ...FeeRefund::query()->whereNotNull('voucher_no')->pluck('voucher_no')->all(),
+            ...FeeDepositRelease::query()->whereNotNull('refund_no')->pluck('refund_no')->all(),
+        ];
 
         $problems = [...$problems, ...self::counted('refund voucher', MarkRefundPaid::COUNTER, MarkRefundPaid::FORMAT, $vouchers)];
         // The deposit counter numbers the deposits received and the payments from the deposit together (pilot plan

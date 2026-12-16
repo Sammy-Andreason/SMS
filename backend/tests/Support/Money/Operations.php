@@ -24,6 +24,7 @@ use App\Modules\Fees\Actions\GenerateDues;
 use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\Input\RecordDepositInput;
 use App\Modules\Fees\Actions\Input\RecordPaymentInput;
+use App\Modules\Fees\Actions\MarkDepositReleasePaid;
 use App\Modules\Fees\Actions\MarkRefundPaid;
 use App\Modules\Fees\Actions\ProposeConcession;
 use App\Modules\Fees\Actions\PublishSchedule;
@@ -45,6 +46,7 @@ use App\Modules\Fees\Actions\SettleAwayMonths;
 use App\Modules\Fees\Actions\SettleLeaver;
 use App\Modules\Fees\Actions\StartScheduleDraft;
 use App\Modules\Fees\Actions\VoidDeposit;
+use App\Modules\Fees\Actions\VoidDepositRelease;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Actions\VoidRefund;
 use App\Modules\Fees\Actions\WriteOffCharge;
@@ -265,6 +267,8 @@ final class Operations
                 new Operation('ask to release a deposit', RequestDepositRelease::class, 1, self::askDepositRelease(...)),
                 new Operation('approve a deposit release', ApproveDepositRelease::class, 2, self::approveDepositRelease(...)),
                 new Operation('reject a deposit release', RejectDepositRelease::class, 1, self::rejectDepositRelease(...)),
+                new Operation('pay a deposit release', MarkDepositReleasePaid::class, 2, self::payDepositRelease(...)),
+                new Operation('void a deposit release', VoidDepositRelease::class, 1, self::voidDepositRelease(...)),
             ],
             'Ledger' => [
                 new Operation('post a manual journal', PostManualJournal::class, 2, self::manualJournal(...)),
@@ -692,6 +696,59 @@ final class Operations
             app(RejectDepositRelease::class)->handle(FeeDepositRelease::query()->findOrFail($releaseId), 'Damages not yet assessed');
             $run->counts['deposit releases rejected']++;
         }, ['decision|fees.deposit.release.not_requested'], null);
+    }
+
+    /**
+     * The refund part of one of the run's approved deposit releases paid by the accountant, today (pilot plan B2.5):
+     * by transfer from the bank or in cash, under the next RF- number, P20 posted (recorded by depositReleasePaid()). A
+     * replay sends the same details and changes nothing; one voided meanwhile is a valid refusal, and so is today's
+     * month closed.
+     */
+    private static function payDepositRelease(MoneyProperty $run): ?Step
+    {
+        $approved = array_values(FeeDepositRelease::query()->whereKey(array_keys($run->depositReleases))->where('status', DepositReleaseStatus::Approved)
+            ->where('refund_amount', '>', 0)->orderBy('id')->get(['id'])->map(fn (FeeDepositRelease $release): string => $release->id)->all());
+        if ($approved === []) {
+            return null;
+        }
+        $releaseId = $run->pick($approved);
+        $cash = $run->rng->getInt(0, 2) === 0;
+        $today = CalendarDay::of(app(SchoolClock::class)->today());
+
+        return new Step('pay a deposit release', "pay deposit release {$releaseId}".($cash ? ' in cash' : ' by transfer'), function () use ($run, $releaseId, $cash, $today): void {
+            $run->signInAccountant();
+            $release = FeeDepositRelease::query()->findOrFail($releaseId);
+            app(MarkDepositReleasePaid::class)->handle($release, $cash ? RefundMethod::Cash : RefundMethod::BankTransfer, $cash ? $run->cashAccountId : $run->bankAccountId,
+                $cash ? null : 'TR-'.strtoupper(substr(str_replace('-', '', $releaseId), -10)), $today);
+            $run->depositReleasePaid($release);
+        }, ['paid_on|fees.deposit.release.period_closed', 'release|fees.deposit.release.not_approved'], $run->monthOf($today));
+    }
+
+    /**
+     * One of the run's deposit releases not yet rejected or void, voided (pilot plan B2.5, R37): one not paid by the
+     * accountant, a paid one by the principal (any day). One waiting posts nothing; one approved or paid has P20 and P21
+     * reversed (`refund_voided`, `kept_voided`) and its payment from the deposit voided (P22 and each P8 reversed, its
+     * allocations released), recorded by depositReleaseVoided(). Voided already (a replay), a fee refund holding part of
+     * its payment (R120), and today's month closed when a reversal's own month is closed too, are valid refusals.
+     */
+    private static function voidDepositRelease(MoneyProperty $run): ?Step
+    {
+        $live = array_values(FeeDepositRelease::query()->whereKey(array_keys($run->depositReleases))->whereIn('status', DepositReleaseStatus::holdingValues())
+            ->orderBy('id')->get(['id'])->map(fn (FeeDepositRelease $release): string => $release->id)->all());
+        if ($live === []) {
+            return null;
+        }
+        $releaseId = $run->pick($live);
+
+        return new Step('void a deposit release', "void deposit release {$releaseId}", function () use ($run, $releaseId): void {
+            $release = FeeDepositRelease::query()->findOrFail($releaseId);
+            $release->status === DepositReleaseStatus::Paid ? $run->signInPrincipal() : $run->signInAccountant();
+            $status = $release->status;
+            $payment = $release->fee_payment_id === null ? null : FeePayment::query()->findOrFail($release->fee_payment_id);
+            $before = $payment === null || $payment->voided_at !== null ? null : $run->beforeVoid($payment);
+            app(VoidDepositRelease::class)->handle($release, 'Entered by mistake');
+            $run->depositReleaseVoided($release, $status, $before);
+        }, [self::PERIOD_CLOSED, 'release|fees.deposit.release.void.already_voided', 'release|fees.deposit.release.void.refund_held'], null);
     }
 
     /** @return list<string> the run's deposit releases still waiting for a decision, by id */

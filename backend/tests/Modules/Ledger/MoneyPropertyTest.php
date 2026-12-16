@@ -78,6 +78,11 @@ const MONEY_REQUIRED_COUNTS = [
     'bills sent to a director' => 'bill sent to a director',
     // Pilot plan B2.2a: a security deposit carrying the journal number of a standing fee payment, as the same transfer.
     'deposits on a fee payment\'s transfer' => 'deposit on a fee payment\'s transfer',
+    // Pilot plan B2.4b (its review, F3): a release that kept damages (P21) and one that used fees (P22 and the advance
+    // it paid at once); B2.5: a paid release voided, its P20 reversed with the rest.
+    'deposit releases with damages' => 'deposit release that kept damages',
+    'deposit releases with fees' => 'deposit release that used fees',
+    'paid deposit releases voided' => 'paid deposit release voided',
     'bills posted on today' => 'bill posted on today\'s date',
     // An approved bill voided by the principal, its journal reversed; one waiting withdrawn by its maker; an opening
     // bill recorded (P12), and one voided while the switch-over month was open (E2b).
@@ -194,7 +199,12 @@ function moneySeeds(): array
     // the time before, is now half the time (ruling R125). Then seeds 1 to 180: a bill payment posted on today is
     // reached by 3 (8, 37, 49), a bill payment void reversed on today by 3 (2, 14, 158); 2, 49, 55, 91 and 147 between
     // them do every operation and count, found by an exact cover search (4, 8, 74, 106 and 160 no longer do).
-    return ['seed 2' => [2, 160], 'seed 49' => [49, 160], 'seed 55' => [55, 160], 'seed 91' => [91, 160], 'seed 147' => [147, 160]];
+    // Pilot plan B2.5 added "pay a deposit release" and "void a deposit release", and required a release that kept
+    // damages, one that used fees (B2.4b review F3) and a paid release voided, which moved every seed again: seeds 1
+    // to 180 at 160 steps, each its own test, all keep the books right (107 makes too few charges). A paid release
+    // voided is reached by 6 (40, 71, 89, 98, 145, 179), a bill payment void reversed on today by 4, a bill payment
+    // posted on today by 4; 3, 13, 42, 143 and 145 between them do every operation and count (exact cover search).
+    return ['seed 3' => [3, 160], 'seed 13' => [13, 160], 'seed 42' => [42, 160], 'seed 143' => [143, 160], 'seed 145' => [145, 160]];
 }
 
 /**

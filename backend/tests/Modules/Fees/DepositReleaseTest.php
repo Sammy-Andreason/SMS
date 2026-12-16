@@ -10,6 +10,7 @@ use App\Modules\Fees\Actions\RejectDepositRelease;
 use App\Modules\Fees\Actions\RenderReceipt;
 use App\Modules\Fees\Actions\RequestDepositRelease;
 use App\Modules\Fees\Actions\VoidDeposit;
+use App\Modules\Fees\Actions\VoidDepositRelease;
 use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\Ledger\FeesCloseChecks;
 use App\Modules\Fees\Livewire\Approvals\DepositReleases;
@@ -27,6 +28,7 @@ use App\Modules\Fees\Queries\FeeApprovals;
 use App\Modules\Fees\Queries\FeeCollections;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\Queries\Schema\DepositTriggers;
+use App\Modules\Fees\RefundMethod;
 use App\Modules\Ledger\Contracts\CloseCheckResult;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
@@ -49,6 +51,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
+use Tests\Support\DepositReleases as DepositReleaseFixtures;
 use Tests\Support\FeeConcessions;
 use Tests\Support\FeePayments;
 use Tests\Support\Money\FeeDocumentChecks;
@@ -343,7 +346,7 @@ it('refuses at the database a release that would take the student\'s deposit bel
     expectViolation(fn () => $deposit->markVoided((string) $deposit->recorded_by_user_id, 'Entered twice')->save(), DepositTriggers::HELD);
 });
 
-it('refuses at the database a change of entry_date or fee_payment_id on a release that ended at approved', function (): void {
+it('refuses at the database a change of entry_date or fee_payment_id on a release that ended at approved, and lets it be paid and voided', function (): void {
     ['school' => $school, 'student' => $student, 'principal' => $principal, 'accountant' => $accountant] = dlrSchool();
     $release = dlrApprove($school, dlrAsk($student), $principal, $accountant);
 
@@ -351,11 +354,12 @@ it('refuses at the database a change of entry_date or fee_payment_id on a releas
     expectViolation(fn () => DB::table('fee_deposit_releases')->where('id', $release->id)->update(['fee_payment_id' => null]), 'fee_deposit_releases_freeze');
     expectViolation(fn () => DB::table('fee_deposit_releases')->where('id', $release->id)->update(['reason' => 'Changed']), 'fee_deposit_releases_freeze');
     expectViolation(fn () => DB::table('fee_deposit_releases')->where('id', $release->id)->update(['status' => 'requested', 'decision' => null, 'decided_at' => null, 'decided_by_user_id' => null, 'entry_date' => null]), 'fee_deposit_releases_decided');
-    // Marking it paid (B2.5) is still open to it.
-    DB::table('fee_deposit_releases')->where('id', $release->id)->update([
-        'status' => 'paid', 'paid_on' => '2026-11-15', 'paid_at' => now(), 'method' => 'cash', 'paid_from_account_id' => FeePayments::account('1010'), 'refund_no' => 'RF-2026-000001',
-    ]);
+    // Marking it paid (B2.5) is still open to it, and then its void.
+    DepositReleaseFixtures::markPaid($release, RefundMethod::Cash);
     expect(FeeDepositRelease::query()->findOrFail($release->id)->status)->toBe(DepositReleaseStatus::Paid);
+    app(VoidDepositRelease::class)->handle($release, 'Entered by mistake');
+    expect($release->status)->toBe(DepositReleaseStatus::Void);
+    dlrTied($student);
 });
 
 it('counts a waiting release in the principal\'s inbox as "Deposit releases", never the maker\'s own', function (): void {

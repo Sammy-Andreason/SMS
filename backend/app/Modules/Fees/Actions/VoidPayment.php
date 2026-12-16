@@ -82,50 +82,84 @@ final readonly class VoidPayment
             throw new FieldError('payment', 'fees.payment.void.from_deposit');
         }
 
-        Transactions::run(function () use ($payment, $reason, $userId): void {
-            // A payment's lines never change (insert-only), so its students are read before the locks.
-            $lines = FeePaymentLine::query()->where('fee_payment_id', $payment->id)->orderBy('id')->get(['id', 'student_id']);
-            $studentIds = array_values(array_unique($lines->map(fn (FeePaymentLine $line): string => $line->student_id)->all()));
-            $lineIds = array_values($lines->map(fn (FeePaymentLine $line): string => $line->id)->all());
-            FeeEnrolmentLocks::students($studentIds);
-            FeeEnrolmentLocks::feeEnrolmentsOf($studentIds);
-            $locked = FeePayment::query()->whereKey($payment->id)->lockForUpdate()->firstOrFail();
-            if ($locked->voided_at !== null) {
-                throw new FieldError('payment', 'fees.payment.void.already_voided');
-            }
-            // A refund holding part of a line (C10b) is the family's money asked back or paid back from this payment:
-            // it is voided first (VoidRefund), so the books never refund money they no longer hold.
-            if (FeeRefund::query()->whereIn('fee_payment_line_id', $lineIds)->whereIn('status', RefundStatus::holdingValues())->exists()) {
-                throw new FieldError('payment', 'fees.payment.void.refund_held');
-            }
+        Transactions::run(fn () => $this->voidWithin($payment, $reason, $userId));
+    }
 
-            $allocations = FeeAllocation::query()->whereIn('fee_payment_line_id', $lineIds)->orderBy('id')->get();
-            $reversals = $this->reversals($locked, $allocations);
-            $releasedOn = [];
-            foreach ($reversals as $reversal) {
-                foreach ($reversal['allocations'] as $allocationId) {
-                    $releasedOn[$allocationId] = $reversal['on'];
-                }
-            }
+    /**
+     * The void itself, in the caller's transaction and with no permission check of its own (pilot plan B2.5): the
+     * locks, the refusals found under them (voided already, a refund holding part of a line), the releases, every
+     * reversal, the void columns and the audit event. handle() calls it after its own checks; VoidDepositRelease calls
+     * it for the payment from the deposit, with the release's own journals in $alsoReverse (P20, P21), so their
+     * reversals join the payment's in the one sorted pass (review I7: every month locked in date order, and only then
+     * any journal number), each under its own reversal event.
+     *
+     * @param  list<array{sourceType: string, sourceId: string, event: string, reversalEvent: string}>  $alsoReverse
+     */
+    public function voidWithin(FeePayment $payment, string $reason, string $userId, array $alsoReverse = []): void
+    {
+        // A payment's lines never change (insert-only), so its students are read before the locks.
+        $lines = FeePaymentLine::query()->where('fee_payment_id', $payment->id)->orderBy('id')->get(['id', 'student_id']);
+        $studentIds = array_values(array_unique($lines->map(fn (FeePaymentLine $line): string => $line->student_id)->all()));
+        $lineIds = array_values($lines->map(fn (FeePaymentLine $line): string => $line->id)->all());
+        FeeEnrolmentLocks::students($studentIds);
+        FeeEnrolmentLocks::feeEnrolmentsOf($studentIds);
+        $locked = FeePayment::query()->whereKey($payment->id)->lockForUpdate()->firstOrFail();
+        if ($locked->voided_at !== null) {
+            throw new FieldError('payment', 'fees.payment.void.already_voided');
+        }
+        // A refund holding part of a line (C10b) is the family's money asked back or paid back from this payment:
+        // it is voided first (VoidRefund), so the books never refund money they no longer hold.
+        if (self::refundHeld($lineIds)) {
+            throw new FieldError('payment', 'fees.payment.void.refund_held');
+        }
 
-            // In force (Outstanding::allocationsInForce, over the rows read): releasing none, and released by none.
-            $released = array_flip(array_filter($allocations->map(fn (FeeAllocation $a): ?string => $a->releases_allocation_id)->all(), is_string(...)));
-            $inForce = $allocations->filter(fn (FeeAllocation $a): bool => $a->releases_allocation_id === null && ! isset($released[$a->id]));
-            $today = CalendarDay::of($this->clock->today());
-            foreach ($inForce as $allocation) {
-                FeeAllocation::releasing($allocation, $releasedOn[$allocation->id] ?? $today, $userId);
+        $allocations = FeeAllocation::query()->whereIn('fee_payment_line_id', $lineIds)->orderBy('id')->get();
+        $reversals = $this->inOrder([...$this->reversals($locked, $allocations), ...$this->others($alsoReverse)]);
+        $releasedOn = [];
+        foreach ($reversals as $reversal) {
+            foreach ($reversal['allocations'] as $allocationId) {
+                $releasedOn[$allocationId] = $reversal['on'];
             }
+        }
 
-            foreach ($reversals as $reversal) {
-                $this->poster->reverse($reversal['journal'], $reversal['on'], $reason, self::EVENT);
-            }
+        // In force (Outstanding::allocationsInForce, over the rows read): releasing none, and released by none.
+        $released = array_flip(array_filter($allocations->map(fn (FeeAllocation $a): ?string => $a->releases_allocation_id)->all(), is_string(...)));
+        $inForce = $allocations->filter(fn (FeeAllocation $a): bool => $a->releases_allocation_id === null && ! isset($released[$a->id]));
+        $today = CalendarDay::of($this->clock->today());
+        foreach ($inForce as $allocation) {
+            FeeAllocation::releasing($allocation, $releasedOn[$allocation->id] ?? $today, $userId);
+        }
 
-            $locked->markVoided($userId, $reason)->save();
-            $this->audit->record(self::AUDIT, $locked, after: [
-                'receipt_no' => $locked->receipt_no, 'amount' => $locked->amount->chhetrum, 'released' => $inForce->count(), 'reversed' => count($reversals),
-            ], reason: $reason);
-            $payment->setRawAttributes($locked->getAttributes(), true);
-        });
+        $this->post($reversals, $reason);
+
+        $locked->markVoided($userId, $reason)->save();
+        $this->audit->record(self::AUDIT, $locked, after: [
+            'receipt_no' => $locked->receipt_no, 'amount' => $locked->amount->chhetrum, 'released' => $inForce->count(), 'reversed' => count($reversals),
+        ], reason: $reason);
+        $payment->setRawAttributes($locked->getAttributes(), true);
+    }
+
+    /**
+     * The journals of $sources reversed in the one sorted pass voidWithin() uses (months in date order, then numbers),
+     * for a caller with no payment to void (pilot plan B2.5: a release of a deposit with no fees part). In the caller's
+     * transaction, after the caller's own locks.
+     *
+     * @param  list<array{sourceType: string, sourceId: string, event: string, reversalEvent: string}>  $sources
+     */
+    public function reverseWithin(array $sources, string $reason): void
+    {
+        $this->post($this->inOrder($this->others($sources)), $reason);
+    }
+
+    /**
+     * Whether a refund not rejected or void holds part of one of $lineIds (C10b). VoidDepositRelease asks it first, to
+     * refuse in its own words.
+     *
+     * @param  list<string>  $lineIds
+     */
+    public static function refundHeld(array $lineIds): bool
+    {
+        return FeeRefund::query()->whereIn('fee_payment_line_id', $lineIds)->whereIn('status', RefundStatus::holdingValues())->exists();
     }
 
     /** fees.payment.record on the school day $payment was recorded, for one who has it; fees.payment.void otherwise. */
@@ -135,10 +169,11 @@ final readonly class VoidPayment
     }
 
     /**
-     * Every journal of the payment, each with the day its reversal lands and the allocations it made (the releases
-     * are dated with it), in the order to post them: by that day, then the original's date, then its number. The
+     * Every journal of the payment, each with its reversal event and the allocations it made (the releases are dated
+     * with its reversal); inOrder() posts them by the day each lands, then the original's date, then its number. The
      * payment's own (P6, its allocations at receipt), each later P8 of its lines and each P9 of a release made while
      * it stood; read under the locks, before the void's own releases exist, in one read per kind (SourceJournals::journals).
+     * Not yet ordered: inOrder() dates and orders them with any other journals of the void.
      *
      * A reversal lands on the original's date while its month is open, else on today (design 3.14). The landing months
      * are locked in date order, today's last (today is never before an original), before any journal number (step 7
@@ -147,7 +182,7 @@ final readonly class VoidPayment
      * is the ledger's refusal.
      *
      * @param  Collection<int, FeeAllocation>  $allocations  every allocation of the payment's lines
-     * @return list<array{journal: JournalRef, on: CarbonImmutable, allocations: list<string>}>
+     * @return list<array{journal: JournalRef, event: string, allocations: list<string>}>
      */
     private function reversals(FeePayment $payment, Collection $allocations): array
     {
@@ -156,20 +191,44 @@ final readonly class VoidPayment
         $p8 = $this->journals->journals(AdvanceApplied::SOURCE_TYPE, self::ids($applied), AdvanceApplied::EVENT);
         $p9 = $this->journals->journals(AllocationReleased::SOURCE_TYPE, self::ids($releases), AllocationReleased::EVENT);
 
-        $found = [[$this->journal(PaymentRecorded::SOURCE_TYPE, $payment->id, PaymentRecorded::EVENT), self::ids($allocations->filter(fn (FeeAllocation $a): bool => $a->at_receipt))]];
+        $found = [['journal' => $this->journal(PaymentRecorded::SOURCE_TYPE, $payment->id, PaymentRecorded::EVENT), 'event' => self::EVENT, 'allocations' => self::ids($allocations->filter(fn (FeeAllocation $a): bool => $a->at_receipt))]];
         foreach ($applied as $allocation) {
-            $found[] = [$p8[$allocation->id] ?? self::missing(AdvanceApplied::EVENT, $allocation->id), [$allocation->id]];
+            $found[] = ['journal' => $p8[$allocation->id] ?? self::missing(AdvanceApplied::EVENT, $allocation->id), 'event' => self::EVENT, 'allocations' => [$allocation->id]];
         }
         foreach ($releases as $release) {
-            $found[] = [$p9[$release->id] ?? self::missing(AllocationReleased::EVENT, $release->id), []];
+            $found[] = ['journal' => $p9[$release->id] ?? self::missing(AllocationReleased::EVENT, $release->id), 'event' => self::EVENT, 'allocations' => []];
         }
 
-        // The months are locked in the order of the days the reversals would land on (Periods::reversalDay, a plain
-        // read), so they are taken in date order; each lock then holds that day or, for a month closed meanwhile,
-        // today's (Periods::lockReversalDay, review I3), and the reversals post in the order of the days held.
+        return $found;
+    }
+
+    /**
+     * Another document's journals to reverse with the payment's, each under its own reversal event (pilot plan B2.5).
+     *
+     * @param  list<array{sourceType: string, sourceId: string, event: string, reversalEvent: string}>  $sources
+     * @return list<array{journal: JournalRef, event: string, allocations: list<string>}>
+     */
+    private function others(array $sources): array
+    {
+        return array_map(fn (array $source): array => [
+            'journal' => $this->journal($source['sourceType'], $source['sourceId'], $source['event']), 'event' => $source['reversalEvent'], 'allocations' => [],
+        ], $sources);
+    }
+
+    /**
+     * $found with the day each reversal lands, in the order to post them. The months are locked in the order of the
+     * days the reversals would land on (Periods::reversalDay, a plain read), so they are taken in date order, all of
+     * them before any journal number; each lock then holds that day or, for a month closed meanwhile, today's
+     * (Periods::lockReversalDay, review I3), and the reversals post in the order of the days held.
+     *
+     * @param  list<array{journal: JournalRef, event: string, allocations: list<string>}>  $found
+     * @return list<array{journal: JournalRef, event: string, allocations: list<string>, on: CarbonImmutable}>
+     */
+    private function inOrder(array $found): array
+    {
         $reversals = [];
-        foreach ($found as [$journal, $made]) {
-            $reversals[] = ['journal' => $journal, 'on' => $this->periods->reversalDay($journal->entryDate), 'allocations' => $made];
+        foreach ($found as $reversal) {
+            $reversals[] = [...$reversal, 'on' => $this->periods->reversalDay($reversal['journal']->entryDate)];
         }
         usort($reversals, self::byDay(...));
         foreach ($reversals as $i => $reversal) {
@@ -181,10 +240,22 @@ final readonly class VoidPayment
     }
 
     /**
+     * Each reversal posted on its day, in order.
+     *
+     * @param  list<array{journal: JournalRef, event: string, allocations: list<string>, on: CarbonImmutable}>  $reversals
+     */
+    private function post(array $reversals, string $reason): void
+    {
+        foreach ($reversals as $reversal) {
+            $this->poster->reverse($reversal['journal'], $reversal['on'], $reason, $reversal['event']);
+        }
+    }
+
+    /**
      * The order reversals post in: by the day each lands on, then the original's date, then its number.
      *
-     * @param  array{journal: JournalRef, on: CarbonImmutable, allocations: list<string>}  $a
-     * @param  array{journal: JournalRef, on: CarbonImmutable, allocations: list<string>}  $b
+     * @param  array{journal: JournalRef, event: string, allocations: list<string>, on: CarbonImmutable}  $a
+     * @param  array{journal: JournalRef, event: string, allocations: list<string>, on: CarbonImmutable}  $b
      */
     private static function byDay(array $a, array $b): int
     {

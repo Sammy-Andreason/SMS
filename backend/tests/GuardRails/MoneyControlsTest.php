@@ -174,9 +174,10 @@ it('declares a pair for the two permissions of every same-day void in the app', 
         }
     }
 
-    // Today: VoidPayment, VoidDeposit, VoidTransfer, VoidBankAdjustment, VoidBillPayment and VoidPettyCashVoucher. Exact
-    // on purpose: a new same-day void must bump these counts.
-    expect($pairs)->toHaveCount(6)
+    // Today: VoidPayment, VoidDeposit, VoidDepositRelease (a paid one; VoidDeposit's pair), VoidTransfer,
+    // VoidBankAdjustment, VoidBillPayment and VoidPettyCashVoucher. Exact on purpose: a new same-day void must bump
+    // these counts.
+    expect($pairs)->toHaveCount(7)
         ->and(array_values(array_unique(array_map(fn (array $pair): string => implode('|', $pair), $pairs))))->toHaveCount(5);
 });
 

@@ -63,6 +63,8 @@ it('shows every recipe\'s journal at the school\'s own accounts', function (): v
             // Pilot plan B2.4b: a release's part kept for damages, and its part used for fees.
             ['P21', 'A security deposit kept for damages', '1 Jun 2027: Security deposit kept for damages', 'fees.deposit_release, kept', false, ['2400 Security deposits held | the student | Nu. 2,500.00 | ', '4295 Deposits kept for damages |  |  | Nu. 2,500.00']],
             ['P22', 'A security deposit used for fees', '1 Jun 2027: Security deposit used for fees, DEP-2027-000002', 'fees.payment, recorded', false, ['2400 Security deposits held | the student | Nu. 2,000.00 | ', '2100 Fees received in advance | the student |  | Nu. 2,000.00']],
+            // Pilot plan B2.5: its refund part paid back from the bank.
+            ['P20', 'A security deposit refunded', '5 Jun 2027: Security deposit refund RF-2027-000002', 'fees.deposit_release, paid', false, ['2400 Security deposits held | the student | Nu. 8,000.00 | ', '1100 Bank of Bhutan |  |  | Nu. 8,000.00']],
         ]);
     // Every example has its explanation (a missing key would show the key itself).
     foreach ($contents['examples'] as $example) {

@@ -15,6 +15,7 @@ use App\Modules\Fees\Posting\ChargeWrittenOff;
 use App\Modules\Fees\Posting\ConcessionApplied;
 use App\Modules\Fees\Posting\DepositKept;
 use App\Modules\Fees\Posting\DepositReceived;
+use App\Modules\Fees\Posting\DepositRefundPaid;
 use App\Modules\Fees\Posting\DepositUsedForFees;
 use App\Modules\Fees\Posting\OpeningArrears;
 use App\Modules\Fees\Posting\OpeningCredit;
@@ -36,7 +37,7 @@ use LogicException;
  * read and sign off before fees go live: P1 to P10, with P2 and P7 (the opening balances) and the cancellation of an
  * opening charge (ruling C14 M2), and P24, a security deposit received (pilot plan B2.2a), and P25, one held at the
  * switch-over (B2.3), and P21 and P22, a release's part kept for damages and part used for fees (B2.4b; P21 only
- * where the school maps `fees.deposit_kept`), where the school has the `fees.deposit` mapping (one whose 2400 had lines has none until ledger:security-deposits runs; ruling R88). Each example is the real recipe's request (the Posting class itself, so the
+ * where the school maps `fees.deposit_kept`), and P20, its refund part paid (B2.5), where the school has the `fees.deposit` mapping (one whose 2400 had lines has none until ledger:security-deposits runs; ruling R88). Each example is the real recipe's request (the Posting class itself, so the
  * document cannot drift from what is posted), for a made-up student at the school's own accounts: the tuition head's
  * income and concession accounts, its first bank account, and the accounts its mappings point at. Amounts follow the
  * Nu. 14,000 monthly default. No real student or payment is read. Never stored.
@@ -119,6 +120,8 @@ final readonly class PostingExamplesPdf extends ModulePostingExamples
                     $this->example('P21', 'p21', DepositKept::request('release', self::STUDENT, Money::ngultrum(2_500), $on->addMonths(3), $this->description('p21'))),
                 ]),
                 $this->example('P22', 'p22', DepositUsedForFees::request('deposit-payment', self::STUDENT, Money::ngultrum(2_000), $on->addMonths(3), $this->description('p22'))),
+                // Pilot plan B2.5: its refund part paid back from the bank.
+                $this->example('P20', 'p20', DepositRefundPaid::request('release', self::STUDENT, $moneyId, Money::ngultrum(8_000), $on->addMonths(3)->addDays(4), $this->description('p20'))),
             ]),
         ];
     }
