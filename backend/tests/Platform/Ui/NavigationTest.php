@@ -169,3 +169,18 @@ it('places an entry with `after` right after that route under its heading, or at
         ->and(schoolRoutesWith([...$entry, 'after' => 'people.promotion'], [Role::Facilitator]))->toBe(['people.students', 'school.setup.years', 'fixture.things'])
         ->and(fn () => NavItem::fromManifest('fixture', [...$entry, 'after' => 7]))->toThrow(LogicException::class, 'whose [after] is not a route');
 });
+
+it('keeps two entries after one route in manifest order, and refuses an `after` naming no entry of its heading (review minor 9)', function (): void {
+    $entry = ['group' => 'school', 'route' => 'fixture.things', 'labelKey' => 'fixture.nav.things', 'icon' => 'list', 'permission' => 'fixture.things.view', 'after' => 'people.students'];
+    $second = [...$entry, 'route' => 'fixture.more'];
+    $navigation = fn (array ...$entries): Navigation => new Navigation(new ModuleList([...ModuleRegistry::all(), ModuleManifest::fromArray([...Fixtures::THINGS_MANIFEST, 'nav' => $entries])]));
+    ActsInSchool::as(School::factory()->create());
+
+    $items = $navigation($entry, $second)->for(new AccessContext('user', [Role::SchoolAdmin], null, [], null, new PermissionRegistry(new ModuleList([...ModuleRegistry::all(), ModuleManifest::fromArray([...Fixtures::THINGS_MANIFEST, 'nav' => [$entry, $second]])]))));
+    $school = array_values(array_map(fn (NavItem $item): string => $item->route, array_filter($items, fn (NavItem $item): bool => $item->group === 'school')));
+    expect(array_slice($school, 0, 4))->toBe(['people.students', 'fixture.things', 'fixture.more', 'people.staff']);
+
+    // A typo, or a route under another heading, is refused when the navigation is built, not shown at the end.
+    expect(fn () => $navigation([...$entry, 'after' => 'people.studnets']))->toThrow(LogicException::class, 'Nav entry [fixture.things] is to show after [people.studnets], which is no entry under its heading.')
+        ->and(fn () => $navigation([...$entry, 'after' => 'school.home']))->toThrow(LogicException::class, 'which is no entry under its heading');
+});

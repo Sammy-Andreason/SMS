@@ -160,7 +160,9 @@ it('labels every new permission, problem code, type and setting in lang/en.json'
         'leave.notice.request_decided.approved.title' => 'Leave approved',
         'leave.notice.request_decided.approved.body' => ':Type for :range (:days) was approved by :decider.',
         'leave.notice.request_decided.rejected.title' => 'Leave not approved',
-        'leave.notice.request_decided.rejected.body' => ':Type for :range (:days) was not approved by :decider. Your :type balance is unchanged.',
+        'leave.notice.request_decided.rejected.body' => ':Type for :range (:days) was not approved by :decider.',
+        'leave.notice.request_decided.rejected.unchanged' => ' Your :type balance is unchanged.',
+        'leave.notice.request_decided.rejected.lapsed' => ' Its leave year has closed, so these days have lapsed.',
         'leave.notice.request_decided.note' => ' Note: :note',
         'leave.notice.request_decided.subject' => 'Your leave request was decided',
         'people.notice.staff_contract_ending.title' => 'Contract ends soon: :name',
@@ -172,7 +174,7 @@ it('labels every new permission, problem code, type and setting in lang/en.json'
         expect($strings[$key] ?? null)->toBe($text, "{$key}");
     }
     expect(__('leave.notice.request_decided.rejected.body', ['type' => 'casual leave', 'range' => '3 to 5 March', 'days' => '3 days', 'decider' => 'Dorji']))
-        ->toBe('Casual leave for 3 to 5 March (3 days) was not approved by Dorji. Your casual leave balance is unchanged.');
+        ->toBe('Casual leave for 3 to 5 March (3 days) was not approved by Dorji.');
 });
 
 it('passes the architecture rules: leave depends on school and people only', function (): void {

@@ -30,7 +30,8 @@ trait DecidesLeave
     /**
      * ApprovalGuard first (leave.request.decide, never the request's maker), then never the staff member's own request
      * whoever submitted it (T27: the principal's own leave goes to the school admin). Every refusal is 403
-     * leave.request.not_yours_to_decide.
+     * leave.request.not_yours_to_decide; only the maker and the staff member are told their own leave is decided by
+     * someone else (L5 review m2).
      *
      * @throws Problem 403 leave.request.not_yours_to_decide
      */
@@ -38,13 +39,21 @@ trait DecidesLeave
     {
         try {
             $guard->assertMayDecide($request);
-        } catch (ApprovalRefused) {
-            throw new Problem(403, ProblemCodes::LEAVE_REQUEST_NOT_YOURS_TO_DECIDE);
+        } catch (ApprovalRefused $e) {
+            throw self::notYours($e->messageKey === ApprovalRefused::MAKER);
         }
 
         if ($access->staffId !== null && $access->staffId === $request->staff_id) {
-            throw new Problem(403, ProblemCodes::LEAVE_REQUEST_NOT_YOURS_TO_DECIDE);
+            throw self::notYours(own: true);
         }
+    }
+
+    /** The one maker of 403 not_yours_to_decide: its lang text ends in `:why`, which every refusal fills. */
+    private static function notYours(bool $own): Problem
+    {
+        return new Problem(403, ProblemCodes::LEAVE_REQUEST_NOT_YOURS_TO_DECIDE, replace: [
+            'why' => $own ? (string) __('leave.request.not_yours_to_decide.own') : '',
+        ]);
     }
 
     /**
@@ -79,9 +88,10 @@ trait DecidesLeave
 
     /**
      * Tells the staff member (inbox, push, email) how $locked was decided and by whom (their name as a user, as the
-     * app's decided_by shows it, T145), with the note when there is one.
+     * app's decided_by shows it, T145), with the note when there is one. A rejection says the balance is unchanged, or,
+     * when its leave year had closed ($lapsed), that the days lapsed (review m2).
      */
-    private static function tell(Audiences $audiences, Notifier $notifier, LeaveRequest $locked, string $deciderUserId): void
+    private static function tell(Audiences $audiences, Notifier $notifier, LeaveRequest $locked, string $deciderUserId, bool $lapsed = false): void
     {
         $to = $audiences->staff($locked->staff_id);
         if ($to === null) {
@@ -90,12 +100,16 @@ trait DecidesLeave
 
         $word = $locked->decision === ApprovalDecision::Approved ? 'approved' : 'rejected';
         $key = 'leave.notice.request_decided';
+        $type = mb_strtolower(LeaveType::query()->findOrFail($locked->leave_type_id)->name);
         $body = (string) __("{$key}.{$word}.body", [
-            'type' => mb_strtolower(LeaveType::query()->findOrFail($locked->leave_type_id)->name),
+            'type' => $type,
             'range' => LeaveDays::range($locked->from_date, $locked->to_date),
             'days' => LeaveDays::label($locked->days),
             'decider' => User::query()->findOrFail($deciderUserId)->display_name,
         ]);
+        if ($word === 'rejected') {
+            $body .= (string) __("{$key}.rejected.".($lapsed ? 'lapsed' : 'unchanged'), ['type' => $type]);
+        }
         if ($locked->decision_reason !== null) {
             $body .= (string) __("{$key}.note", ['note' => $locked->decision_reason]);
         }

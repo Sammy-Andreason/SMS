@@ -119,6 +119,12 @@ it('finds a request of this school and answers null for another school\'s id', f
         ->and($approvals->find((string) Str::uuid7()))->toBeNull()
         // The database is still usable after a bad id.
         ->and($approvals->find($request->id)?->status)->toBe('waiting');
+
+    // Without leave.request.decide it finds nothing, as waiting() and decided() list nothing (L5 review m3, T155):
+    // the reason, the balance and who else is away are the deciders' to read.
+    expect(approvalsAs($f, $f->karma)->find($request->id))->toBeNull();
+    ActsInSchool::none();
+    expect(app(LeaveApprovals::class)->find($request->id))->toBeNull();
 });
 
 it('decides through the same Actions: the taken line, today\'s mark and the staff member told, with the Action\'s refusals', function (): void {

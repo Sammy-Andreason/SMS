@@ -53,7 +53,9 @@ final readonly class OpenLeaveYear
             $joinedOn = $locked->joined_on === null ? null : CarbonImmutable::parse($locked->joined_on->toDateString());
 
             $opened = LeaveYearOpening::query()->where('staff_id', $locked->id)->where('leave_year', $year)->pluck('leave_type_id')->all();
-            $typeIds = LeaveType::query()->whereNull('archived_at')->whereNotIn('id', $opened)->orderBy('position')->orderBy('id')->pluck('id')->all();
+            // In id order, never the display order: two openings at once (Grant now beside the daily run) lock each
+            // type's version in the same order, even when a type is moved between their reads (review minor 8).
+            $typeIds = LeaveType::query()->whereNull('archived_at')->whereNotIn('id', $opened)->orderBy('id')->pluck('id')->all();
 
             foreach ($typeIds as $typeId) {
                 $type = LeaveType::query()->whereKey($typeId)->sharedLock()->first();
@@ -81,17 +83,32 @@ final readonly class OpenLeaveYear
     /**
      * Opens $year of the current school for every staff member not archived who has joined by today (a joiner is
      * opened on the day they join, T20), each in their own transaction. The daily run and Grant now (OpenLeaveYears,
-     * GrantLeaveYear).
+     * GrantLeaveYear). One person's failure does not stop the rest (review minor 7): each later failure is reported, and
+     * the first is thrown once everyone was tried, so the run still fails and the next one tries them again. A refusal
+     * (the start month changed) is everyone's, so it stops the run at once.
      */
     public function everyone(int $year): void
     {
         $today = $this->clock->today()->toDateString();
         $startMonth = $this->policies->startMonth();
+        $failed = null;
 
         Staff::query()->active()
             ->where(fn ($query) => $query->whereNull('joined_on')->orWhere('joined_on', '<=', $today))
-            ->lazyById(200)
-            ->each(fn (Staff $staff) => $this->handle($staff, $year, $startMonth));
+            ->lazyById()
+            ->each(function (Staff $staff) use ($year, $startMonth, &$failed): void {
+                try {
+                    $this->handle($staff, $year, $startMonth);
+                } catch (FieldError $refused) {
+                    throw $refused;
+                } catch (\Throwable $e) {
+                    $failed === null ? $failed = $e : report($e);
+                }
+            });
+
+        if ($failed !== null) {
+            throw $failed;
+        }
     }
 
     /** The version in force for $type in $year, FOR UPDATE (one is: the caller checked, or a year before was opened). */

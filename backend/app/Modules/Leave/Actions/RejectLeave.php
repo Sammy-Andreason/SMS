@@ -61,11 +61,12 @@ final readonly class RejectLeave
             $locked = self::lockWaiting($this->writer, $request);
             self::record($locked, ApprovalDecision::Rejected, $reason, $access->userId, $this->clock->now());
 
-            if ($this->policies->isClosedFor($locked->staff_id, $locked->leave_type_id, $locked->leave_year)) {
+            $lapsed = $this->policies->isClosedFor($locked->staff_id, $locked->leave_type_id, $locked->leave_year);
+            if ($lapsed) {
                 $this->writer->lapseRequest($locked);
             }
 
-            self::tell($this->audiences, $this->notifier, $locked, $access->userId);
+            self::tell($this->audiences, $this->notifier, $locked, $access->userId, $lapsed);
         });
     }
 }

@@ -19,13 +19,16 @@ use Illuminate\Database\Eloquent\Builder;
 final class LeaveApprovalsQuery
 {
     /**
-     * The waiting requests $access may decide, the oldest first day first.
+     * The waiting requests $access may decide, the oldest first day first: of staff members not archived (review minor
+     * 11; restored, theirs wait again).
      *
      * @return Builder<LeaveRequest>
      */
     public static function waiting(AccessContext $access): Builder
     {
-        return self::notMine($access)->where('status', LeaveRequestStatus::Waiting)->orderBy('from_date')->orderBy('id');
+        return self::notMine($access)->where('status', LeaveRequestStatus::Waiting)
+            ->whereHas('staff', fn (Builder $staff): Builder => $staff->whereNull('archived_at'))
+            ->orderBy('from_date')->orderBy('id');
     }
 
     /**

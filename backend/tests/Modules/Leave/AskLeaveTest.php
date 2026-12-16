@@ -132,7 +132,7 @@ it('refuses reversed dates, a span with no school day, a first day in a past lea
     // A first day in leave year 2026, or in 2029 (two years ahead), whatever the last day.
     foreach ([['2026-12-15', '2027-03-15'], ['2029-03-01', '2029-03-01']] as [$from, $to]) {
         expect(askRefusal($f, ['from_date' => $from, 'to_date' => $to]))
-            ->toBe([422, 'leave.request.outside_leave_year', 'Leave can be asked for this leave year or the next one only. Choose other dates.']);
+            ->toBe([422, 'leave.request.outside_leave_year', 'Leave can be asked for this leave year or the next one only, and not for days before you joined. Choose other dates.']);
     }
 
     // 367 days from Monday 15 March: too long, though maternity leave counts every day. 366 are taken to the balance.
@@ -157,7 +157,7 @@ it('refuses a first day in a leave year already closed for the type, so no appro
         'policy_version_id' => LeavePolicyVersion::query()->where('leave_type_id', $casual->id)->value('id'),
     ]));
     expect(askRefusal($f, ['from_date' => '2027-12-13', 'to_date' => '2027-12-14']))
-        ->toBe([422, 'leave.request.outside_leave_year', 'Leave can be asked for this leave year or the next one only. Choose other dates.']);
+        ->toBe([422, 'leave.request.outside_leave_year', 'Leave can be asked for this leave year or the next one only, and not for days before you joined. Choose other dates.']);
     expect($f->ask($f->karma, ['type' => LeaveSystemKey::Medical, 'from_date' => '2027-12-13', 'to_date' => '2027-12-14'])->leave_year)->toBe(2027);
     // Another staff member's casual leave of 2027 is open too.
     expect($f->ask($f->principal, ['from_date' => '2027-12-13', 'to_date' => '2027-12-14'])->leave_year)->toBe(2027);
@@ -496,4 +496,31 @@ it('shows a negative balance as 0 days left (L4 review minor 7)', function (): v
 
     expect(askRefusal($f, ['type' => LeaveSystemKey::Medical, 'from_date' => '2027-05-03', 'to_date' => '2027-05-03']))
         ->toBe([409, 'leave.request.over_balance', 'This is 1 day, but you have 0 days of medical leave left.']);
+});
+
+it('tells a type that starts next leave year apart from one that opens soon (review minor 1)', function (): void {
+    $f = LeaveAsks::school();
+    // A type added for next leave year only: the daily run never opens it this year, so no date is promised.
+    ActsInSchool::signedIn($f->school, $f->admin);
+    $study = app(SaveLeaveType::class)->handle(null, ['name' => 'Study leave', 'is_paid' => false, 'counting' => 'school_days', 'yearly_days' => '5', 'carries_forward' => false, 'effective_year' => 2028]);
+    Carbon::setTestNow('2027-03-11 00:30:00');
+    LeaveLedgers::runDaily();
+
+    expect(askRefusal($f, ['type' => $study->id]))
+        ->toBe([409, 'leave.request.year_not_open', 'This leave type starts in a later leave year.'])
+        // For a day of next year it opens on that year's first day, as for any type.
+        ->and(askRefusal($f, ['type' => $study->id, 'from_date' => '2028-02-16', 'to_date' => '2028-02-16']))
+        ->toBe([409, 'leave.request.year_not_open', 'Leave for 2028 opens on 1 Jan 2028. Ask again from then.']);
+});
+
+it('refuses a first day before the staff member joined (review minor 10)', function (): void {
+    $f = LeaveAsks::school();
+    // Karma joined on Monday 1 March, after the year began: his year is opened (with a share), but January is not his.
+    inSchool($f->school, fn () => $f->karmaStaff->forceFill(['joined_on' => '2027-03-01'])->save());
+    $refused = [422, 'leave.request.outside_leave_year', 'Leave can be asked for this leave year or the next one only, and not for days before you joined. Choose other dates.'];
+
+    expect(askRefusal($f, ['from_date' => '2027-02-26', 'to_date' => '2027-03-02']))->toBe($refused)
+        ->and(LeaveRequest::query()->count())->toBe(0);
+    // From the day he joined it is taken.
+    expect($f->ask($f->karma, ['from_date' => '2027-03-01', 'to_date' => '2027-03-02'])->days)->toBe(2.0);
 });

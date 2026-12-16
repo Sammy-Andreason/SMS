@@ -57,6 +57,12 @@ final readonly class LeavePolicies
         return LeaveYearOpening::query()->exists();
     }
 
+    /** Whether leave year $year was opened for anyone, of any type. */
+    public function isOpenedForAnyone(int $year): bool
+    {
+        return LeaveYearOpening::query()->where('leave_year', $year)->exists();
+    }
+
     /** Whether leave year $year was opened for $staffId's $typeId (OpenLeaveYear): its days are granted to them. */
     public function isOpenedFor(string $staffId, string $typeId, int $year): bool
     {
@@ -99,11 +105,16 @@ final readonly class LeavePolicies
         return $this->settings->fresh(self::START_MONTH)->int(self::START_MONTH);
     }
 
-    /** The lock holdStartMonth() shares, taken alone until this transaction ends: by SaveLeaveYearStart only. */
-    public function lockStartMonth(): void
+    /**
+     * The lock holdStartMonth() shares, taken alone until this transaction ends: by SaveLeaveYearStart only. Answers
+     * the month as committed.
+     */
+    public function lockStartMonth(): int
     {
         Transactions::requireTransaction('LeavePolicies::lockStartMonth()');
         DB::select('select pg_advisory_xact_lock(hashtext(?))', [$this->startMonthLock()]);
+
+        return $this->settings->fresh(self::START_MONTH)->int(self::START_MONTH);
     }
 
     /** The leave year today falls in, in the school's time zone. */

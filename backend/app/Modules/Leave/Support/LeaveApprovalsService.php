@@ -8,6 +8,7 @@ use App\Modules\Leave\Actions\ApproveLeave;
 use App\Modules\Leave\Actions\RejectLeave;
 use App\Modules\Leave\Contracts\LeaveApprovals;
 use App\Modules\Leave\Contracts\LeaveRequestView;
+use App\Modules\Leave\LeavePermission;
 use App\Modules\Leave\LeaveRequestStatus;
 use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\Leave\Queries\LeaveApprovalsQuery;
@@ -47,8 +48,13 @@ final readonly class LeaveApprovalsService implements LeaveApprovals
         return $access === null || $limit < 1 ? [] : $this->views(LeaveApprovalsQuery::decided($access)->limit($limit));
     }
 
+    /** Null without leave.request.decide, as the lists are empty then (L5 review m3). */
     public function find(string $requestId): ?LeaveRequestView
     {
+        if (! AccessContext::currentCan(LeavePermission::REQUEST_DECIDE)) {
+            return null;
+        }
+
         $request = self::request($requestId);
 
         return $request === null ? null : $this->view($request);

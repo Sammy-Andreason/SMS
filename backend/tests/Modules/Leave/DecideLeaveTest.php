@@ -14,6 +14,8 @@ use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\Leave\Models\StaffAttendanceDay;
 use App\Modules\Leave\StaffDaySource;
 use App\Modules\Leave\StaffDayStatus;
+use App\Modules\People\Actions\ArchiveStaff;
+use App\Modules\People\Actions\RestoreStaff;
 use App\Modules\People\Models\Staff;
 use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Approvals\ApprovalQueues;
@@ -172,7 +174,8 @@ it('refuses a facilitator and a second decision', function (): void {
     $f = LeaveAsks::school();
     $request = $f->ask($f->karma);
     $sonam = decideStaff($f, Role::Facilitator, 'sonam@example.com', 'Sonam Dema');
-    $denied = [403, 'leave.request.not_yours_to_decide', 'You cannot decide this leave. Your own leave is decided by someone else.'];
+    // Lacking the permission is not "your own leave" (L5 review m2): the short sentence only.
+    $denied = [403, 'leave.request.not_yours_to_decide', 'You cannot decide this leave.'];
 
     // A facilitator holds no leave.request.decide: not another's, not their own.
     expect(LeaveAsks::refusal(fn () => $f->approve($sonam, $request)))->toBe($denied)
@@ -243,6 +246,30 @@ it('sets today\'s mark to leave when the approved leave covers today, unless alr
     expect(StaffAttendanceDay::query()->where('staff_id', $tashiStaff->id)->exists())->toBeFalse();
 });
 
+it('marks the school\'s today, not the UTC date, late in the UTC evening (review minor 5)', function (): void {
+    // 19:00 UTC on Tuesday 9 March is 01:00 on Wednesday 10 March in Thimphu.
+    Carbon::setTestNow('2027-03-09 19:00:00');
+    $f = LeaveAsks::school();
+    $f->approve($f->principal, $f->ask($f->karma, ['from_date' => '2027-03-10', 'to_date' => '2027-03-10']));
+
+    expect(staffDay($f->karmaStaff, '2027-03-10'))->toBe([StaffDayStatus::Leave, StaffDaySource::LeaveApproval, $f->principal->id])
+        ->and(staffDay($f->karmaStaff, '2027-03-09'))->toBeNull();
+});
+
+it('overwrites an office leave mark today with the approval\'s (T159, L5 review m5)', function (): void {
+    $f = LeaveAsks::school();
+    $request = $f->ask($f->karma, ['from_date' => '2027-03-10', 'to_date' => '2027-03-10']);
+    $office = StaffAttendanceDay::factory()->create([
+        'staff_id' => $f->karmaStaff->id, 'date' => '2027-03-10', 'status' => StaffDayStatus::Leave, 'source' => StaffDaySource::Office, 'marked_by_user_id' => $f->admin->id,
+    ]);
+
+    $f->approve($f->principal, $request);
+
+    $day = StaffAttendanceDay::query()->where('staff_id', $f->karmaStaff->id)->sole();
+    expect($day->id)->toBe($office->id)
+        ->and([$day->status, $day->source, $day->marked_by_user_id, $day->checked_in_at])->toBe([StaffDayStatus::Leave, StaffDaySource::LeaveApproval, $f->principal->id, null]);
+});
+
 it('overwrites an office absent mark today with leave', function (): void {
     $f = LeaveAsks::school();
     $request = $f->ask($f->karma, ['from_date' => '2027-03-10', 'to_date' => '2027-03-10']);
@@ -272,6 +299,9 @@ it('takes a closed year\'s held-back days on approval and lapses them on rejecti
     // Decided on 3 January: the approval takes the days in 2027, the rejection lapses them there.
     $f->approve($f->principal, $earned);
     $f->reject($f->admin, $casual);
+    // The rejection says the days lapsed, not that the balance is unchanged (review m2).
+    expect(ChildLeaves::inbox($f->school, 'leave.request_decided')[1][3])
+        ->toBe("Casual leave for Thu 9 Dec to Fri 10 Dec (2 days) was not approved by {$f->admin->display_name}. Its leave year has closed, so these days have lapsed. Note: We are short of staff that week");
 
     foreach ([LeaveSystemKey::Earned, LeaveSystemKey::Casual] as $key) {
         $closed = LeaveLedgers::balance($f->karmaStaff, $key, 2027);
@@ -286,6 +316,23 @@ it('takes a closed year\'s held-back days on approval and lapses them on rejecti
     // The new year's carry-forward never counted them.
     expect(LeaveLedgers::balance($f->karmaStaff, LeaveSystemKey::Earned, 2028)->balance)->toBe(21.0)
         ->and(LeaveLedgers::balance($f->karmaStaff, LeaveSystemKey::Casual, 2028)->balance)->toBe(10.0);
+});
+
+it('holds a closed year\'s request to that year\'s held-back days, however much the new year has (L5 review m6)', function (): void {
+    Carbon::setTestNow('2027-12-01 04:00:00');
+    $f = LeaveAsks::school();
+    $earned = $f->ask($f->karma, ['type' => LeaveSystemKey::Earned, 'from_date' => '2027-12-13', 'to_date' => '2027-12-15']);
+    Carbon::setTestNow('2028-01-03 04:00:00');
+    LeaveLedgers::runDaily();
+    // 2027 holds back exactly its 3 waiting days; then one of them goes by hand, as no Action allows (2 left there).
+    ActsInSchool::signedIn($f->school, $f->admin);
+    LeaveLedgers::takeOverBalance(LeaveLedgers::waiting($f->karmaStaff, LeaveSystemKey::Earned, '2027-12-20', '2027-12-20', 1, 2027));
+    expect(LeaveLedgers::balance($f->karmaStaff, LeaveSystemKey::Earned, 2027)->balance)->toBe(2.0)
+        ->and(LeaveLedgers::balance($f->karmaStaff, LeaveSystemKey::Earned, 2028)->balance)->toBe(21.0);
+
+    expect(LeaveAsks::refusal(fn () => $f->approve($f->principal, $earned)))
+        ->toBe([409, 'leave.request.over_balance', 'This is 3 days, but Karma Dorji has 2 days of earned leave left.'])
+        ->and(LeaveLedgerLine::query()->where('leave_request_id', $earned->id)->exists())->toBeFalse();
 });
 
 it('lists who else is on leave or waiting over any of the days, not only the first', function (): void {
@@ -332,4 +379,18 @@ it('counts waiting requests for the approvals inbox, never the viewer\'s own', f
     expect($count($f->principal))->toBe(0)
         ->and($count($f->admin))->toBe(1)
         ->and(LeaveRequest::query()->where('status', LeaveRequestStatus::Waiting)->count())->toBe(1);
+
+    // Someone archived no longer waits for a decision: their request leaves the count and the lists (review minor 11),
+    // and is back once they are restored.
+    $sonam = decideStaff($f, Role::Facilitator, 'sonam@example.com', 'Sonam Dema');
+    $sonams = $f->ask($sonam, ['from_date' => '2027-03-24', 'to_date' => '2027-03-24']);
+    $sonamStaff = ActsInSchool::staffOf($f->school, 'sonam@example.com');
+    expect($count($f->admin))->toBe(2);
+    ActsInSchool::signedIn($f->school, $f->admin);
+    app(ArchiveStaff::class)->handle($sonamStaff);
+    expect($count($f->admin))->toBe(1)
+        ->and(array_map(fn ($view) => $view->id, app(LeaveApprovals::class)->waiting()))->not->toContain($sonams->id);
+    ActsInSchool::signedIn($f->school, $f->admin);
+    app(RestoreStaff::class)->handle($sonamStaff->refresh());
+    expect($count($f->admin))->toBe(2);
 });

@@ -213,3 +213,28 @@ it('counts a month for the app', function (): void {
     expect($february->json('data.counts'))->toBe(['present' => 0, 'leave' => 0, 'absent' => 0, 'not_marked' => 10])
         ->and($february->json('data.today.day'))->toBe('2027-03-10');
 });
+
+it('decides "up to today" by the school\'s date, and approved leave only on the days it covers (review minor 5)', function (): void {
+    [$school] = staffMonthSchool();
+    ActsInSchool::setupAdmin($school);
+    $pema = Staff::factory()->create(['joined_on' => '2027-02-01']);
+    LeaveLedgers::grantNow();
+    // Approved on Tuesday 9 March in the morning: Wednesday 3 to Thursday 4, and Wednesday 10 to Thursday 11. Neither
+    // covers the 9th, so no day is marked.
+    Carbon::setTestNow('2027-03-09 04:00:00');
+    $first = LeaveLedgers::approve(LeaveLedgers::waiting($pema, LeaveSystemKey::Casual, '2027-03-03', '2027-03-04', 2, 2027));
+    LeaveLedgers::approve(LeaveLedgers::waiting($pema, LeaveSystemKey::Casual, '2027-03-10', '2027-03-11', 2, 2027));
+    expect(StaffAttendanceDay::query()->where('staff_id', $pema->id)->exists())->toBeFalse();
+
+    // 19:00 UTC on the 9th is 01:00 on Wednesday 10 March in Thimphu: the 10th is today, the 11th is still to come.
+    Carbon::setTestNow('2027-03-09 19:00:00');
+    expect(dayStatuses($pema->id, '2027-03-01', '2027-03-11', all: true))->toBe([
+        '2027-03-01' => 'not_marked', '2027-03-02' => 'not_marked', '2027-03-03' => 'leave', '2027-03-04' => 'leave',
+        '2027-03-05' => null, '2027-03-06' => null, '2027-03-07' => null, '2027-03-08' => 'not_marked', '2027-03-09' => 'not_marked',
+        '2027-03-10' => 'leave', '2027-03-11' => null,
+    ]);
+    $today = app(StaffDayStatuses::class)->forDay(CarbonImmutable::parse('2027-03-10'))[$pema->id];
+    expect([$today['status'], $today['source']])->toBe(['leave', StaffDaySource::LeaveApproval])
+        ->and(app(StaffDayStatuses::class)->forDay(CarbonImmutable::parse('2027-03-03'))[$pema->id]['leave_request_id'])->toBe($first->id)
+        ->and(app(StaffDayStatuses::class)->forDay(CarbonImmutable::parse('2027-03-11'))[$pema->id]['status'])->toBeNull();
+});

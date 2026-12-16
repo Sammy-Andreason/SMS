@@ -5,11 +5,15 @@ declare(strict_types=1);
 use App\Modules\Leave\Actions\ApproveLeave;
 use App\Modules\Leave\Actions\AskLeave;
 use App\Modules\Leave\Actions\CancelLeave;
+use App\Modules\Leave\Actions\CheckIn;
 use App\Modules\Leave\Actions\GrantLeaveYear;
 use App\Modules\Leave\LeaveRequestStatus;
 use App\Modules\Leave\LeaveSystemKey;
 use App\Modules\Leave\Models\LeaveLedgerLine;
 use App\Modules\Leave\Models\LeaveRequest;
+use App\Modules\Leave\Models\StaffAttendanceDay;
+use App\Modules\Leave\StaffDaySource;
+use App\Modules\Leave\StaffDayStatus;
 use App\Modules\People\Models\Staff;
 use App\Modules\School\Models\AcademicYear;
 use App\Platform\Authorization\AccessContext;
@@ -78,7 +82,7 @@ function leaveRequestRace(Closure $race): void
         RaceConnection::close(null, fn () => null);
         if ($school instanceof School) {
             ActsInSchool::purgeAudit($school);
-            ActsInSchool::purgeFacts($school, ['leave_ledger', 'leave_year_openings', 'leave_requests', 'leave_policy_versions', 'leave_types', 'staff', 'academic_years', 'school_settings']);
+            ActsInSchool::purgeFacts($school, ['leave_ledger', 'leave_year_openings', 'leave_requests', 'leave_policy_versions', 'leave_types', 'staff_attendance_days', 'staff', 'academic_years', 'school_settings']);
         }
         $user?->delete();
         $decider?->delete();
@@ -244,5 +248,29 @@ it('waits for the request\'s own row lock in an approval and a cancel, then find
         expect($holder->output())->toBe('rejecting')
             ->and($refusal)->toBe([409, 'leave.request.not_waiting', 'This leave was already decided or cancelled.'])
             ->and($second->refresh()->status)->toBe(LeaveRequestStatus::Rejected);
+    });
+});
+
+it('waits for the staff row in a check-in while an approval marks today as leave, then checks in present (review minor 4)', function (): void {
+    leaveRequestRace(function (School $school, Staff $karma, User $decider): void {
+        // The other side approves leave covering today, as ApproveLeave's markToday does: the staff row locked, then
+        // today's day written as leave, held open.
+        $holder = RaceHolder::start('leave_check_in_race_holder', <<<'PHP'
+            $pdo->prepare('select id from staff where id = ? for update')->execute([$c['staff']]);
+            $pdo->prepare("insert into staff_attendance_days (id, school_id, staff_id, date, status, source, marked_by_user_id, created_at, updated_at) values (?, ?, ?, '2027-03-10', 'leave', 'leave_approval', ?, now(), now())")
+                ->execute([$c['id'], $c['school'], $c['staff'], $c['decider']]);
+            echo 'marked';
+            PHP, ['school' => $school->id, 'staff' => $karma->id, 'decider' => $decider->id, 'id' => (string) Str::uuid7()]);
+
+        // The check-in waits for the staff row (without it, its insert would meet the unique key as a 500), then sees
+        // the approval's mark and turns it to present (T31).
+        $started = microtime(true);
+        $day = app(CheckIn::class)->handle();
+        $waited = microtime(true) - $started;
+
+        expect($holder->output())->toBe('marked')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and([$day->status, $day->source])->toBe([StaffDayStatus::Present, StaffDaySource::CheckIn])
+            ->and(StaffAttendanceDay::query()->where('staff_id', $karma->id)->sole()->status)->toBe(StaffDayStatus::Present);
     });
 });

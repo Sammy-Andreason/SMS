@@ -50,7 +50,11 @@ it('keeps at least the scope the plan has reached', function (): void {
         // Stage 2 part 2 L1: the leave year, leave days and the starting leave types.
         ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Leave\Support')
         // Stage 2 part 2 L2: the leave ledger's writer and the yearly opening.
-        ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Leave\Ledger');
+        ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Leave\Ledger')
+        // Stage 2 part 2 Phase L fix wave (review I2): the leave Actions and queries that guard the balance, the daily
+        // opening job and the ledger line model.
+        ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Leave\Actions', 'App\Modules\Leave\Queries')
+        ->and(MutationScope::FILES)->toContain('app/Modules/Leave/Jobs/OpenLeaveYears.php', 'app/Modules/Leave/Models/LeaveLedgerLine.php');
 });
 
 it('takes in every module\'s Posting and Calculation directory, and the ledger\'s Verify', function (): void {

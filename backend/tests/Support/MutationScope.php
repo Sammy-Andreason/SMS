@@ -53,6 +53,10 @@ final class MutationScope
         'App\Modules\Leave\Support',
         // Stage 2 part 2 L2: the leave ledger's one writer and the yearly opening (grant, carry-forward, lapse).
         'App\Modules\Leave\Ledger',
+        // Stage 2 part 2 Phase L fix wave (review I2): the leave Actions, which hold every balance guard (ask, approve,
+        // reject, cancel, adjust, the year start), and the leave queries, which read the balance and the closed year.
+        'App\Modules\Leave\Actions',
+        'App\Modules\Leave\Queries',
     ];
 
     /**
@@ -83,6 +87,9 @@ final class MutationScope
         'app/Modules/People/Actions/VoidStaffDocument.php',
         'app/Modules/People/Jobs/RemindStaffEndDates.php',
         'app/Modules/People/Queries/StaffEndReminders.php',
+        // Stage 2 part 2 Phase L fix wave (review I2): when each leave year opens, and how a ledger line reads back.
+        'app/Modules/Leave/Jobs/OpenLeaveYears.php',
+        'app/Modules/Leave/Models/LeaveLedgerLine.php',
     ];
 
     /**
@@ -97,6 +104,7 @@ final class MutationScope
         'app/Platform/Notifications/Push/PushResult.php',
         // A promoted constructor with an empty body.
         'app/Platform/Http/Idempotency/ServerErrorRolledBack.php',
+        'app/Modules/Leave/Queries/LeaveBalance.php',
     ];
 
     /**

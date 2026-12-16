@@ -45,6 +45,14 @@ final readonly class Navigation
             }
         }
 
+        // An `after` names an entry under the same heading, or a typo would put the entry at its heading's end unseen.
+        foreach ($items as $item) {
+            $target = array_filter($items, fn (NavItem $other): bool => $other->route === $item->after && $other->group === $item->group);
+            if ($item->after !== null && $target === []) {
+                throw new LogicException("Nav entry [{$item->route}] is to show after [{$item->after}], which is no entry under its heading.");
+            }
+        }
+
         $this->items = $items;
         $this->support = new NavItem('platform.support', 'ui.nav.support', 'support', 'platform.support.manage', group: 'settings');
     }
@@ -86,8 +94,9 @@ final readonly class Navigation
     }
 
     /**
-     * Moves each entry with an `after` right after that route's entry under its heading, or to its heading's end when
-     * that entry is not shown; every other entry keeps its order.
+     * Moves each entry with an `after` right after that route's entry under its heading (after any placed there before
+     * it, so two keep their manifest order), or to its heading's end when that entry is not shown; every other entry
+     * keeps its order.
      *
      * @param  list<NavItem>  $items
      * @return list<NavItem>
@@ -110,7 +119,7 @@ final readonly class Navigation
             foreach ($placed as $index => $other) {
                 if ($other->group === $item->group) {
                     $last = $index;
-                    $after = $other->route === $item->after ? $index : $after;
+                    $after = $other->route === $item->after || ($after === $index - 1 && $other->after === $item->after) ? $index : $after;
                 } elseif (array_search($other->group, NavItem::GROUPS, true) < $rank) {
                     $before = $index;
                 }

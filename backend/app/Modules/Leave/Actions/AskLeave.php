@@ -48,9 +48,9 @@ use LogicException;
  *   one of another staff member's requests is 409 resource.id_conflict;
  * - then the refusals, in this order: the type unknown or archived (422 leave.type_unavailable); the last day before
  *   the first (422 leave.request.dates_reversed); the first day in a leave year before this one or more than one
- *   ahead, or in a leave year already closed for this person and type (422 leave.request.outside_leave_year,
- *   ruling T138); that leave year not opened for them and the type (409 leave.request.year_not_open); a span over
- *   366 days (422 leave.request.too_long); no school day from the first to the last, for a type that counts school
+ *   ahead, or in a leave year already closed for this person and type, or before they joined (422
+ *   leave.request.outside_leave_year, ruling T138, review minor 10); that leave year not opened for them and the
+ *   type (409 leave.request.year_not_open); a span over 366 days (422 leave.request.too_long); no school day from the first to the last, for a type that counts school
  *   days (422 leave.request.no_school_day; calendar-day leave may fall wholly in the break, T167); a half day over
  *   more than one day, or on a day that is not a school day (422 leave.request.half_day_single_day, T172); a day
  *   shared with their waiting or approved request (409 leave.request.overlaps, the exclusion constraint behind it);
@@ -177,15 +177,18 @@ final readonly class AskLeave
             throw new Problem(422, ProblemCodes::LEAVE_REQUEST_DATES_REVERSED);
         }
 
-        // 3. The leave year of the first day: this one or the next, not closed for them, opened for them; a year at most.
+        // 3. The leave year of the first day: this one or the next, not closed for them, not before they joined (review
+        //    minor 10), opened for them; a year at most.
         $startMonth = $this->policies->startMonth();
         $year = LeaveYear::containing($first, $startMonth);
         $current = LeaveYear::containing($this->clock->today(), $startMonth);
-        if ($year < $current || $year > $current + 1 || $this->policies->isClosedFor($staff->id, $type->id, $year)) {
+        $joined = $staff->joined_on?->toDateString();
+        if ($year < $current || $year > $current + 1 || $this->policies->isClosedFor($staff->id, $type->id, $year)
+            || ($joined !== null && $first->toDateString() < $joined)) {
             throw new Problem(422, ProblemCodes::LEAVE_REQUEST_OUTSIDE_LEAVE_YEAR);
         }
         if (! $this->policies->isOpenedFor($staff->id, $type->id, $year)) {
-            throw $this->notOpen($staff, $year, $startMonth);
+            throw $this->notOpen($staff, $type, $year, $startMonth);
         }
         if ((int) $first->diffInDays($last) + 1 > self::MAX_SPAN_DAYS) {
             throw new Problem(422, ProblemCodes::LEAVE_REQUEST_TOO_LONG);
@@ -253,14 +256,18 @@ final readonly class AskLeave
     }
 
     /**
-     * 409 year_not_open. Before the school's first Grant now nothing is set up; after it, the year opens on the daily
-     * run: on its first day for a year to come, else on the next run (a type added today, a joiner, the minutes on a
-     * year's first day before the 00:30 UTC run), never before the person joined.
+     * 409 year_not_open. Before the school's first Grant now nothing is set up; after it, a type with no policy in force
+     * that year starts in a later one (review minor 1), and otherwise the year opens on the daily run: on its first day
+     * for a year to come, else on the next run (a type added today, a joiner, the minutes on a year's first day before
+     * the 00:30 UTC run), never before the person joined.
      */
-    private function notOpen(Staff $staff, int $year, int $startMonth): Problem
+    private function notOpen(Staff $staff, LeaveType $type, int $year, int $startMonth): Problem
     {
         if (! $this->policies->everOpened()) {
             return self::yearNotOpen((string) __('leave.request.year_not_open.not_set_up'));
+        }
+        if ($this->policies->for($type, $year) === null) {
+            return self::yearNotOpen((string) __('leave.request.year_not_open.later_year'));
         }
 
         // The next daily run (00:30 UTC), as the school's date; compared as Y-m-d text, so no time zone counts.
