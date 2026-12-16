@@ -63,13 +63,13 @@ final readonly class StaffBoard
     {
         ActsInSchool::signedIn($this->leave->school, $this->leave->admin);
 
-        return app(MarkStaffDay::class)->handle($staff, $day === null ? CarbonImmutable::now('Asia/Thimphu')->startOfDay() : CarbonImmutable::parse($day), $status);
+        return app(MarkStaffDay::class)->handle($staff, self::day($day), $status);
     }
 
     /** The board on $day (today when null), as part 3 reads it. */
     public function on(?string $day = null): StaffTodayView
     {
-        return inSchool($this->leave->school, fn (): StaffTodayView => app(StaffToday::class)->on($day === null ? CarbonImmutable::now('Asia/Thimphu')->startOfDay() : CarbonImmutable::parse($day)));
+        return inSchool($this->leave->school, fn (): StaffTodayView => app(StaffToday::class)->on(self::day($day)));
     }
 
     /**
@@ -88,11 +88,12 @@ final readonly class StaffBoard
      */
     private static function of(array $rows): array
     {
-        $names = [];
-        foreach ($rows as $row) {
-            $names[] = $row->name;
-        }
+        return array_map(fn (StaffTodayRow $row): string => $row->name, $rows);
+    }
 
-        return $names;
+    /** $day, or today in Thimphu when null. */
+    private static function day(?string $day): CarbonImmutable
+    {
+        return $day === null ? CarbonImmutable::now('Asia/Thimphu')->startOfDay() : CarbonImmutable::parse($day);
     }
 }

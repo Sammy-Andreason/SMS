@@ -35,11 +35,11 @@ final readonly class StaffTodayHomeCard implements HomeCard
         $url = route('leave.staff_attendance', ['school' => $this->school->require()]);
         $counts = $this->staffToday->on($this->clock->today())->counts();
 
-        return [
-            ['label' => (string) __('staff_attendance.home.present'), 'count' => $counts['present'], 'url' => $url],
-            ['label' => (string) __('staff_attendance.home.on_leave'), 'count' => $counts['on_leave'], 'url' => $url],
-            ['label' => (string) __('staff_attendance.home.absent'), 'count' => $counts['absent'], 'url' => $url],
-            ['label' => (string) __('staff_attendance.home.not_marked'), 'count' => $counts['not_marked'], 'url' => $url],
-        ];
+        $items = [];
+        foreach ($counts as $key => $count) {
+            $items[] = ['label' => (string) __('staff_attendance.home.'.$key), 'count' => $count, 'url' => $url];
+        }
+
+        return $items;
     }
 }

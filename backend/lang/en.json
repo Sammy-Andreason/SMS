@@ -4819,7 +4819,7 @@
     "staff_attendance.board.day": "Day",
     "staff_attendance.board.not_marked": "Not marked yet (:count)",
     "staff_attendance.board.absent": "Absent (:count)",
-    "staff_attendance.board.on_leave": "On leave (:count)",
+    "staff_attendance.board.leave": "On leave (:count)",
     "staff_attendance.board.present": "Present (:count)",
     "staff_attendance.board.no_one": "No one",
     "staff_attendance.board.no_position": "Staff",

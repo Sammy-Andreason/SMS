@@ -32,9 +32,9 @@
                             </div>
                             @if ($mayMark)
                                 <div class="flex gap-2" role="group" aria-label="{{ __('staff_attendance.board.mark_who', ['name' => $row['name']]) }}">
-                                    <button type="button" class="ui-btn" wire:click="mark('{{ $row['id'] }}', 'present')" @if ($group['key'] === 'present') aria-pressed="true" @endif>{{ __('staff_attendance.board.mark.present') }}</button>
-                                    <button type="button" class="ui-btn" wire:click="mark('{{ $row['id'] }}', 'absent')" @if ($group['key'] === 'absent') aria-pressed="true" @endif>{{ __('staff_attendance.board.mark.absent') }}</button>
-                                    <button type="button" class="ui-btn" wire:click="mark('{{ $row['id'] }}', 'leave')" @if ($group['key'] === 'leave') aria-pressed="true" @endif>{{ __('staff_attendance.board.mark.leave') }}</button>
+                                    @foreach (['present' => __('staff_attendance.board.mark.present'), 'absent' => __('staff_attendance.board.mark.absent'), 'leave' => __('staff_attendance.board.mark.leave')] as $status => $label)
+                                        <button type="button" class="ui-btn" wire:click="mark('{{ $row['id'] }}', '{{ $status }}')" @if ($group['key'] === $status) aria-pressed="true" @endif>{{ $label }}</button>
+                                    @endforeach
                                 </div>
                             @endif
                         </li>

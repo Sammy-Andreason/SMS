@@ -71,14 +71,15 @@ class Index extends Component
         $day = $this->shownDay();
         $view = $staffToday->on($day);
         $row = fn (StaffTodayRow $row): array => ['id' => $row->staffId, 'name' => $row->name, 'note' => $this->note($row, $clock)];
+        // Each group keyed by the status its rows' buttons press (none for not marked), in the board's order (T189).
+        $lists = ['not_marked' => $view->notMarked, 'absent' => $view->absent, 'leave' => $view->onLeave, 'present' => $view->present];
+        $groups = [];
+        foreach ($lists as $key => $rows) {
+            $groups[] = ['key' => $key, 'title' => __('staff_attendance.board.'.$key, ['count' => count($rows)]), 'rows' => array_map($row, $rows)];
+        }
 
         return view('leave::livewire.staff-attendance', [
-            'groups' => [
-                ['key' => 'not_marked', 'title' => __('staff_attendance.board.not_marked', ['count' => count($view->notMarked)]), 'rows' => array_map($row, $view->notMarked)],
-                ['key' => 'absent', 'title' => __('staff_attendance.board.absent', ['count' => count($view->absent)]), 'rows' => array_map($row, $view->absent)],
-                ['key' => 'leave', 'title' => __('staff_attendance.board.on_leave', ['count' => count($view->onLeave)]), 'rows' => array_map($row, $view->onLeave)],
-                ['key' => 'present', 'title' => __('staff_attendance.board.present', ['count' => count($view->present)]), 'rows' => array_map($row, $view->present)],
-            ],
+            'groups' => $groups,
             'dayLabel' => $day->format('D j M Y'),
             'today' => $clock->today()->toDateString(),
             'mayMark' => $this->may(LeavePermission::ATTENDANCE_MARK),
