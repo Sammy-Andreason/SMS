@@ -29,11 +29,13 @@ use App\Modules\Leave\Livewire\Balances\Index as LeaveBalances;
 use App\Modules\Leave\Livewire\Balances\Staff as LeaveStaffBalances;
 use App\Modules\Leave\Livewire\Requests\Index as LeaveRequestsIndex;
 use App\Modules\Leave\Livewire\Requests\Show as LeaveRequestsShow;
+use App\Modules\Leave\Livewire\StaffAttendance\Index as StaffAttendance;
 use App\Modules\Leave\Livewire\Types\Form as LeaveTypeForm;
 use App\Modules\Leave\Livewire\Types\Index as LeaveTypes;
 use App\Modules\Leave\Models\LeaveLedgerLine;
 use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\Leave\Models\LeaveYearOpening;
+use App\Modules\Leave\Models\StaffAttendanceDay;
 use App\Modules\Ledger\Actions\ApplyChartTemplate;
 use App\Modules\Ledger\Livewire\Accounts\Form as AccountForm;
 use App\Modules\Ledger\Livewire\Accounts\Index as AccountIndex;
@@ -541,6 +543,59 @@ it('refuses the leave requests, route, mount, the dialogs and the decisions, to 
 
     expect(inSchool($a, fn (): string => $request->refresh()->status->value))->toBe('waiting')
         ->and(inSchool($a, fn (): int => LeaveLedgerLine::query()->count()))->toBe(0)
+        ->and(auditCount($a))->toBe($before);
+});
+
+it('refuses the staff attendance to every role without staff.attendance.view, and marking without staff.attendance.mark', function (): void {
+    // The staff board (Stage 2 part 2 D1) is neither a kit table nor a form: its write, mark(), needs its own
+    // permission, which the route's view permission does not give, so it is pinned here. Refused on mount without
+    // view; mark() is refused, on every request, to every role without mark, both on a page it opened itself (with
+    // view) and on one opened by the admin.
+    [$a] = twoSchools();
+    $admin = screenUser($a, Role::SchoolAdmin);
+    expect(ScreenPermissions::routePermission(StaffAttendance::class))->toBe('staff.attendance.view');
+
+    $outsiders = array_map(fn (Role $role): User => screenUser($a, $role), ScreenPermissions::rolesWithout('staff.attendance.view'));
+    expect($outsiders)->not->toBeEmpty()
+        ->and(ScreenPermissions::rolesWithout('staff.attendance.mark', has: 'staff.attendance.view'))->toBe([]);
+    // No built-in staff role sees the board without marking (support does, and is walked too), so marking is also
+    // probed with a custom role that only sees it.
+    $email = 'board-viewer@example.com';
+    $staff = inSchool($a, function () use ($email): StaffRecord {
+        $role = SchoolRole::factory()->create(['name' => 'Board viewer']);
+        SchoolRolePermission::factory()->create(['role_id' => $role->id, 'permission' => 'staff.attendance.view', 'granted' => true]);
+        $staff = StaffRecord::factory()->create(['email' => $email]);
+        StaffRole::factory()->forRole($role)->create(['staff_id' => $staff->id]);
+
+        return $staff;
+    });
+    $viewers = [app(IdentityBinder::class)->onVerified(Identifier::parse($email) ?? throw new LogicException('Not an email.'))];
+    ActsInSchool::none();
+    $viewers[] = ActsInSchool::asSupport($a);
+    ActsInSchool::none();
+    $before = auditCount($a);
+
+    foreach ($outsiders as $outsider) {
+        ActsInSchool::signedIn($a, $outsider);
+        Livewire::test(StaffAttendance::class)->assertForbidden();
+        ActsInSchool::none();
+    }
+
+    foreach ([...$outsiders, ...$viewers] as $user) {
+        ActsInSchool::signedIn($a, $admin);
+        $page = Livewire::test(StaffAttendance::class)->assertOk();
+        ActsInSchool::signedIn($a, $user);
+        $page->call('mark', $staff->id, 'present')->assertForbidden();
+        ActsInSchool::none();
+    }
+
+    foreach ($viewers as $viewer) {
+        ActsInSchool::signedIn($a, $viewer);
+        Livewire::test(StaffAttendance::class)->assertOk()->call('mark', $staff->id, 'absent')->assertForbidden();
+        ActsInSchool::none();
+    }
+
+    expect(inSchool($a, fn (): int => StaffAttendanceDay::query()->count()))->toBe(0)
         ->and(auditCount($a))->toBe($before);
 });
 

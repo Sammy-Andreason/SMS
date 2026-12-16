@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Leave\Livewire\Balances;
 use App\Modules\Leave\Livewire\Requests;
+use App\Modules\Leave\Livewire\StaffAttendance;
 use App\Modules\Leave\Livewire\Types;
 use Illuminate\Support\Facades\Route;
 
@@ -29,3 +30,6 @@ Route::prefix('leave')->name('leave.')->middleware('can:leave.request.decide')->
     Route::livewire('/requests', Requests\Index::class)->name('approvals');
     Route::livewire('/requests/{request}', Requests\Show::class)->name('requests.show');
 });
+
+// The staff board on a day, and the office's marks (D1). The home card "Staff today" links here.
+Route::livewire('/staff-attendance', StaffAttendance\Index::class)->middleware('can:staff.attendance.view')->name('leave.staff_attendance');

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Leave\Approvals\LeaveRequestsQueue;
 use App\Modules\Leave\LeavePermission as P;
 use App\Modules\Leave\LeaveServiceProvider;
+use App\Modules\Leave\Support\StaffTodayHomeCard;
 
 // Leave (Stage 2 part 2): staff leave types and balances, leave requests and their decision, and the staff member's
 // days (check-in and the office's marks, T1). A feature module with no switch, so always on and never on the school
@@ -48,10 +49,14 @@ return [
         // when a school is created (T50).
         // Every staff member's leave balances (L2), shown after People's Staff (ruling T173).
         ['group' => 'school', 'after' => 'people.staff', 'route' => 'leave.balances', 'labelKey' => 'leave.nav.balances', 'icon' => 'users', 'permission' => P::BALANCE_VIEW_ALL, 'active' => ['leave.balances', 'leave.staff']],
+        // The staff board on a day and the office's marks (D1), after the leave balances.
+        ['group' => 'school', 'after' => 'leave.balances', 'route' => 'leave.staff_attendance', 'labelKey' => 'leave.nav.staff_attendance', 'icon' => 'users', 'permission' => P::ATTENDANCE_VIEW],
         ['group' => 'settings', 'route' => 'leave.types', 'labelKey' => 'leave.nav.types', 'icon' => 'list', 'permission' => P::TYPES_MANAGE, 'active' => ['leave.types', 'leave.types.*']],
     ],
     // The approvals inbox counts the leave requests waiting for the signed-in user's decision (L5, N11).
     'approvals' => [LeaveRequestsQueue::class],
+    // "Staff today" on the school home: present, on leave, absent and not marked yet (D1).
+    'homeCards' => [StaffTodayHomeCard::class],
     'settings' => [
         // The month the leave year starts on the first of (T17). Changed only through SaveLeaveYearStart (L1), which
         // refuses once a year is opened.
