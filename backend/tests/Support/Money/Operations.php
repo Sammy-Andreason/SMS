@@ -742,7 +742,9 @@ final class Operations
 
         return new Step('void a deposit release', "void deposit release {$releaseId}", function () use ($run, $releaseId): void {
             $release = FeeDepositRelease::query()->findOrFail($releaseId);
-            $release->status === DepositReleaseStatus::Paid ? $run->signInPrincipal() : $run->signInAccountant();
+            // A waiting release is the accountant's to withdraw; an approved or paid one the principal's, on any day
+            // (B2.5 review F1: the accountant only on the day it was decided or paid).
+            $release->status === DepositReleaseStatus::Requested ? $run->signInAccountant() : $run->signInPrincipal();
             $status = $release->status;
             $payment = $release->fee_payment_id === null ? null : FeePayment::query()->findOrFail($release->fee_payment_id);
             $before = $payment === null || $payment->voided_at !== null ? null : $run->beforeVoid($payment);

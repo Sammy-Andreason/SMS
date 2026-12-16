@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Actions\ApproveDepositRelease;
 use App\Modules\Fees\Actions\RejectDepositRelease;
 use App\Modules\Fees\Actions\ReleaseAllocation;
 use App\Modules\Fees\Actions\VoidDepositRelease;
@@ -139,19 +140,16 @@ it('lets the accountant void a paid release on the day it was marked paid, and o
     DepositReleases::assertTied($student);
 });
 
-it('lets the accountant void a release that is approved and not yet paid', function (): void {
+it('lets the accountant void an approved, unpaid release on the day it was decided, and only the principal after (B2.5 review F1, ruling C-8)', function (): void {
     ['school' => $school, 'student' => $student, 'principal' => $principal, 'accountant' => $accountant] = DepositReleases::school();
     $release = DepositReleases::approved($school, $student, $principal, $accountant);
-    // Read before it was approved: the void decides who may from the row as it is under the lock.
-    $stale = FeeDepositRelease::query()->findOrFail($release->id);
 
-    Carbon::setTestNow('2026-11-20 10:00:00');
-    // The principal does not ask for or withdraw releases.
+    // The day it was decided: the accountant may (as a paid release's same-day rule, D20, the principal may too).
+    expect(app(VoidDepositRelease::class)->allows($release))->toBeTrue();
     ActsInSchool::signedIn($school, $principal);
-    expect(app(VoidDepositRelease::class)->allows($release))->toBeFalse()
-        ->and(fn () => vdrVoid($release))->toThrow(AuthorizationException::class);
+    expect(app(VoidDepositRelease::class)->allows($release))->toBeTrue();
     ActsInSchool::signedIn($school, $accountant);
-    vdrVoid($stale);
+    vdrVoid($release);
 
     expect($release->refresh()->status)->toBe(DepositReleaseStatus::Void)
         ->and($release->refund_no)->toBeNull()
@@ -159,6 +157,27 @@ it('lets the accountant void a release that is approved and not yet paid', funct
         ->and(FeePayment::query()->findOrFail($release->fee_payment_id)->voided_at)->not->toBeNull()
         ->and(DepositsHeld::perStudent()[$student]->format())->toBe('Nu. 12,500.00')
         ->and(Outstanding::perStudent()[$student]->format())->toBe('Nu. 12,500.00');
+    DepositReleases::assertTied($student);
+});
+
+it('refuses the accountant an approved, unpaid release the day after it was decided, from a stale copy too, and lets the principal void it (B2.5 review F1)', function (): void {
+    ['school' => $school, 'student' => $student, 'principal' => $principal, 'accountant' => $accountant] = DepositReleases::school();
+    // Read while it waited: the void decides who may from the row as it is under the lock.
+    $stale = DepositReleases::ask($student);
+    $release = FeeConcessions::decideAs($school, $principal, $accountant, fn (): FeeDepositRelease => app(ApproveDepositRelease::class)->handle(FeeDepositRelease::query()->findOrFail($stale->id)));
+
+    Carbon::setTestNow('2026-11-16 10:00:00');
+    expect(app(VoidDepositRelease::class)->allows($release))->toBeFalse()
+        ->and(fn () => vdrVoid($release))->toThrow(AuthorizationException::class)
+        ->and(fn () => vdrVoid($stale))->toThrow(AuthorizationException::class)
+        ->and($release->refresh()->status)->toBe(DepositReleaseStatus::Approved);
+
+    ActsInSchool::signedIn($school, $principal);
+    expect(app(VoidDepositRelease::class)->allows($release))->toBeTrue();
+    vdrVoid($release);
+
+    expect([$release->status, $release->voided_by_user_id])->toBe([DepositReleaseStatus::Void, $principal->id])
+        ->and(DepositsHeld::perStudent()[$student]->format())->toBe('Nu. 12,500.00');
     DepositReleases::assertTied($student);
 });
 

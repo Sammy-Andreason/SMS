@@ -35,10 +35,11 @@ use LogicException;
  * payment from the deposit is never rendered (it has none, R112). Auditable writes `fees.deposit_release.voided`
  * with the reason. The student holds what the release had taken again.
  *
- * Who (allows(), plan ruling R37): a release not yet paid (waiting, or approved) is voided with fees.deposit.record
- * (the accountant, who asks for releases); a paid one as a fee payment is (D20): fees.deposit.record on the school day
- * it was marked paid (`paid_at`), fees.deposit.approve (the principal) after it. The permission is asked again of the
- * row under its lock, since a release marked paid meanwhile is the principal's once that day has passed.
+ * Who (allows(), plan ruling R37, tightened by ruling C-8): a waiting release is withdrawn with fees.deposit.record
+ * (the accountant, who asks for releases); an approved one as a fee payment is voided (D20), on the day it was decided:
+ * fees.deposit.record on that school day, fees.deposit.approve (the principal) after it; a paid one the same on the day
+ * it was marked paid (`paid_at`). The permission is asked again of the row under its lock, since a release approved or
+ * marked paid meanwhile is the principal's once that day has passed.
  *
  * Refused: a blank reason (`reason`, `fees.deposit.release.void.reason_required`); under the lock, a release voided
  * already (`release`, `fees.deposit.release.void.already_voided`), a rejected one, which holds nothing (`release`,
@@ -122,15 +123,19 @@ final readonly class VoidDepositRelease
     }
 
     /**
-     * fees.deposit.record while it is not paid; once paid, fees.deposit.record on the school day it was marked paid,
-     * for one who has it, and fees.deposit.approve otherwise (D20).
+     * fees.deposit.record while it waits; once approved, the same-day rule (D20) on the day it was decided, and once
+     * paid on the day it was marked paid (`paid_at`): fees.deposit.record on that school day, for one who has it, and
+     * fees.deposit.approve otherwise (B2.5 review F1, ruling C-8: what the principal approved is undone after its day
+     * only by an approver).
      */
     private function permissionFor(FeeDepositRelease $release): string
     {
-        if ($release->status !== DepositReleaseStatus::Paid) {
-            return FeesPermission::DEPOSIT_RECORD;
-        }
+        $since = match ($release->status) {
+            DepositReleaseStatus::Paid => $release->paid_at ?? throw new LogicException('A paid release has the time it was marked paid.'),
+            DepositReleaseStatus::Approved => $release->decided_at ?? throw new LogicException('An approved release has the time it was decided.'),
+            default => null,
+        };
 
-        return $this->sameDay->permission($release->paid_at ?? throw new LogicException('A paid release has the time it was marked paid.'), FeesPermission::DEPOSIT_RECORD, FeesPermission::DEPOSIT_APPROVE);
+        return $since === null ? FeesPermission::DEPOSIT_RECORD : $this->sameDay->permission($since, FeesPermission::DEPOSIT_RECORD, FeesPermission::DEPOSIT_APPROVE);
     }
 }

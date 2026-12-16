@@ -50,6 +50,31 @@ final class DepositTriggers
         Triggers::install('fee_deposits', self::HELD, 'after update', $body);
     }
 
+    /** The trigger that keeps a void release from being marked paid after it was voided (B2.5 review F2a). */
+    public const string PAID_AFTER_VOID = 'fee_deposit_releases_paid_after_void';
+
+    /**
+     * A release voided before it was ever paid is never paid afterwards: on a row already void, the six paid columns
+     * (which the freeze lets be set once, and `paid_as_marked` lets stand on a void row, paid before it was voided)
+     * cannot be written. MarkDepositReleasePaid refuses first (`not_approved`); this is the backstop.
+     */
+    public static function createPaidAfterVoidCheck(): void
+    {
+        $columns = ['paid_on', 'paid_at', 'method', 'paid_from_account_id', 'reference', 'refund_no'];
+        $new = implode(', ', array_map(fn (string $column): string => "new.{$column}", $columns));
+        $old = implode(', ', array_map(fn (string $column): string => "old.{$column}", $columns));
+
+        Triggers::install('fee_deposit_releases', self::PAID_AFTER_VOID, 'before update', 'begin
+                '.Triggers::checks([["old.voided_at is not null and ({$new}) is distinct from ({$old})", self::PAID_AFTER_VOID.': a void release of a security deposit is never marked paid']]).'
+                return new;
+            end');
+    }
+
+    public static function dropPaidAfterVoidCheck(): void
+    {
+        Triggers::drop('fee_deposit_releases', self::PAID_AFTER_VOID);
+    }
+
     /** Removes the check from fee_deposits (the releases' migration's down(); the releases' table takes its own). */
     public static function dropHeldCheck(): void
     {

@@ -466,3 +466,43 @@ it('refuses at the database any change of a rejected release (B2.4b review F4)',
     expectViolation(fn () => DB::table('fee_deposit_releases')->where('id', $release->id)->update(['fee_payment_id' => FeePayment::query()->value('id')]), 'fee_deposit_releases_freeze');
     expect($release->refresh()->reason)->toBe('The student has left');
 });
+
+it('refuses at the database the paid columns on a release voided before it was ever paid (B2.5 review F2a)', function (): void {
+    ['school' => $school, 'student' => $student, 'principal' => $principal, 'accountant' => $accountant] = dlrSchool();
+    $release = dlrApprove($school, dlrAsk($student), $principal, $accountant);
+    app(VoidDepositRelease::class)->handle($release, 'Entered by mistake');
+
+    expectViolation(fn () => DB::table('fee_deposit_releases')->where('id', $release->id)->update([
+        'paid_on' => '2026-11-15', 'paid_at' => now(), 'method' => 'cash', 'paid_from_account_id' => FeePayments::account('1010'), 'refund_no' => 'RF-2026-000999',
+    ]), DepositTriggers::PAID_AFTER_VOID);
+    expect($release->refresh()->paid_on)->toBeNull();
+    dlrTied($student);
+});
+
+it('refuses at the database a void release made approved or paid again, a rejected one voided and a paid one rejected (B2.5 review F2b)', function (): void {
+    ['school' => $school, 'student' => $student, 'principal' => $principal, 'accountant' => $accountant] = dlrSchool();
+    $void = dlrApprove($school, dlrAsk($student, 1_000, 0, 0), $principal, $accountant);
+    app(VoidDepositRelease::class)->handle($void, 'Entered by mistake');
+    $rejected = dlrAsk($student, 1_000, 0, 0);
+    FeeConcessions::decideAs($school, $principal, $accountant, fn () => app(RejectDepositRelease::class)->handle($rejected, 'Not assessed'));
+    $paid = dlrApprove($school, dlrAsk($student, 1_000, 0, 0), $principal, $accountant);
+    DepositReleaseFixtures::markPaid($paid, RefundMethod::Cash);
+    $update = fn (FeeDepositRelease $release, array $values): Closure => fn () => DB::table('fee_deposit_releases')->where('id', $release->id)->update(array_filter($values, is_string(...), ARRAY_FILTER_USE_KEY));
+
+    expectViolation($update($void, ['status' => 'approved']), 'fee_deposit_releases_void_complete');
+    expectViolation($update($void, ['status' => 'paid']), 'fee_deposit_releases_paid_as_marked');
+    expectViolation($update($rejected, ['status' => 'void', 'voided_at' => now(), 'voided_by_user_id' => $accountant->id, 'void_reason' => 'Changed']), 'fee_deposit_releases_status_as_decided');
+    expectViolation($update($paid, ['status' => 'rejected']), 'fee_deposit_releases_paid_as_marked');
+    expect([$void->refresh()->status, $rejected->refresh()->status, $paid->refresh()->status])->toBe([DepositReleaseStatus::Void, DepositReleaseStatus::Rejected, DepositReleaseStatus::Paid]);
+});
+
+it('approves a fees part exactly equal to what the student owes now (B2.5 review F2c)', function (): void {
+    ['school' => $school, 'student' => $student, 'principal' => $principal, 'accountant' => $accountant] = dlrSchool();
+    // Nu. 12,500 of March open, and Nu. 500 held in advance: Nu. 12,000 owed now, asked and approved to the chhetrum.
+    FeePayments::record([new PaymentLineInput($student, Money::ngultrum(500), [])], ref: 'MB-1002');
+    $release = dlrApprove($school, dlrAsk($student, 0, 0, 12_000), $principal, $accountant);
+
+    expect($release->status)->toBe(DepositReleaseStatus::Approved)
+        ->and((Outstanding::perStudent()[$student] ?? Money::zero())->format())->toBe('Nu. 0.00');
+    dlrTied($student);
+});
