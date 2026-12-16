@@ -242,6 +242,19 @@ it('refuses a receipt naming a child the parent is not linked to, and gives it t
     cfaGet('deki@example.com', cfaPath($a, $pema, "/payments/{$karmaOnly->id}/receipt"))->assertNotFound()->assertJsonPath('code', 'resource.not_found');
 });
 
+it('refuses a receipt naming a child whose link to the parent has ended', function (): void {
+    // P9's other case (review minor 7): Tandin was Pema's parent too, but that link ended; Dawa's is current.
+    ['a' => $a, 'pema' => $pema, 'dawa' => $dawa] = cfaSchool();
+    $shared = FeePayments::record([[$dawa->id, 4_000], [$pema->id, 14_000]], on: '2026-11-12', ref: 'MB-4010');
+
+    $tandin = cfaGet('tandin@example.com', cfaPath($a, $dawa, '/payments'))->assertOk();
+    expect($tandin->json('data.0'))->toMatchArray([
+        'payment_id' => $shared->id, 'amount' => '4000.00', 'payment_amount' => '4000.00', 'covers_other_children' => true, 'receipt_available' => false,
+    ]);
+    cfaGet('tandin@example.com', cfaPath($a, $dawa, "/payments/{$shared->id}/receipt"))
+        ->assertStatus(409)->assertJsonPath('code', 'fees.receipt_shared');
+});
+
 it('renders and stores a receipt that was not stored yet, then links it', function (): void {
     ['a' => $a, 'pema' => $pema] = cfaSchool();
     $payment = FeePayments::record([[$pema->id, 14_000]], on: '2026-11-12', ref: 'MB-4009');

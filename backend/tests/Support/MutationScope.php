@@ -100,6 +100,21 @@ final class MutationScope
         'app/Modules/Fees/Actions/ConfirmPaymentClaim.php',
         'app/Modules/Fees/Actions/RejectPaymentClaim.php',
         'app/Modules/Fees/Support/ClaimCheck.php',
+        // Phase F fix wave (review minors 3 and 4): the rest of the claim Actions, the journal number rule, and the two
+        // rules of what a parent may see of another family (the shared receipt, the child guard).
+        'app/Modules/Fees/Actions/SendPaymentClaim.php',
+        'app/Modules/Fees/Actions/SaveClaimAccounts.php',
+        'app/Modules/Fees/Queries/ClaimJournal.php',
+        'app/Modules/Fees/Queries/ChildFees.php',
+        'app/Modules/Fees/Http/Api/V1/ChildGuard.php',
+        'app/Modules/Fees/Support/ClaimsHomeCard.php',
+        // Phase F fix wave: the overdue reminders, who is in arrears, who is told, and what they read.
+        'app/Modules/Fees/Actions/SaveReminderSettings.php',
+        'app/Modules/Fees/Actions/SendFeeReminders.php',
+        'app/Modules/Fees/Queries/StudentsInArrears.php',
+        'app/Modules/Fees/Support/ReminderRecipient.php',
+        'app/Modules/Fees/Support/ReminderSettings.php',
+        'app/Modules/Fees/Support/ReminderText.php',
     ];
 
     /**

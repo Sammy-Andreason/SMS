@@ -101,6 +101,9 @@ it('refuses an unsigned or altered link, and a parent', function (): void {
     $url = downloadLink($a, $file);
 
     http()->actingAs($staff)->get("/s/{$a->slug}/files/{$file->id}")->assertForbidden();
+    // The signature is checked before the file is looked up (P50; Phase F review minor 10): an unsigned link to a file
+    // id that does not exist is refused, not not found, so a guess learns nothing of which ids exist.
+    http()->actingAs($staff)->get("/s/{$a->slug}/files/0190a5f0-0000-7000-8000-000000000000")->assertForbidden();
     http()->actingAs($staff)->get(str_replace('expires=', 'expires=9', $url))->assertForbidden();
     http()->actingAs(ActsInSchool::userWithRole($a, Role::Parent))->get($url)->assertForbidden();
 });

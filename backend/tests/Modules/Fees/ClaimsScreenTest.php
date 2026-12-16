@@ -160,6 +160,20 @@ it('signs the screenshot link when it is opened, so a queue left open still open
     Livewire::test(Index::class)->call('openScreenshot', $theirs)->assertNotFound();
 });
 
+it('refuses open and the screenshot link to someone whose fees.claim.verify went after the page was drawn', function (): void {
+    // Review minor 6: each asks in the method itself, as confirm, reject and saveAccounts do, so moving boot()'s check
+    // to mount() would still refuse them.
+    ['pema' => $pema] = csqSchool();
+    $claim = csqClaim($pema);
+    $clerk = User::factory()->create();
+    foreach (['open', 'openScreenshot'] as $method) {
+        csqAs($clerk, ['fees.claim.verify']);
+        $screen = Livewire::test(Index::class)->assertOk();
+        csqAs($clerk, []);
+        $screen->call($method, $claim->id)->assertForbidden();
+    }
+});
+
 it('confirms a claim into the default account and shows the receipt', function (): void {
     ['pema' => $pema] = csqSchool();
     SchoolSetting::query()->create(['key' => 'fees.claims.mbob_account', 'value' => FeePayments::account('1100')]);
@@ -323,6 +337,23 @@ it('rejects with a reason and moves the claim to the rejected tab', function ():
 
     expect($claim->fresh()?->status)->toBe(ClaimStatus::Rejected)
         ->and(FeePayment::query()->count())->toBe(0);
+});
+
+it('closes the panel, keeping the message, when another clerk checked the claim meanwhile', function (): void {
+    // Review minor 9: Confirm and Reject are not offered again on a claim that is no longer waiting.
+    ['pema' => $pema, 'dawa' => $dawa] = csqSchool();
+    foreach (['confirm' => csqClaim($pema), 'reject' => csqClaim($dawa, 'Karma Wangmo')] as $action => $claim) {
+        $screen = Livewire::test(Index::class)->call('open', $claim->id)->set('account', FeePayments::account('1100'))->set('reason', 'Not on the statement');
+        $claim->forceFill(['status' => ClaimStatus::Rejected, 'reject_reason' => 'Checked by another clerk', 'checked_at' => now(), 'checked_by_user_id' => User::factory()->create()->id])->save();
+
+        $screen->call($action)
+            ->assertSet('openId', null)
+            ->assertSee(__('fees.claim.not_waiting'))
+            ->assertDontSeeHtml('wire:click="confirm"')
+            ->assertDontSeeHtml('wire:click="reject"');
+        expect($claim->fresh()?->reject_reason)->toBe('Checked by another clerk');
+    }
+    expect(FeePayment::query()->count())->toBe(0);
 });
 
 it('hides Confirm from a holder of fees.claim.verify without fees.payment.record', function (): void {

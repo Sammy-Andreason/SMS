@@ -111,6 +111,8 @@ class Index extends Component
     /** Opens waiting claim $claimId in the panel: its account preset, no reason, nothing offered yet. */
     public function open(string $claimId): void
     {
+        // Asked here too, not only in boot() (review minor 6): a mounted page must not outlive the grant.
+        $this->requirePermission(FeesPermission::CLAIM_VERIFY);
         $claim = Str::isUuid($claimId) ? FeePaymentClaim::query()->where('status', ClaimStatus::Waiting)->find($claimId) : null;
         abort_if($claim === null, 404);
 
@@ -126,6 +128,7 @@ class Index extends Component
      */
     public function openScreenshot(string $claimId): void
     {
+        $this->requirePermission(FeesPermission::CLAIM_VERIFY);
         $claim = Str::isUuid($claimId) ? FeePaymentClaim::query()->with('screenshot')->find($claimId) : null;
         abort_if($claim === null, 404);
 
@@ -159,6 +162,7 @@ class Index extends Component
         if ($payment === null) {
             // Only a closed month the paid date is in is answered by posting on today's date (D19), as on the form.
             $this->offerPostOnTodayAfter(RecordPayment::PERIOD_CLOSED);
+            $this->closeIfChecked();
 
             return;
         }
@@ -181,7 +185,10 @@ class Index extends Component
         if ($this->attempt(fn () => app(RejectPaymentClaim::class)->handle($claim, $this->reason))) {
             $this->closeAndForgetReceipt();
             $this->showSaved(__('fees.claims.rejected'));
+
+            return;
         }
+        $this->closeIfChecked();
     }
 
     public function saveAccounts(): void
@@ -236,6 +243,18 @@ class Index extends Component
     private function keepKnownTab(): void
     {
         $this->tab = in_array($this->tab, self::TABS, true) ? $this->tab : 'waiting';
+    }
+
+    /**
+     * After a refusal: when another clerk checked the claim meanwhile (`fees.claim.not_waiting`), the panel closes, so
+     * Confirm and Reject are not offered on it again (review minor 9). The message stays, shown above the tabs.
+     */
+    private function closeIfChecked(): void
+    {
+        if ($this->refusedKey === 'fees.claim.not_waiting') {
+            $this->reset('openId', 'account', 'reason');
+            $this->clearPostOnToday();
+        }
     }
 
     /** The panel closed, and Print receipt for the last confirm gone with it (P92). */
