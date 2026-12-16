@@ -20,6 +20,7 @@ use App\Modules\Fees\Reports\ReceiptRegister;
 use App\Modules\Fees\Reports\SecurityDepositsHeld;
 use App\Modules\Fees\Reports\VoidedReceipts;
 use App\Modules\Fees\Support\AttentionHomeCard;
+use App\Modules\Fees\Support\DefaultPlanGuard;
 use App\Modules\Fees\Support\FeesReady;
 use App\Modules\Fees\Support\FeesSourceLink;
 use App\Modules\Fees\Support\ReminderSettings;
@@ -139,6 +140,8 @@ return [
         'fees.reminders.send_at' => ['type' => 'string', 'default' => '10:00', 'rules' => ['regex:'.ReminderSettings::SEND_AT_PATTERN], 'permission' => $reminders],
         'fees.reminders.template' => ['type' => 'string', 'default' => ReminderText::DEFAULT, 'rules' => ['required', 'max:'.ReminderSettings::MAX_TEMPLATE], 'permission' => $reminders],
     ],
+    // The default plan is never one a running year's calendar cannot bill (F1.2 review F1).
+    'settingGuards' => [DefaultPlanGuard::class],
     // The overdue reminder (design 9.2): by SMS for now; push joins in Stage 2 as another channel.
     'notifications' => [
         'fees.overdue_reminder' => ['channels' => ['sms']],

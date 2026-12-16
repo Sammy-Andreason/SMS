@@ -23,6 +23,7 @@ use App\Platform\Authorization\Role;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\Models\User;
 use App\Platform\Settings\Actions\SaveSetting;
+use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
@@ -217,7 +218,10 @@ it('refuses SetPlanForMany for the whole batch, naming the first student whose y
 
 it('refuses making a fee enrolment on a default plan the year has no rows for', function (): void {
     ['year' => $year, 'section' => $section, 'pema' => $pema] = apcOldYear();
-    app(SaveSetting::class)->handle('fees.default_plan', 'quarterly');
+    // No save can store it now (DefaultPlanGuard, F1.2 review F1): a default stored before the guard, written to its row.
+    expect(apcRefused(fn () => app(SaveSetting::class)->handle('fees.default_plan', 'quarterly')))->toStartWith('fees.default_plan|fees.setup.default_plan_not_in_calendar');
+    SchoolSetting::query()->create(['key' => 'fees.default_plan', 'value' => 'quarterly']);
+    app(Settings::class)->forget();
     $karma = FeeEnrolments::enrol($section, 'Karma');
     $refusal = 'plan|fees.enrolment.plan_not_in_calendar: The 2026 fee calendar has no quarterly instalments. Add the plan on the Calendar screen first.';
 

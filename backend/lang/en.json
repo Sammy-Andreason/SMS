@@ -2006,6 +2006,7 @@
     "fees.months_range": ":from to :to",
     "fees.setup.month_after_period_for": ":name: that month is after their billing period.",
     "fees.setup.month_charged_for": ":name: that month is already charged, so the plan can change only from a month not yet charged.",
+    "fees.setup.default_plan_not_in_calendar": "The :year fee calendar has no :plan instalments, so :plan cannot be the default plan. Add the plan on the Calendar screen first.",
     "fees.setup.plan_not_in_calendar_for": "The :year fee calendar has no :plan instalments, so :name cannot be put on that plan. Add the plan on the Calendar screen first.",
     "fees.payment.period_missing": "The books have no month for this date yet: its financial year has not been made. It is made on its own ahead of time; if it is still missing, ask whoever keeps the books to finish Books setup for that year, then save again.",
     "fees.nav.record_payment": "Record payment",

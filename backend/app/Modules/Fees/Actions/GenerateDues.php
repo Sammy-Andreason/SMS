@@ -130,7 +130,7 @@ final readonly class GenerateDues
         try {
             return $this->handle($enrolmentId, $asOf, $context, $pending);
         } catch (FieldError $refused) {
-            return GenerateResult::refused($refused->messageKey);
+            return GenerateResult::refused($refused->messageKey, $refused->message());
         }
     }
 

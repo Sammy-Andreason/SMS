@@ -183,8 +183,8 @@ class FeeSetup extends Component
         if ($tally->noOpenMonth > 0) {
             $said[] = trans_choice('fees.setup.generated_month_closed', $tally->noOpenMonth, ['count' => $tally->noOpenMonth]);
         }
-        foreach ($tally->refused as $key => $count) {
-            $said[] = trans_choice('fees.setup.generated_refused', $count, ['count' => $count, 'reason' => __($key)]);
+        foreach ($tally->refusedSaid as $reason => $count) {
+            $said[] = trans_choice('fees.setup.generated_refused', $count, ['count' => $count, 'reason' => $reason]);
         }
         $this->showSaved(implode(' ', $said));
     }
