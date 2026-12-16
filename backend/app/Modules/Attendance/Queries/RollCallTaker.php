@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Attendance\Queries;
 
+use App\Modules\Leave\Contracts\StaffAway;
 use App\Modules\People\Models\Staff;
 use App\Modules\School\Models\Section;
 use App\Platform\Authorization\Role;
@@ -58,7 +59,7 @@ final readonly class RollCallTaker
     /** Part 1: always false. Part 2 replaces only this body with its approved-leave check (through a Leave contract). */
     private function isAway(string $staffId, CarbonImmutable $date): bool
     {
-        return false;
+        return app(StaffAway::class)->isAwayOn($staffId, $date);
     }
 
     /** @param  list<string>  $activeStaff  the ids of the not-archived staff among the class facilitators */

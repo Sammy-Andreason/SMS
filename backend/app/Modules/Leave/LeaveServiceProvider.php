@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Leave;
 
 use App\Modules\Leave\Contracts\LeaveApprovals;
+use App\Modules\Leave\Contracts\StaffAway;
 use App\Modules\Leave\Contracts\StaffToday;
 use App\Modules\Leave\Ledger\LeaveLedgerWriter;
 use App\Modules\Leave\Models\LeavePolicyVersion;
@@ -12,6 +13,7 @@ use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\Leave\Models\LeaveType;
 use App\Modules\Leave\Models\StaffAttendanceDay;
 use App\Modules\Leave\Support\LeaveApprovalsService;
+use App\Modules\Leave\Support\StaffAwayFromLeave;
 use App\Modules\Leave\Support\StaffTodayFromDays;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Events\TransactionCommitted;
@@ -32,6 +34,8 @@ class LeaveServiceProvider extends ServiceProvider
         $this->app->bind(LeaveApprovals::class, LeaveApprovalsService::class);
         // Part 3's principal app and the school home read the staff board through this (D1).
         $this->app->bind(StaffToday::class, StaffTodayFromDays::class);
+        // Attendance's roll call hands a class facilitator's sections to the principal through this (D2, N3).
+        $this->app->bind(StaffAway::class, StaffAwayFromLeave::class);
     }
 
     public function boot(): void

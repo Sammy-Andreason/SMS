@@ -13,7 +13,7 @@ use App\Modules\Attendance\AttendanceSetting as S;
 return [
     'key' => 'attendance',
     'tier' => 'feature',
-    'dependsOn' => ['school', 'people'],
+    'dependsOn' => ['school', 'people', 'leave'],
     'permissions' => [
         P::SYNC => 'permission.'.P::SYNC,
         P::ROLL_CALL_TAKE => 'permission.'.P::ROLL_CALL_TAKE,
