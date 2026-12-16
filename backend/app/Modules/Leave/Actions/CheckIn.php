@@ -6,6 +6,7 @@ namespace App\Modules\Leave\Actions;
 
 use App\Modules\Leave\LeavePermission;
 use App\Modules\Leave\Models\StaffAttendanceDay;
+use App\Modules\Leave\Queries\StaffDayStatuses;
 use App\Modules\Leave\StaffDaySource;
 use App\Modules\Leave\StaffDayStatus;
 use App\Modules\People\Models\Staff;
@@ -20,20 +21,23 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * The signed-in staff member checks in for today from the app (plan L3, T33), at the server's time, on a school day
- * only. With no row yet the day becomes present; a day already present is answered as it is (a second tap is the
- * same day, so no Idempotency-Key); a leave mark written by an approval becomes present (they came in after all); a
- * mark the office wrote, absent or leave, refuses until the office changes it.
+ * they had joined by. With no row yet the day becomes present; a day already present is answered as it is (a second
+ * tap is the same day, so no Idempotency-Key); a leave mark written by an approval becomes present (they came in
+ * after all); a mark the office wrote, absent or leave, refuses until the office changes it, unless approved leave
+ * covers today: every screen then shows the leave, not the office's row, so the row must not stop them (review I1).
  *
  * Every writer of a person's day holds their `staff` row FOR UPDATE first (as the leave ledger does), so two taps, or
  * a tap and the office's mark, run one after the other and never meet the unique key.
  */
 final readonly class CheckIn
 {
-    public function __construct(private CurrentSchool $current, private SchoolClock $clock, private SchoolCalendar $calendar) {}
+    public function __construct(private CurrentSchool $current, private SchoolClock $clock, private SchoolCalendar $calendar, private StaffDayStatuses $statuses) {}
 
     /**
-     * @throws Problem 403 leave.not_staff when the caller has no staff record here (a parent, support)
-     * @throws Problem 422 staff_attendance.not_a_school_day
+     * @throws Problem 403 leave.not_staff when the caller holds staff.attendance.check_in but has no staff record here
+     *                 (over the API the route's permission answers first, so a parent or a student without it gets
+     *                 403 school.forbidden instead)
+     * @throws Problem 422 staff_attendance.not_a_school_day, also on a day before they joined (T221)
      * @throws Problem 409 staff_attendance.already_marked
      */
     public function handle(): StaffAttendanceDay
@@ -52,7 +56,10 @@ final readonly class CheckIn
         }
 
         return DB::transaction(function () use ($staffId, $today): StaffAttendanceDay {
-            Staff::query()->whereKey($staffId)->lockForUpdate()->firstOrFail();
+            $staff = Staff::query()->whereKey($staffId)->lockForUpdate()->firstOrFail();
+            if ($staff->joined_on !== null && $today->toDateString() < $staff->joined_on->toDateString()) {
+                throw new Problem(422, ProblemCodes::STAFF_ATTENDANCE_NOT_A_SCHOOL_DAY);
+            }
 
             $day = StaffAttendanceDay::query()->where('staff_id', $staffId)->where('date', $today->toDateString())->first();
             $checkedIn = ['status' => StaffDayStatus::Present, 'source' => StaffDaySource::CheckIn, 'checked_in_at' => $this->clock->now(), 'marked_by_user_id' => null];
@@ -63,7 +70,7 @@ final readonly class CheckIn
             if ($day->status === StaffDayStatus::Present) {
                 return $day;
             }
-            if ($day->status === StaffDayStatus::Leave && $day->source === StaffDaySource::LeaveApproval) {
+            if ($day->source === StaffDaySource::LeaveApproval || $this->statuses->onApprovedLeave($staffId, $today)) {
                 $day->update($checkedIn);
 
                 return $day;

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Leave\Actions\MarkStaffDay;
+use App\Modules\Leave\LeaveRequestStatus;
 use App\Modules\Leave\LeaveSystemKey;
 use App\Modules\Leave\Models\LeaveLedgerLine;
 use App\Modules\Leave\Models\StaffAttendanceDay;
@@ -74,7 +75,7 @@ it('marks present, absent or leave for today and a past school day, shown as by 
     // Marked again the same day: the one row changes, by whoever marked it last.
     $board->mark($tshering, StaffDayStatus::Leave);
     ActsInSchool::signedIn($board->leave->school, $board->leave->principal);
-    app(MarkStaffDay::class)->handle($tshering, CarbonImmutable::parse('2027-03-10'), StaffDayStatus::Present);
+    app(MarkStaffDay::class)->handle($tshering, CarbonImmutable::parse('2027-03-10'), StaffDayStatus::Present, true);
     expect(boardRows($board, $tshering->id)['2027-03-10'])->toBe(['present', 'office', $board->leave->principal->id, null]);
 
     // The board: present, marked by the office, no time in; an office leave mark names no leave type.
@@ -128,13 +129,13 @@ it('refuses someone without staff.attendance.mark, and runs only in a school', f
     $today = CarbonImmutable::parse('2027-03-10');
 
     ActsInSchool::signedIn($board->leave->school, $board->leave->karma);
-    expect(fn () => app(MarkStaffDay::class)->handle($tshering, $today, StaffDayStatus::Present))->toThrow(AuthorizationException::class);
+    expect(fn () => app(MarkStaffDay::class)->handle($tshering, $today, StaffDayStatus::Present, true))->toThrow(AuthorizationException::class);
     ActsInSchool::asSupport($board->leave->school);
-    expect(fn () => app(MarkStaffDay::class)->handle($tshering, $today, StaffDayStatus::Present))->toThrow(AuthorizationException::class);
+    expect(fn () => app(MarkStaffDay::class)->handle($tshering, $today, StaffDayStatus::Present, true))->toThrow(AuthorizationException::class);
 
     // With no school, before anything else (not even a future day is looked at).
     ActsInSchool::none();
-    expect(fn () => app(MarkStaffDay::class)->handle($tshering, $today->addYear(), StaffDayStatus::Present))->toThrow(MissingSchoolContext::class);
+    expect(fn () => app(MarkStaffDay::class)->handle($tshering, $today->addYear(), StaffDayStatus::Present, true))->toThrow(MissingSchoolContext::class);
 
     expect(boardRows($board, $tshering->id))->toBe([]);
 });
@@ -163,13 +164,12 @@ it('never writes a ledger line', function (): void {
     $before = $lines();
     $balance = inSchool($board->leave->school, fn (): float => LeaveLedgers::balance($karma, LeaveSystemKey::Casual, 2027)->balance);
 
-    // On a day of his approved leave and on a day without it, each status.
-    foreach (['2027-03-08', '2027-03-10'] as $day) {
-        foreach (StaffDayStatus::cases() as $status) {
-            $board->mark($karma, $status, $day);
-            $board->mark($board->tshering, $status, $day);
-        }
+    // On a day without leave, each status; on a day of his approved leave, present (the only mark allowed there, T216).
+    foreach (StaffDayStatus::cases() as $status) {
+        $board->mark($karma, $status, '2027-03-08');
+        $board->mark($board->tshering, $status, '2027-03-10');
     }
+    $board->mark($karma, StaffDayStatus::Present, '2027-03-10');
 
     expect($lines())->toBe($before)
         ->and(inSchool($board->leave->school, fn (): float => LeaveLedgers::balance($karma, LeaveSystemKey::Casual, 2027)->balance))->toBe($balance);
@@ -195,4 +195,82 @@ it('refuses an archived staff member, and a day before someone joined (T192, T21
 
     expect(boardRows($board, $tshering->id))->toBe([])
         ->and(array_keys(boardRows($board, $pema->id)))->toBe(['2027-03-09', '2027-03-10']);
+});
+
+it('refuses absent or leave on a day of approved leave, half day included, and lets present through (T216, T217)', function (): void {
+    $board = StaffBoard::school();
+    $karma = $board->leave->karmaStaff;
+    $tshering = $board->tshering;
+    $pema = $board->leave->principalStaff;
+    $board->leaveOf($tshering, '2027-03-03', '2027-03-05');
+    $board->leaveOf($pema, '2027-03-09', '2027-03-09', halfDay: true);
+    $board->leaveOf($tshering, '2027-03-08', '2027-03-08', LeaveRequestStatus::Cancelled);
+    $board->leaveOf($tshering, '2027-03-09', '2027-03-09', LeaveRequestStatus::Rejected);
+    $board->leaveOf($pema, '2027-03-08', '2027-03-08', LeaveRequestStatus::Waiting);
+    $refused = 'staff: Karma Dorji is on approved leave that day. Mark them present if they came in.';
+
+    // Karma, today, on approved casual leave: absent and leave are refused, and nothing is written.
+    expect(markRefusal(fn () => $board->mark($karma, StaffDayStatus::Absent)))->toBe($refused)
+        ->and(markRefusal(fn () => $board->mark($karma, StaffDayStatus::Leave)))->toBe($refused)
+        ->and(boardRows($board, $karma->id))->toBe([]);
+
+    // Tshering's approved leave, Wednesday 3 to Friday 5 March: its first and last days are refused, the days either side are not.
+    expect(markRefusal(fn () => $board->mark($tshering, StaffDayStatus::Absent, '2027-03-03')))->toBe('staff: Tshering Wangdi is on approved leave that day. Mark them present if they came in.')
+        ->and(markRefusal(fn () => $board->mark($tshering, StaffDayStatus::Leave, '2027-03-05')))->toBe('staff: Tshering Wangdi is on approved leave that day. Mark them present if they came in.');
+    $board->mark($tshering, StaffDayStatus::Absent, '2027-03-02');
+    // Cancelled, rejected and waiting requests decide nothing; Tshering's leave is not Pema's.
+    $board->mark($tshering, StaffDayStatus::Absent, '2027-03-08');
+    $board->mark($tshering, StaffDayStatus::Leave, '2027-03-09');
+    $board->mark($pema, StaffDayStatus::Absent, '2027-03-08');
+    $board->mark($pema, StaffDayStatus::Absent, '2027-03-03');
+    // Pema's approved half day shows her on leave on the board, so an absent mark would be hidden as well (T217).
+    expect(markRefusal(fn () => $board->mark($pema, StaffDayStatus::Absent, '2027-03-09')))->toBe('staff: Pema Choden is on approved leave that day. Mark them present if they came in.');
+
+    // Present is allowed: Karma came in after all, and the board says so.
+    $board->mark($karma, StaffDayStatus::Present);
+    expect(StaffBoard::names($board->on())['present'])->toContain('Karma Dorji')
+        ->and(boardRows($board, $karma->id))->toBe(['2027-03-10' => ['present', 'office', $board->leave->admin->id, null]])
+        ->and(array_keys(boardRows($board, $tshering->id)))->toBe(['2027-03-02', '2027-03-08', '2027-03-09'])
+        ->and(array_keys(boardRows($board, $pema->id)))->toBe(['2027-03-03', '2027-03-08']);
+    // Marked present, then absent again: still refused, since the leave would hide the absent row.
+    expect(markRefusal(fn () => $board->mark($karma, StaffDayStatus::Absent)))->toBe($refused);
+});
+
+it('refuses to overwrite a check-in the office was not shown, and overwrites one it was shown', function (): void {
+    $board = StaffBoard::school();
+    $deki = $board->leave->adminStaff;
+    $board->dekiChecksInAt0752();
+
+    // The office's board was drawn before Deki checked in: absent and leave are refused, saying when she came in.
+    $stale = 'staff: Deki Wangmo checked in at 07:52. Press again to change it.';
+    expect(markRefusal(fn () => $board->mark($deki, StaffDayStatus::Absent, shownPresent: false)))->toBe($stale)
+        ->and(markRefusal(fn () => $board->mark($deki, StaffDayStatus::Leave, shownPresent: false)))->toBe($stale)
+        ->and(boardRows($board, $deki->id))->toBe(['2027-03-10' => ['present', 'check_in', null, '2027-03-10T01:52:00Z']]);
+
+    // Present from a stale board changes nothing she did not see: the row becomes the office's present, time kept.
+    $board->mark($deki, StaffDayStatus::Present, shownPresent: false);
+    expect(boardRows($board, $deki->id))->toBe(['2027-03-10' => ['present', 'office', $board->leave->admin->id, '2027-03-10T01:52:00Z']]);
+
+    // The office's own present row with her time on it is not a check-in: a stale absent goes through.
+    $board->mark($deki, StaffDayStatus::Absent, shownPresent: false);
+    expect(boardRows($board, $deki->id)['2027-03-10'][0])->toBe('absent');
+
+    // Someone with no check-in: a stale board marks them as before.
+    $board->mark($board->tshering, StaffDayStatus::Absent, shownPresent: false);
+    expect(boardRows($board, $board->tshering->id)['2027-03-10'][0])->toBe('absent');
+});
+
+it('lets someone check in whose office mark came before their leave was approved for today (review I1)', function (): void {
+    $board = StaffBoard::school();
+    $deki = $board->leave->adminStaff;
+
+    // Marked absent by the office first; then her leave for today is asked and approved, which writes over the mark.
+    $board->mark($deki, StaffDayStatus::Absent);
+    $board->leave->approve($board->leave->principal, $board->leave->ask($board->leave->admin, ['from_date' => '2027-03-10', 'to_date' => '2027-03-10']));
+    expect(boardRows($board, $deki->id)['2027-03-10'][0])->toBe('leave');
+
+    // She comes in after all: the check-in goes through.
+    $day = $board->dekiChecksInAt0752();
+    expect([$day->status, $day->source])->toBe([StaffDayStatus::Present, StaffDaySource::CheckIn])
+        ->and(StaffBoard::names($board->on())['present'])->toContain('Deki Wangmo');
 });

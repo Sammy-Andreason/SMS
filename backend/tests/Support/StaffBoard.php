@@ -9,11 +9,13 @@ use App\Modules\Leave\Actions\MarkStaffDay;
 use App\Modules\Leave\Contracts\StaffToday;
 use App\Modules\Leave\Contracts\StaffTodayRow;
 use App\Modules\Leave\Contracts\StaffTodayView;
+use App\Modules\Leave\LeaveRequestStatus;
 use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\Leave\Models\StaffAttendanceDay;
 use App\Modules\Leave\StaffDayStatus;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffPosition;
+use App\Platform\Approvals\ApprovalDecision;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 
@@ -58,12 +60,37 @@ final readonly class StaffBoard
         return $day;
     }
 
-    /** Deki, the school admin, marks $staff's $day (today when null). Leaves Deki signed in. */
-    public function mark(Staff $staff, StaffDayStatus $status, ?string $day = null): StaffAttendanceDay
+    /**
+     * Deki, the school admin, marks $staff's $day (today when null). Leaves Deki signed in. $shownPresent: whether her
+     * board showed the day as present when she pressed (so she knows of a check-in on it).
+     */
+    public function mark(Staff $staff, StaffDayStatus $status, ?string $day = null, bool $shownPresent = true): StaffAttendanceDay
     {
         ActsInSchool::signedIn($this->leave->school, $this->leave->admin);
 
-        return app(MarkStaffDay::class)->handle($staff, self::day($day), $status);
+        return app(MarkStaffDay::class)->handle($staff, self::day($day), $status, $shownPresent);
+    }
+
+    /**
+     * A request of $staff's from $from to $to in $status, made straight by the factory (no ledger line): the board and
+     * the marks read only its status and days.
+     */
+    public function leaveOf(Staff $staff, string $from, string $to, LeaveRequestStatus $status = LeaveRequestStatus::Approved, bool $halfDay = false): LeaveRequest
+    {
+        return inSchool($this->leave->school, function () use ($staff, $from, $to, $status, $halfDay): LeaveRequest {
+            $request = LeaveRequest::factory()->create([
+                'staff_id' => $staff->id, 'from_date' => $from, 'to_date' => $to, 'half_day' => $halfDay, 'days' => $halfDay ? 0.5 : 1,
+                'status' => $status === LeaveRequestStatus::Cancelled ? $status : LeaveRequestStatus::Waiting,
+                'cancelled_at' => $status === LeaveRequestStatus::Cancelled ? now() : null,
+            ]);
+            // Decided after it is written, as the table requires.
+            $decision = ['approved' => ApprovalDecision::Approved, 'rejected' => ApprovalDecision::Rejected][$status->value] ?? null;
+            if ($decision !== null) {
+                $request->forceFill(['status' => $status, 'decision' => $decision, 'decided_at' => now(), 'decided_by_user_id' => $this->leave->principal->id])->save();
+            }
+
+            return $request;
+        });
     }
 
     /** The board on $day (today when null), as part 3 reads it. */

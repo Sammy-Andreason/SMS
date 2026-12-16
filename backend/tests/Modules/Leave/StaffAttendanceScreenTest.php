@@ -92,17 +92,17 @@ it('marks from the screen and refuses marking to someone with view only', functi
         ->assertSee('Mark Pema Choden');
 
     // Absent for Tshering, then present for Pema: each moves group, shown as by the office.
-    $page->call('mark', $board->tshering->id, 'absent');
+    $page->call('mark', $board->tshering->id, 'absent', 'not_marked');
     $page->assertHasNoErrors();
     $page->assertSeeInOrder(['Not marked yet (1)', 'Pema Choden', 'Absent (1)', 'Tshering Wangdi', 'marked by the office']);
-    $page->call('mark', $board->leave->principalStaff->id, 'present');
+    $page->call('mark', $board->leave->principalStaff->id, 'present', 'not_marked');
     $page->assertSeeInOrder(['Not marked yet (0)', 'Present (2)', 'Deki Wangmo', 'Pema Choden', 'marked by the office']);
     expect(inSchool($school, fn (): array => array_map(fn (StaffAttendanceDay $row): string => $row->status->value, StaffAttendanceDay::query()->where('source', 'office')->orderBy('status')->get()->all())))
         ->toBe(['absent', 'present']);
 
     // An earlier day (?day=), marked there; a day still to come, or nonsense, shows today.
     $past = Livewire::withQueryParams(['day' => '2027-03-08'])->test(Index::class)->assertSee('Not marked yet (4)')
-        ->call('mark', $board->tshering->id, 'leave')->assertSee('On leave (1)');
+        ->call('mark', $board->tshering->id, 'leave', 'not_marked')->assertSee('On leave (1)');
     expect($past->get('day'))->toBe('2027-03-08')
         ->and(inSchool($school, fn (): array => StaffAttendanceDay::query()->where('date', '2027-03-08')->pluck('staff_id')->all()))->toBe([$board->tshering->id]);
     expect(Livewire::withQueryParams(['day' => '2027-03-11'])->test(Index::class)->get('day'))->toBe('2027-03-10')
@@ -112,19 +112,20 @@ it('marks from the screen and refuses marking to someone with view only', functi
     Livewire::withQueryParams(['day' => '2027-03-06'])->test(Index::class)->assertSee('Not marked yet (0)')->assertDontSeeHtml('wire:click="mark(');
     $rows = fn (): int => inSchool($school, fn (): int => StaffAttendanceDay::query()->count());
     $before = $rows();
-    Livewire::withQueryParams([])->test(Index::class)->assertSet('day', '2027-03-10')->call('mark', $board->tshering->id, 'late')->assertStatus(404);
-    Livewire::test(Index::class)->call('mark', 'not-an-id', 'present')->assertStatus(404);
+    Livewire::withQueryParams([])->test(Index::class)->assertSet('day', '2027-03-10')->call('mark', $board->tshering->id, 'late', 'not_marked')->assertStatus(404);
+    Livewire::test(Index::class)->call('mark', 'not-an-id', 'present', 'not_marked')->assertStatus(404);
+    Livewire::test(Index::class)->call('mark', $board->tshering->id, 'present', 'gone')->assertStatus(404);
     expect($rows())->toBe($before);
 
     // Support may look (staff.attendance.view) but not mark: no buttons, and a mark sent anyway is refused.
     $support = ActsInSchool::asSupport($school);
     $view = Livewire::test(Index::class)->assertOk()->assertSee('Present (2)')->assertSee('Tshering Wangdi')->assertDontSee('Mark Tshering Wangdi');
-    $view->call('mark', $board->tshering->id, 'present')->assertForbidden();
+    $view->call('mark', $board->tshering->id, 'present', 'not_marked')->assertForbidden();
     // Opened by the admin, then sent after the access changed: refused on the request itself.
     ActsInSchool::signedIn($school, $board->leave->admin);
     $opened = Livewire::test(Index::class)->assertOk();
     ActsInSchool::signedIn($school, $support);
-    $opened->call('mark', $board->tshering->id, 'present')->assertForbidden();
+    $opened->call('mark', $board->tshering->id, 'present', 'not_marked')->assertForbidden();
     expect($rows())->toBe($before);
 
     // A facilitator cannot open it.
@@ -150,12 +151,65 @@ it('refuses a mark sent for someone the board does not list: archived, or not jo
 
     ActsInSchool::signedIn($school, $board->leave->admin);
     Livewire::test(Index::class)->assertDontSee('Tshering Wangdi')
-        ->call('mark', $board->tshering->id, 'present')
+        ->call('mark', $board->tshering->id, 'present', 'not_marked')
         ->assertOk()->assertSee('This staff member is archived, so their days cannot be marked.');
     Livewire::withQueryParams(['day' => '2027-03-08'])->test(Index::class)->assertDontSee('Pema Choden')
-        ->call('mark', $board->leave->principalStaff->id, 'absent')
+        ->call('mark', $board->leave->principalStaff->id, 'absent', 'not_marked')
         ->assertOk()->assertSee('This is before they joined the school, so there is no day to mark.');
 
     expect($rows())->toBe($rowsBefore)
         ->and($audit())->toBe($auditBefore);
+});
+
+it('offers only present on a row of approved leave, and refuses absent sent for it anyway (review I1, T216)', function (): void {
+    $board = StaffBoard::school();
+    $school = $board->leave->school;
+    $karma = $board->leave->karmaStaff;
+    ActsInSchool::signedIn($school, $board->leave->admin);
+
+    $page = Livewire::test(Index::class)->assertOk();
+    $page->assertSeeHtml("mark('{$karma->id}', 'present', 'leave')")
+        ->assertDontSeeHtml("mark('{$karma->id}', 'absent'")
+        ->assertDontSeeHtml("mark('{$karma->id}', 'leave'")
+        // A row on the office's own leave mark (no leave type) keeps all three.
+        ->assertSeeHtml("mark('{$board->tshering->id}', 'absent', 'not_marked')");
+
+    $rows = fn (): int => inSchool($school, fn (): int => StaffAttendanceDay::query()->count());
+    $before = $rows();
+    $page->call('mark', $karma->id, 'absent', 'leave');
+    $page->assertOk()
+        ->assertSee('Karma Dorji is on approved leave that day. Mark them present if they came in.')
+        ->assertDontSee('Marked Karma Dorji absent.');
+    expect($rows())->toBe($before);
+
+    // Present goes through: she came in after all.
+    $page->call('mark', $karma->id, 'present', 'leave');
+    $page->assertHasNoErrors();
+    $page->assertSee('Marked Karma Dorji present.')
+        ->assertSeeInOrder(['On leave (0)', 'Present (1)', 'Karma Dorji']);
+});
+
+it('tells the office of a check-in its board did not show, then marks it on the second press (review Minor 1)', function (): void {
+    $board = StaffBoard::school();
+    $school = $board->leave->school;
+    ActsInSchool::signedIn($school, $board->leave->admin);
+
+    // Drawn at 07:45, before Deki checked in; she checks in at 07:52; the office presses Absent on the old row.
+    $page = Livewire::test(Index::class);
+    $page->assertSeeInOrder(['Not marked yet (3)', 'Deki Wangmo']);
+    $board->dekiChecksInAt0752();
+    $deki = $board->leave->adminStaff->id;
+    $page->call('mark', $deki, 'absent', 'not_marked');
+    $page->assertOk()
+        ->assertSee('Deki Wangmo checked in at 07:52. Press again to change it.')
+        ->assertSeeInOrder(['Present (1)', 'Deki Wangmo', 'in at 07:52'])
+        ->assertSeeHtml("mark('{$deki}', 'absent', 'present')");
+    expect(inSchool($school, fn (): string => StaffAttendanceDay::query()->where('staff_id', $deki)->sole()->status->value))->toBe('present');
+
+    // Pressed again, from the redrawn row: marked absent, the kept time worded as when she came in, not as present.
+    $page->call('mark', $deki, 'absent', 'present');
+    $page->assertHasNoErrors();
+    $page->assertSee('Marked Deki Wangmo absent.')
+        ->assertSeeInOrder(['Absent (1)', 'Deki Wangmo', 'came in at 07:52', 'marked by the office'])
+        ->assertDontSee('School administrator · in at 07:52');
 });

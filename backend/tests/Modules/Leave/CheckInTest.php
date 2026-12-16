@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Modules\Leave\Actions\CheckIn;
+use App\Modules\Leave\LeaveRequestStatus;
+use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\Leave\Models\StaffAttendanceDay;
 use App\Modules\Leave\StaffDaySource;
 use App\Modules\Leave\StaffDayStatus;
@@ -10,6 +12,7 @@ use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClosure;
+use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SyncRolePermissions;
@@ -185,4 +188,51 @@ it('answers 403 leave.not_staff to a parent-only user and to support', function 
     }
 
     expect(staffDayRows($school))->toBe([]);
+});
+
+it('refuses check-in on a day before the person joined, and checks in from the day they joined (review Minor 5)', function (): void {
+    [$school, $user, $staff] = checkInSchool();
+    inSchool($school, fn () => Staff::query()->whereKey($staff->id)->update(['joined_on' => '2027-03-12']));
+
+    // Thursday 11 March in Thimphu: the day before. Answered as a day with no attendance to mark for them (T221).
+    checkInAs($school, $user)->assertStatus(422)
+        ->assertJsonPath('code', 'staff_attendance.not_a_school_day')
+        ->assertJsonPath('detail', 'This is not a school day, so there is no attendance to mark.');
+    expect(staffDayRows($school))->toBe([]);
+
+    // Friday 12 March, the day they joined.
+    Carbon::setTestNow('2027-03-12 02:00:00');
+    checkInAs($school, $user)->assertOk()->assertJsonPath('data.day', '2027-03-12');
+});
+
+it('checks in over an office mark that approved leave hides, and only then (review I1)', function (): void {
+    [$school, $user, $staff] = checkInSchool();
+    $principal = ActsInSchool::userWithRole($school, Role::Principal);
+    $leave = fn (string $from, string $to, LeaveRequestStatus $status) => inSchool($school, function () use ($staff, $principal, $from, $to, $status): void {
+        $request = LeaveRequest::factory()->create([
+            'staff_id' => $staff->id, 'from_date' => $from, 'to_date' => $to, 'days' => 1,
+            'status' => $status === LeaveRequestStatus::Cancelled ? $status : LeaveRequestStatus::Waiting,
+            'cancelled_at' => $status === LeaveRequestStatus::Cancelled ? now() : null,
+        ]);
+        if ($status === LeaveRequestStatus::Approved) {
+            $request->forceFill(['status' => $status, 'decision' => ApprovalDecision::Approved, 'decided_at' => now(), 'decided_by_user_id' => $principal->id])->save();
+        }
+    });
+    inSchool($school, fn () => StaffAttendanceDay::factory()->create([
+        'staff_id' => $staff->id, 'date' => '2027-03-11', 'status' => StaffDayStatus::Absent, 'source' => StaffDaySource::Office, 'marked_by_user_id' => $principal->id,
+    ]));
+
+    // Leave that does not cover today, or is not approved, hides nothing: the office's mark still refuses.
+    $leave('2027-03-10', '2027-03-10', LeaveRequestStatus::Approved);
+    $leave('2027-03-12', '2027-03-12', LeaveRequestStatus::Approved);
+    $leave('2027-03-11', '2027-03-11', LeaveRequestStatus::Cancelled);
+    checkInAs($school, $user)->assertStatus(409)->assertJsonPath('code', 'staff_attendance.already_marked');
+
+    // Approved leave on today (made before T216, or by a mark written before the approval): every screen shows leave,
+    // so the hidden absent row must not stop her coming in.
+    $leave('2027-03-11', '2027-03-11', LeaveRequestStatus::Approved);
+    checkInAs($school, $user)->assertOk()->assertExactJson(['data' => [
+        'day' => '2027-03-11', 'status' => 'present', 'source' => 'check_in', 'checked_in_at' => '2027-03-10T19:00:00Z',
+    ]]);
+    expect(staffDayRows($school))->toBe([['2027-03-11', 'present', 'check_in', '2027-03-10T19:00:00Z']]);
 });

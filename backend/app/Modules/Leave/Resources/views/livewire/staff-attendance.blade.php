@@ -1,7 +1,7 @@
 {{--
     The staff board on a day (StaffAttendance\Index): the day picker (`day`, $dayLabel in words, no later than $today),
-    then four $groups (key, title with its count, rows of id, name and note), each person's Present, Absent and Leave
-    buttons while $mayMark.
+    then four $groups (key, title with its count, rows of id, name, note and the marks it offers), each person's marks
+    (Present, Absent and Leave; Present alone on approved leave) while $mayMark, each sending the group it was drawn in.
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('leave.eyebrow')" :title="__('staff_attendance.board.title')" :subtitle="$dayLabel" />
@@ -32,8 +32,8 @@
                             </div>
                             @if ($mayMark)
                                 <div class="flex gap-2" role="group" aria-label="{{ __('staff_attendance.board.mark_who', ['name' => $row['name']]) }}">
-                                    @foreach (['present' => __('staff_attendance.board.mark.present'), 'absent' => __('staff_attendance.board.mark.absent'), 'leave' => __('staff_attendance.board.mark.leave')] as $status => $label)
-                                        <button type="button" class="ui-btn" wire:click="mark('{{ $row['id'] }}', '{{ $status }}')" @if ($group['key'] === $status) aria-pressed="true" @endif>{{ $label }}</button>
+                                    @foreach ($row['marks'] as $status)
+                                        <button type="button" class="ui-btn" wire:click="mark('{{ $row['id'] }}', '{{ $status }}', '{{ $group['key'] }}')" @if ($group['key'] === $status) aria-pressed="true" @endif>{{ __('staff_attendance.board.mark.'.$status) }}</button>
                                     @endforeach
                                 </div>
                             @endif

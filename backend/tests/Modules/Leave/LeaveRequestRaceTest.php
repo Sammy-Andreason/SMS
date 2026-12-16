@@ -294,7 +294,7 @@ it('waits for the staff row in an office mark while a check-in writes today, the
         Auth::guard('web')->setUser($decider);
         app()->instance(AccessContext::class, new AccessContext($decider->id, [Role::SchoolAdmin], null, [], null, app(PermissionRegistry::class)));
         $started = microtime(true);
-        $day = app(MarkStaffDay::class)->handle($karma, CarbonImmutable::parse('2027-03-10'), StaffDayStatus::Absent);
+        $day = app(MarkStaffDay::class)->handle($karma, CarbonImmutable::parse('2027-03-10'), StaffDayStatus::Absent, shownPresent: true);
         $waited = microtime(true) - $started;
 
         $row = StaffAttendanceDay::query()->where('staff_id', $karma->id)->sole();

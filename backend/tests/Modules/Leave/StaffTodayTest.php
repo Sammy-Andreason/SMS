@@ -7,6 +7,7 @@ use App\Modules\Leave\Contracts\StaffToday;
 use App\Modules\Leave\Contracts\StaffTodayRow;
 use App\Modules\Leave\Contracts\StaffTodayView;
 use App\Modules\Leave\Models\StaffAttendanceDay;
+use App\Modules\Leave\StaffDaySource;
 use App\Modules\Leave\StaffDayStatus;
 use App\Modules\Leave\Support\StaffTodayFromDays;
 use App\Modules\People\Models\Staff;
@@ -98,8 +99,10 @@ it('keeps someone checked in on a day of approved leave in present', function ()
         ->and($view->present[0]->leaveTypeName)->toBeNull()
         ->and($view->present[0]->leaveUntil)->toBeNull();
 
-    // The office marking him present on his leave keeps him present; marking him absent shows his approved leave.
-    $board->mark($board->leave->karmaStaff, StaffDayStatus::Absent);
+    // An office absent row on his leave (refused by MarkStaffDay since T216, so written straight here, as one made
+    // before it) shows his approved leave.
+    inSchool($board->leave->school, fn () => StaffAttendanceDay::query()->where('staff_id', $board->leave->karmaStaff->id)->sole()
+        ->update(['status' => StaffDayStatus::Absent, 'source' => StaffDaySource::Office, 'marked_by_user_id' => $board->leave->admin->id]));
     $view = $board->on();
     expect(StaffBoard::names($view)['on_leave'])->toBe(['Karma Dorji'])
         ->and($view->onLeave[0]->leaveTypeName)->toBe('Casual leave')

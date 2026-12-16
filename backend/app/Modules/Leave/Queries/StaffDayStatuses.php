@@ -89,6 +89,15 @@ final readonly class StaffDayStatuses
     }
 
     /**
+     * Whether an approved request of $staffId's covers $day, half day or not: the leave that decides the day over any
+     * row but present (T32), so an office absent or leave row on it shows nowhere (T216, T217).
+     */
+    public function onApprovedLeave(string $staffId, CarbonImmutable $day): bool
+    {
+        return $this->approvedLeave($day, $day)->where('staff_id', $staffId)->exists();
+    }
+
+    /**
      * How many of the school days in $days were present, on leave, absent and not marked (the app's month, prototype
      * `MyAttendanceTab`): a day with no status, or one that is not a school day, is not counted.
      *
