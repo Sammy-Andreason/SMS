@@ -62,7 +62,9 @@ final class ChildFees
                 'charge_id' => $row->id,
                 'description' => $row->description,
                 'head' => $row->head,
-                'amount' => Money::chhetrum((int) $row->amount - (int) $row->cancelled),
+                // The casts are for the type alone: amount is a bigint, read as an int; cancelled is a sum, read as a
+                // whole-number string, which PHP subtracts as an int all the same.
+                'amount' => Money::chhetrum((int) $row->amount - (int) $row->cancelled), // @pest-mutate-ignore: RemoveIntegerCast
                 'paid' => $paid,
                 'owed' => $owed,
                 'due_on' => $dueOn,

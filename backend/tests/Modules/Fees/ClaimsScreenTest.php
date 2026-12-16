@@ -29,6 +29,7 @@ use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -412,6 +413,10 @@ it('saves the receiving accounts and refuses a cash or archived account', functi
     $screen->set('mbobAccount', '')->set('mpayAccount', $bank)->call('saveAccounts')->assertHasNoErrors();
     expect(app(ClaimAccounts::class)->defaultFor(PaymentMethod::Mbob))->toBeNull()
         ->and(SchoolSetting::query()->where('key', 'fees.claims.mbob_account')->value('value'))->toBeNull();
+
+    // Who may is asked first: someone without fees.setup.manage learns nothing of the accounts typed.
+    csqAs(User::factory()->create(), ['fees.claim.verify']);
+    expect(fn () => app(SaveClaimAccounts::class)->handle(FeePayments::account('1010'), $bank))->toThrow(AuthorizationException::class);
 });
 
 it('counts waiting claims on the accountant\'s home', function (): void {

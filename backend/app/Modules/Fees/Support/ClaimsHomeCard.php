@@ -17,7 +17,8 @@ final readonly class ClaimsHomeCard implements HomeCard
 
     public function title(): string
     {
-        return (string) __('fees.claims.home.title');
+        // The (string) casts here are for the type alone: each key is a line of lang/en.json, so __() gives a string.
+        return (string) __('fees.claims.home.title'); // @pest-mutate-ignore: RemoveStringCast
     }
 
     public function permission(): string
@@ -28,7 +29,7 @@ final readonly class ClaimsHomeCard implements HomeCard
     public function items(AccessContext $access): array
     {
         return [[
-            'label' => (string) __('fees.claims.home.waiting'),
+            'label' => (string) __('fees.claims.home.waiting'), // @pest-mutate-ignore: RemoveStringCast
             'count' => ClaimQueue::waitingCount(),
             'url' => route('fees.claims', ['school' => $this->school->require()]),
         ]];

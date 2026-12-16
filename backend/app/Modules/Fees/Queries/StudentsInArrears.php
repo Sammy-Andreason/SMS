@@ -87,8 +87,9 @@ final class StudentsInArrears
             if (isset($waiting[$row->student_id])) {
                 continue;
             }
+            // The cast is for the type alone: the bigint column is read as an int already.
             $arrears[$row->student_id] = [
-                'amount' => Money::chhetrum((int) $row->amount),
+                'amount' => Money::chhetrum((int) $row->amount), // @pest-mutate-ignore: RemoveIntegerCast
                 'since' => CarbonImmutable::parse($row->since),
                 'lastTaken' => $row->last_taken === null ? null : CarbonImmutable::parse($row->last_taken),
                 'lastSent' => $row->last_sent === null ? null : CarbonImmutable::parse($row->last_sent),
@@ -100,14 +101,15 @@ final class StudentsInArrears
     }
 
     /**
-     * The placeholders of an `in (...)` of $outcomes, and their values to bind.
+     * The placeholders of an `in (...)` of $outcomes (one or more), and the outcomes to bind (the query binds an enum
+     * by its value).
      *
      * @param  list<ReminderOutcome>  $outcomes
-     * @return array{literal-string, list<string>}
+     * @return array{literal-string, list<ReminderOutcome>}
      */
     private static function outcomesIn(array $outcomes): array
     {
-        return [implode(', ', array_fill(0, count($outcomes), '?')), array_map(fn (ReminderOutcome $outcome): string => $outcome->value, $outcomes)];
+        return [str_repeat('?, ', count($outcomes) - 1).'?', $outcomes];
     }
 
     /**

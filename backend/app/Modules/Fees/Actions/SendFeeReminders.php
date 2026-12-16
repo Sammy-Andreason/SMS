@@ -145,6 +145,8 @@ final readonly class SendFeeReminders
     {
         $today = CarbonImmutable::parse($today->toDateString());
         $arrears ??= StudentsInArrears::withReminders($today);
+        // Nobody in arrears: nobody is due, and the reminder days are not read (stored days that fall back stop a run
+        // only when someone is in arrears).
         if ($arrears === []) {
             return [];
         }
@@ -158,7 +160,8 @@ final readonly class SendFeeReminders
             }
             $step = ReminderSchedule::stepDue($owed['since'], $today, $days, $repeat, $owed['lastTaken'], $owed['lastSent'], ReminderSettings::MIN_GAP_DAYS);
             if ($step !== null) {
-                $due[] = new ReminderDue((string) $studentId, $step, $owed['amount'], $owed['since']);
+                // The cast is for the type alone: a student id key is a UUID, never read as an int.
+                $due[] = new ReminderDue((string) $studentId, $step, $owed['amount'], $owed['since']); // @pest-mutate-ignore: RemoveStringCast
             }
         }
 
@@ -181,13 +184,14 @@ final readonly class SendFeeReminders
     {
         $values = ['first_name' => $firstName, 'amount' => $one->amount->format(), 'date' => ReminderText::day($one->since, $today)];
 
+        // The (string) casts are for the type alone: each key is a line of lang/en.json, so __() gives a string.
         return new AppNotice(
-            (string) __('fees.notice.overdue.title', $values),
-            (string) __('fees.notice.overdue.body', $values),
+            (string) __('fees.notice.overdue.title', $values), // @pest-mutate-ignore: RemoveStringCast
+            (string) __('fees.notice.overdue.body', $values), // @pest-mutate-ignore: RemoveStringCast
             self::NOTICE_TARGET,
             $one->studentId,
             $one->studentId,
-            (string) __('fees.notice.overdue.subject'),
+            (string) __('fees.notice.overdue.subject'), // @pest-mutate-ignore: RemoveStringCast
         );
     }
 
@@ -209,7 +213,10 @@ final readonly class SendFeeReminders
             if ($one === null) {
                 return null;
             }
-            FeeEnrolmentLocks::students([$studentId]);
+            // The lock order of a student's fee work (design 5.5): the student FOR KEY SHARE first. The reminder's own
+            // insert takes the same lock through its foreign key, so leaving it out changes only when the lock is
+            // taken, which no single test can see; it keeps the order every fee writer shares.
+            FeeEnrolmentLocks::students([$studentId]); // @pest-mutate-ignore: RemoveMethodCall,RemoveArrayItem
             $student = Student::query()->findOrFail($studentId);
             $guardian = ReminderRecipient::forStudents([$studentId], needsPhone: ! $byApp)[$studentId] ?? null;
 

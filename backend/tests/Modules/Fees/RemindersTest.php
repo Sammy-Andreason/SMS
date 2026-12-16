@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Fees\Actions\CancelCharge;
+use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\RejectRefund;
 use App\Modules\Fees\Actions\ReleaseAllocation;
 use App\Modules\Fees\Actions\RequestWriteOff;
@@ -25,6 +26,7 @@ use App\Modules\Fees\Queries\StudentsInArrears;
 use App\Modules\Fees\ReminderOutcome;
 use App\Modules\Fees\Support\AttentionHomeCard;
 use App\Modules\Fees\Support\ReminderRecipient;
+use App\Modules\Fees\Support\ReminderSettings;
 use App\Modules\Fees\Support\ReminderText;
 use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\GuardianRole;
@@ -684,4 +686,83 @@ it('reports a failure by its class and the student only, never a phone a query c
     Exceptions::assertNotReported(fn (Throwable $e): bool => str_contains($e->getMessage(), '+975') || $e->getPrevious() !== null || ! $e instanceof ScrubbedFailure);
     Exceptions::assertReported(fn (ScrubbedFailure $e): bool => str_contains($e->getMessage(), $pema->student_id) && str_contains($e->getMessage(), RuntimeException::class));
     Exceptions::assertReported(fn (ScrubbedFailure $e): bool => str_contains($e->getMessage(), $karma->student_id));
+});
+
+it('asks who may save the reminder settings before reading them, and names the limits in each refusal', function (): void {
+    ['school' => $school] = rmSchool();
+    $save = fn (string $days = '5', int $repeat = 14, string $template = 'Fees for {first_name}') => app(SaveReminderSettings::class)->handle(true, $days, $repeat, '09:00', $template, 'sms');
+    $refusal = function (Closure $save): array|string {
+        try {
+            $save();
+        } catch (FieldError $e) {
+            return [$e->field, $e->messageKey, $e->replace];
+        }
+
+        return 'saved';
+    };
+
+    // Asked first: a facilitator learns nothing of the input, a bad one included.
+    ActsInSchool::signedIn($school, FeeConcessions::userWith($school, Role::Facilitator));
+    expect(fn () => $save('0'))->toThrow(AuthorizationException::class)
+        ->and(fn () => $save(repeat: 0))->toThrow(AuthorizationException::class);
+
+    ActsInSchool::signedIn($school, FeeConcessions::userWith($school, Role::Accountant));
+    $placeholders = implode(', ', ReminderText::PLACEHOLDERS);
+    expect($refusal(fn () => $save('0')))->toBe(['days', 'fees.reminders.days_invalid', ['max' => '10']])
+        ->and($refusal(fn () => $save(repeat: 0)))->toBe(['repeat_days', 'fees.reminders.repeat_invalid', ['max' => '365']])
+        ->and($refusal(fn () => $save(repeat: 366)))->toBe(['repeat_days', 'fees.reminders.repeat_invalid', ['max' => '365']])
+        ->and($refusal(fn () => $save(template: str_repeat('a', 481))))->toBe(['template', 'fees.reminders.template_required', ['max' => '480']])
+        ->and($refusal(fn () => $save(template: '{x}')))->toBe(['template', 'fees.reminders.template_placeholder', ['placeholders' => $placeholders]])
+        // The bounds themselves are taken.
+        ->and($refusal(fn () => $save(repeat: 1)))->toBe('saved')
+        ->and(app(Settings::class)->int('fees.reminders.repeat_days'))->toBe(1)
+        ->and($refusal(fn () => $save(repeat: 365)))->toBe('saved')
+        ->and(app(Settings::class)->int('fees.reminders.repeat_days'))->toBe(365)
+        ->and($refusal(fn () => $save(template: str_repeat('a', 480))))->toBe('saved')
+        ->and(mb_strlen(app(Settings::class)->string('fees.reminders.template')))->toBe(480);
+});
+
+it('leaves out a leaver waiting to be settled and goes on to the students after them', function (): void {
+    ['pema' => $pema] = FeeCancellations::school();
+    // Pema (the first by id) leaves with May and June to settle; Karma, enrolled after her, owes March.
+    FeeDues::generate($pema, '2026-06-01');
+    app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-04-10'], Student::query()->findOrFail($pema->student_id));
+    $karma = FeeEnrolments::enrol(Section::query()->firstOrFail(), 'Karma');
+    FeeDues::generate($karma, '2026-03-01');
+    expect($pema->student_id < $karma->student_id)->toBeTrue();
+
+    expect(array_keys(StudentsInArrears::on(app(SchoolClock::class)->today())))->toBe([$karma->student_id]);
+});
+
+it('counts as overdue only what is owed, to the last chhetrum, from the oldest charge still owed', function (): void {
+    ['pema' => $pema] = rmSchool();
+    FeeDues::generate($pema, '2026-04-01');
+    // March paid in full, April all but one chhetrum (paid oldest first).
+    FeePayments::record([[$pema->student_id, 14_000]], ref: 'MB-7001');
+    FeePayments::record([new PaymentLineInput($pema->student_id, Money::parse('13999.99'))], ref: 'MB-7002');
+
+    expect(StudentsInArrears::on(app(SchoolClock::class)->today()))
+        ->toEqual([$pema->student_id => ['amount' => Money::chhetrum(1), 'since' => CarbonImmutable::parse('2026-04-10')]]);
+});
+
+it('reads the stored reminder days as whole days in rising order, and refuses days that fall back', function (): void {
+    rmSchool();
+    $store = function (array $days): void {
+        SchoolSetting::query()->where('key', 'fees.reminders.days')->delete();
+        SchoolSetting::factory()->create(['key' => 'fees.reminders.days', 'value' => $days]);
+        app(Settings::class)->forget();
+    };
+
+    $store(['3', '10', '20']);
+    expect(app(ReminderSettings::class)->days())->toBe([3, 10, 20]);
+    // Days that fall back were never saved through the screen: read, they stop the run rather than guess.
+    $store(['10', '3']);
+    expect(fn () => app(ReminderSettings::class)->days())->toThrow(LogicException::class, 'not ascending')
+        // With nobody in arrears the days are not read: nobody is due, and nothing stops.
+        ->and(app(SendFeeReminders::class)->due(app(SchoolClock::class)->today(), []))->toBe([]);
+
+    expect(ReminderSettings::parseDays(['3', '10', '5']))->toBeNull()
+        ->and(ReminderSettings::parseDays(['3', '10', '11']))->toBe([3, 10, 11])
+        // The {...} words of a text that are not placeholders, each once, as a list.
+        ->and(ReminderText::unknownPlaceholders('{amount} {x} {first_name} {y} {x}'))->toBe(['{x}', '{y}']);
 });

@@ -42,10 +42,12 @@ final class ReminderRecipient
         $chosen = [];
         foreach ($links as $studentId => $theirs) {
             $primary = $theirs->first(fn (GuardianStudent $link): bool => $link->is_primary);
-            $candidates = $primary !== null ? [$primary] : $theirs->sortBy(fn (GuardianStudent $link): string => self::slot($link->role).$link->id)->all();
+            // A stable sort of links read in id order: within a slot, the first by id.
+            $candidates = $primary !== null ? [$primary] : $theirs->sortBy(fn (GuardianStudent $link): int => self::slot($link->role))->all();
             foreach ($candidates as $link) {
                 if ($link->guardian !== null && (! $needsPhone || $link->guardian->phone !== null)) {
-                    $chosen[(string) $studentId] = $link->guardian;
+                    // The cast is for the type alone: a student id key is a UUID, never read as an int.
+                    $chosen[(string) $studentId] = $link->guardian; // @pest-mutate-ignore: RemoveStringCast
 
                     break;
                 }
@@ -55,14 +57,17 @@ final class ReminderRecipient
         return $chosen;
     }
 
-    /** The slot's place in the order: Father, Mother, Guardian, then none. */
-    private static function slot(?GuardianRole $role): string
+    /**
+     * The slot's place in the order: Father, Mother, Guardian, then none. Only the order matters: the first place
+     * moved below 0, or the last above 3, orders the same, so those two mutants are ignored.
+     */
+    private static function slot(?GuardianRole $role): int
     {
-        return (string) match ($role) {
-            GuardianRole::Father => 0,
+        return match ($role) {
+            GuardianRole::Father => 0, // @pest-mutate-ignore: DecrementInteger
             GuardianRole::Mother => 1,
             GuardianRole::Guardian => 2,
-            null => 3,
+            null => 3, // @pest-mutate-ignore: IncrementInteger
         };
     }
 }

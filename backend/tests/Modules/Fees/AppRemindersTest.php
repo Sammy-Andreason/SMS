@@ -364,3 +364,44 @@ it('sends no reminder while payment proof for the child waits, and reminds again
     expect(appRmRun('2026-03-14'))->toMatchArray(['due' => 1, 'notified' => 1])
         ->and(appRmRows())->toBe([['2026-03-14', 'Pema', 1, 'notified']]);
 });
+
+it('picks by slot, father, mother, guardian, then none, whatever order the links were made in', function (): void {
+    ['section' => $section, 'pema' => $pema] = appRmSchool();
+    $karma = FeeEnrolments::enrol($section, 'Karma');
+    $sonam = FeeEnrolments::enrol($section, 'Sonam');
+    // No primary for any of them; each one's later link has the earlier slot.
+    appRmGuardian($pema, 'Deki Dorji', GuardianRole::Mother, primary: false);
+    $father = appRmGuardian($pema, 'Ugyen Dorji', GuardianRole::Father, primary: false);
+    appRmGuardian($karma, 'Aum Pem', GuardianRole::Guardian, primary: false);
+    $mother = appRmGuardian($karma, 'Pem Zangmo', GuardianRole::Mother, primary: false);
+    appRmGuardian($sonam, 'Nobody Said', null, primary: false);
+    $guardian = appRmGuardian($sonam, 'Aum Choden', GuardianRole::Guardian, primary: false);
+
+    expect(array_map(fn (Guardian $g): string => $g->id, ReminderRecipient::forStudents([$pema->student_id, $karma->student_id, $sonam->student_id], needsPhone: false)))
+        ->toEqualCanonicalizing([$pema->student_id => $father->id, $karma->student_id => $mother->id, $sonam->student_id => $guardian->id]);
+});
+
+it('tells the run\'s progress after each student, and skips one reminded today without stopping', function (): void {
+    ['section' => $section, 'pema' => $pema] = appRmSchool();
+    appRmGuardian($pema, 'Deki Dorji');
+    $karma = FeeEnrolments::enrol($section, 'Karma');
+    FeeDues::generate($karma, '2026-03-01');
+    appRmGuardian($karma, 'Pem Zangmo');
+    appRmSettings('3');
+    Carbon::setTestNow(CarbonImmutable::parse('2026-03-13 10:30', 'Asia/Thimphu')->utc());
+    $today = app(SchoolClock::class)->today();
+    // The first of the two by id was reminded earlier today: the other is still owed its step.
+    $first = min($pema->student_id, $karma->student_id);
+    $second = max($pema->student_id, $karma->student_id);
+    FeeReminder::factory()->create(['student_id' => $first, 'reminder_date' => '2026-03-13', 'oldest_due_on' => '2026-03-10', 'step' => 1]);
+
+    $due = app(SendFeeReminders::class)->due($today);
+    $seen = [];
+    $counts = app(SendFeeReminders::class)->handle($today, function (array $counts) use (&$seen): void {
+        $seen[] = $counts['notified'];
+    });
+
+    expect(array_map(fn ($one): string => $one->studentId, $due))->toBe([$second])
+        ->and($counts)->toMatchArray(['due' => 1, 'notified' => 1])
+        ->and($seen)->toBe([1]);
+});

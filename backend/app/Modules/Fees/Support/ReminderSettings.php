@@ -64,9 +64,7 @@ final readonly class ReminderSettings
     /** @return list<int> the steps' days after the oldest overdue due day */
     public function days(): array
     {
-        $stored = $this->settings->get(self::DAYS);
-
-        return self::parseDays(is_array($stored) ? array_values(array_filter($stored, is_string(...))) : [])
+        return self::parseDays($this->settings->list(self::DAYS))
             ?? throw new LogicException('The stored reminder days are not ascending whole days above nothing.');
     }
 
@@ -84,7 +82,8 @@ final readonly class ReminderSettings
     /** The hour of sendAt(), 0 to 23. */
     public function sendHour(): int
     {
-        return (int) substr($this->sendAt(), 0, 2);
+        // `HH:00` (SEND_AT_PATTERN) read as an int stops at the colon.
+        return (int) $this->sendAt();
     }
 
     public function template(): string
@@ -120,7 +119,8 @@ final readonly class ReminderSettings
     {
         $parsed = [];
         foreach ($days as $day) {
-            if (preg_match('/^[1-9]\d{0,2}$/', $day) !== 1 || ($parsed !== [] && (int) $day <= $parsed[array_key_last($parsed)])) {
+            // The (int) in the comparison is for the type alone: PHP compares a numeric string with an int as numbers.
+            if (preg_match('/^[1-9]\d{0,2}$/', $day) !== 1 || ($parsed !== [] && (int) $day <= $parsed[array_key_last($parsed)])) { // @pest-mutate-ignore: RemoveIntegerCast
                 return null;
             }
             $parsed[] = (int) $day;

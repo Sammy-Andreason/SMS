@@ -2,14 +2,18 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\RecordOpeningCredit;
 use App\Modules\Fees\Actions\RenderReceipt;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\PaymentMethod;
+use App\Modules\Fees\Queries\ChildFees;
 use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
+use App\Modules\School\AcademicYearStatus;
+use App\Modules\School\Models\AcademicYear;
 use App\Platform\Authorization\Role;
 use App\Platform\Files\Models\StoredFile;
 use App\Platform\Identity\Identifier;
@@ -18,6 +22,7 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Testing\TestResponse;
@@ -292,4 +297,20 @@ it('refuses the routes while fees are switched off and to a facilitator', functi
         cfaGet('ugyen@example.com', cfaPath($b, $yeshi, $rest))->assertNotFound();
         cfaGet('dawa.facilitator@example.com', cfaPath($a, $pema, $rest))->assertForbidden();
     }
+});
+
+it('lists every charge still owed, to the last chhetrum, when no academic year is current', function (): void {
+    ['pema' => $pema] = cfaSchool();
+    // March paid but for one chhetrum; then the year is closed and none is current.
+    FeePayments::record([new PaymentLineInput($pema->id, Money::parse('13999.99'))], on: '2026-11-12', ref: 'MB-4011');
+    AcademicYear::query()->update(['status' => AcademicYearStatus::Closed->value]);
+    $today = CarbonImmutable::parse('2026-11-15');
+
+    $dues = ChildFees::dues($pema, $today);
+    expect($dues[0]['due_on']->toDateString())->toBe('2026-03-10')
+        ->and($dues[0]['owed']->formatPlain())->toBe('0.01')
+        ->and(array_filter($dues, fn (array $due): bool => ! $due['owed']->isPositive()))->toBe([])
+        // The dues given are the ones summed: none given, nothing owed.
+        ->and(ChildFees::summary($pema, $today, [])['owed']->formatPlain())->toBe('0.00')
+        ->and(ChildFees::summary($pema, $today)['owed']->formatPlain())->not->toBe('0.00');
 });

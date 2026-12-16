@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Actions\ConfirmPaymentClaim;
 use App\Modules\Fees\Actions\RejectPaymentClaim;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\ClaimStatus;
@@ -23,10 +24,13 @@ use App\Platform\Notifications\Channel;
 use App\Platform\Notifications\Models\DeviceToken;
 use App\Platform\Notifications\Models\InboxNotification;
 use App\Platform\Notifications\Models\NotificationDelivery;
+use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\MissingSchoolContext;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeClaims;
 use Tests\Support\FeeEnrolments;
@@ -219,4 +223,16 @@ it('keeps the not-matched notice when the number stands only on a voided payment
 
     expect(InboxNotification::query()->where('recipient_id', $deki->id)->orderBy('created_at')->orderBy('id')->pluck('title')->all())
         ->toBe(['Payment proof not matched', 'Payment proof not matched']);
+});
+
+it('needs a school to confirm or reject, before anything else is asked', function (): void {
+    ['accountant' => $accountant, 'pema' => $pema, 'deki' => $deki] = rpcSchool();
+    $own = rpcClaim($pema, $deki);
+    // The clerk is Deki herself, which would be refused as her own claim: without a school, the school is asked first.
+    Auth::guard('web')->setUser($accountant);
+    app()->instance(AccessContext::class, new AccessContext($accountant->id, [Role::Accountant, Role::Parent], null, [$deki->id], null, app(PermissionRegistry::class)));
+    app(CurrentSchool::class)->clear();
+
+    expect(fn () => rpcReject($own))->toThrow(MissingSchoolContext::class)
+        ->and(fn () => app(ConfirmPaymentClaim::class)->handle($own, (string) Str::uuid7()))->toThrow(MissingSchoolContext::class);
 });
