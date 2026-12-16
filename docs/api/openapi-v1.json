@@ -171,7 +171,7 @@
                         ]
                     },
                     "decided_by": {
-                        "description": "The name of the one who approved or rejected it.",
+                        "description": "The name on the staff record of the one who approved or rejected it, or \"The office\" when they have none here.",
                         "type": [
                             "string",
                             "null"
@@ -1892,7 +1892,7 @@
         },
         "/v1/schools/{school}/attendance/leave-requests": {
             "get": {
-                "description": "`status=waiting` (the default): the requests still waiting, oldest asked first. `status=answered`: those\naccepted or declined, newest first. Of the sections whose roll call I take today, or of every section when I\nmay take any section's roll call. A page of `limit` (default 50, at most 100) with `meta.next_cursor`.",
+                "description": "`status=waiting` (the default): the requests still waiting that I may answer, oldest asked first: those of a\nsection whose roll call I take on the request's first day. `status=answered`: those accepted or declined, newest\nfirst, of the sections whose roll call I take today. Every section's when I may take any section's roll call. A page of `limit` (default 50, at most 100) with `meta.next_cursor`.",
                 "operationId": "leaveQueue.index",
                 "parameters": [
                     {
@@ -10051,6 +10051,52 @@
                             }
                         },
                         "description": "Unprocessable Content"
+                    },
+                    "429": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "auth.too_many_requests"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                429
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Too Many Requests"
                     }
                 },
                 "summary": "Ask for leave",
@@ -10533,6 +10579,52 @@
                             }
                         },
                         "description": "Conflict"
+                    },
+                    "429": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "auth.too_many_requests"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                429
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Too Many Requests"
                     }
                 },
                 "summary": "Cancel my leave request",
@@ -11263,6 +11355,52 @@
                             }
                         },
                         "description": "Unprocessable Content"
+                    },
+                    "429": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "auth.too_many_requests"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                429
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Too Many Requests"
                     }
                 },
                 "summary": "Check in for today",
