@@ -23,6 +23,7 @@ use App\Modules\Fees\Actions\RecordOpeningDeposit;
 use App\Modules\Fees\Actions\RecordPayment;
 use App\Modules\Fees\Actions\RequestDepositRelease;
 use App\Modules\Fees\Actions\SaveFeeHead;
+use App\Modules\Fees\Actions\SaveInstalment;
 use App\Modules\Fees\Actions\SetPlanForMany;
 use App\Modules\Fees\Actions\SwitchFeesOn;
 use App\Modules\Fees\ConcessionMethod;
@@ -33,6 +34,7 @@ use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\DuesContext;
@@ -98,8 +100,10 @@ use LogicException;
  *  - Demo Pilot School only (the fees side, end to end; task 21 carry 1): Books set up
  *    from 1 January (switched over on 1 March, two bank accounts); fees switched on from March; the default fee
  *    calendar; the schedule published at the pilot school's own prices (PILOT_FEES: tuition Nu. 12,500 a month, no
- *    plan discount, so Nu. 75,000 a half-year and Nu. 150,000 a year; admission Nu. 2,000 once; the additional
- *    learning resource fee Nu. 2,000 a year); three students half-yearly and two annual, the rest monthly; one 25%
+ *    plan discount, so Nu. 37,500 a quarter, Nu. 75,000 a half-year and Nu. 150,000 a year; admission Nu. 2,000
+ *    once; the additional learning resource fee Nu. 2,000 a year), its quarterly instalments issued on 1 March,
+ *    1 April, 1 July and 1 October and its second half-yearly one on 1 July (each due on the 10th; pilot plan F1.2);
+ *    one student quarterly, three half-yearly and two annual, the rest monthly; one 25%
  *    scholarship (proposed by the accountant, approved by the principal); one opening arrears and one opening
  *    credit; dues generated to today; payments by mBoB, MPay and cash, one shared by a sibling pair and one that
  *    leaves money in advance. Second Demo School has no fees (Books set up the same way, fees off).
@@ -178,6 +182,16 @@ class DemoSeeder extends Seeder
     private const array HALF_YEARLY = [4, 5, 6];
 
     private const array ANNUAL = [7, 8];
+
+    /** The pilot's one quarterly payer (pilot plan F1.2), from the first fee month. */
+    private const int QUARTERLY = 18;
+
+    /**
+     * The pilot's own issue days, as months after the fee year's first (pilot plan F1.2; spec R7, R42): the quarterly
+     * plan's four instalments on 1 March, 1 April, 1 July and 1 October, the half-yearly plan's second on 1 July,
+     * each due on the 10th. By plan, then seq; a row not listed keeps the default's dates.
+     */
+    private const array PILOT_ISSUE_MONTHS = ['quarterly' => [2 => 1, 3 => 4, 4 => 7], 'half_yearly' => [2 => 4]];
 
     private const int SCHOLAR = 9;
 
@@ -357,6 +371,7 @@ class DemoSeeder extends Seeder
         // The school's own expense headings and capital items, as its accountant sent them on 15 December 2026.
         PilotChart::apply();
         app(CreateFeeCalendar::class)->handle($year, null);
+        $this->pilotDates($year, $start);
         $draft = FeeScheduleVersion::query()->where('academic_year_id', $year->id)->with(['lines', 'terms'])->sole();
         // The school's own prices, for every class, in place of the draft's default (tuition Nu. 14,000 a month).
         $heads = FeeHead::query()->whereIn('code', array_keys(self::PILOT_FEES))->get()->keyBy('code');
@@ -371,6 +386,7 @@ class DemoSeeder extends Seeder
         $ids = fn (array $indexes): array => array_map(fn (int $i): string => $enrolments[$i]->id, $indexes);
         app(SetPlanForMany::class)->handle($ids(self::HALF_YEARLY), FeePlan::HalfYearly, $start);
         app(SetPlanForMany::class)->handle($ids(self::ANNUAL), FeePlan::Annual, $start);
+        app(SetPlanForMany::class)->handle($ids([self::QUARTERLY]), FeePlan::Quarterly, $start);
 
         // A quarter off tuition for one student, the accountant's proposal and the principal's approval.
         $concession = app(ProposeConcession::class)->handle($enrolments[self::SCHOLAR], FeeConcessionType::query()->where('name', 'Scholarship')->firstOrFail(),
@@ -409,6 +425,21 @@ class DemoSeeder extends Seeder
         $this->deposits($school, $enrolments, $today, $bank, $accountant, $principal);
         // Everything owed and Nu. 4,000 more: held in advance. Written last: it marks the seed finished (seeded()).
         $pay(PaymentMethod::Mpay, $bank, self::LAST_PAYMENT_REF, [[15, ($owed[$enrolments[15]->student_id] ?? Money::zero())->plus(Money::ngultrum(4_000))]]);
+    }
+
+    /**
+     * The pilot's issue days (PILOT_ISSUE_MONTHS) on the fee calendar just made, before any charge uses a row (a used
+     * row's dates are frozen): SaveInstalment, as the accountant moves them on the Calendar screen.
+     */
+    private function pilotDates(AcademicYear $year, CarbonImmutable $start): void
+    {
+        foreach (self::PILOT_ISSUE_MONTHS as $plan => $rows) {
+            foreach ($rows as $seq => $months) {
+                $issueOn = $start->addMonths($months);
+                $row = FeePlanInstalment::query()->where('academic_year_id', $year->id)->where('plan', FeePlan::from($plan))->where('seq', $seq)->sole();
+                app(SaveInstalment::class)->handle($row, $issueOn, $issueOn->setDay(10));
+            }
+        }
     }
 
     /**

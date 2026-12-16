@@ -6,12 +6,17 @@ use App\Modules\Fees\Actions\CreateFeeCalendar;
 use App\Modules\Fees\Actions\PublishSchedule;
 use App\Modules\Fees\Actions\RecreateFeeCalendar;
 use App\Modules\Fees\Actions\SetFeePlan;
+use App\Modules\Fees\Actions\SettleLeaver;
 use App\Modules\Fees\Actions\StartScheduleDraft;
+use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Livewire\Calendar;
 use App\Modules\Fees\Livewire\FeeSetup;
 use App\Modules\Fees\Livewire\FeeStatus as FeeStatusScreen;
 use App\Modules\Fees\Livewire\Schedule;
+use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeChargeAdjustment;
+use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
 use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\Fees\Models\FeeSchedulePlanTerm;
@@ -19,7 +24,9 @@ use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\Queries\FeeStatusFilter;
 use App\Modules\Fees\ScheduleStatus;
 use App\Modules\Fees\Support\FeesTemplate;
+use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\Models\Enrolment;
+use App\Modules\People\Models\Student;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\Section;
 use App\Platform\Audit\Models\AuditEvent;
@@ -200,4 +207,56 @@ it('shows four plans on the schedule, the calendar, fee setup and the fee status
     Livewire::test(FeeSetup::class)->set('section', $section->id)->assertViewHas('planOptions', $labels);
     Livewire::test(FeeStatusScreen::class)->assertViewHas('plans', $labels);
     expect(FeeStatusFilter::from(['plan' => 'quarterly'])?->plan)->toBe('quarterly');
+});
+
+it('charges a quarterly payer who joins mid-quarter only the months left in it first (pilot plan F1.2, the controller\'s extra a)', function (): void {
+    ['section' => $section] = quarterlySchool();
+    $tashi = FeeEnrolments::enrol($section, 'Tashi', '2026-04-15');
+    app(SetFeePlan::class)->handle($tashi, FeePlan::Quarterly, CarbonImmutable::parse('2026-03-01'));
+    FeeDues::generate($tashi, '2026-12-01');
+
+    expect(array_map(fn (array $row): array => array_slice($row, 0, 4), array_values(array_filter(FeeDues::rows($tashi), fn (array $row): bool => $row[0] === 'TUI'))))->toBe([
+        ['TUI', '2026-04-01..2026-05-31', 2, 'Nu. 25,000.00'],
+        ['TUI', '2026-06-01..2026-08-31', 3, 'Nu. 37,500.00'],
+        ['TUI', '2026-09-01..2026-11-30', 3, 'Nu. 37,500.00'],
+        ['TUI', '2026-12-01..2027-02-28', 3, 'Nu. 37,500.00'],
+    ]);
+});
+
+it('cancels a quarterly leaver\'s months after the month they leave, inside a charged quarter and the next (pilot plan F1.2, the controller\'s extra a)', function (): void {
+    ['section' => $section] = quarterlySchool();
+    $pema = quarterlyPayer($section);
+    [, , $autumn, $winter] = FeeCharge::query()->where('enrolment_id', $pema->id)->where('fee_head_id', FeeDues::head('TUI')->id)->orderBy('covers_from')->get()->all();
+
+    // Leaving on 10 October keeps October: November goes from the September to November quarter, and the whole
+    // December to February quarter, each by month.
+    app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-10-10'], Student::query()->findOrFail($pema->student_id));
+    app(SettleLeaver::class)->handle(FeeEnrolment::query()->where('enrolment_id', $pema->id)->sole(), 'Left on 10 October');
+
+    $cancelled = FeeChargeAdjustment::query()->where('kind', AdjustmentKind::Cancellation)->orderBy('months_from')->get()
+        ->map(fn (FeeChargeAdjustment $a): array => [$a->fee_charge_id, $a->amount->format(), $a->months_from?->toDateString()])->all();
+    expect($cancelled)->toBe([[$autumn->id, 'Nu. 12,500.00', '2026-11-01'], [$winter->id, 'Nu. 37,500.00', '2026-12-01']]);
+});
+
+it('refuses a change to or from quarterly inside a charged quarter, and takes it from the next month not charged (pilot plan F1.2, the controller\'s extra a)', function (): void {
+    ['section' => $section] = quarterlySchool();
+    // Charged through the September to November quarter, as of 15 November.
+    $pema = FeeEnrolments::enrol($section);
+    app(SetFeePlan::class)->handle($pema, FeePlan::Quarterly, CarbonImmutable::parse('2026-03-01'));
+    // Monthly, charged March to November.
+    $karma = FeeEnrolments::enrol($section, 'Karma');
+    FeeDues::generate($karma, '2026-11-15');
+
+    expect(refusedWith(fn () => app(SetFeePlan::class)->handle($pema, FeePlan::Monthly, CarbonImmutable::parse('2026-10-01'))))->toBe('from_month|fees.enrolment.month_charged')
+        ->and(refusedWith(fn () => app(SetFeePlan::class)->handle($karma, FeePlan::Quarterly, CarbonImmutable::parse('2026-11-01'))))->toBe('from_month|fees.enrolment.month_charged');
+
+    // From December, the first month not charged: Pema monthly, Karma on the December to February quarter.
+    app(SetFeePlan::class)->handle($pema, FeePlan::Monthly, CarbonImmutable::parse('2026-12-01'));
+    app(SetFeePlan::class)->handle($karma, FeePlan::Quarterly, CarbonImmutable::parse('2026-12-01'));
+    FeeDues::generate($pema, '2026-12-01');
+    FeeDues::generate($karma, '2026-12-01');
+
+    $last = fn (Enrolment $enrolment): array => array_slice(array_values(array_filter(FeeDues::rows($enrolment), fn (array $row): bool => $row[0] === 'TUI'))[count(array_filter(FeeDues::rows($enrolment), fn (array $row): bool => $row[0] === 'TUI')) - 1], 1, 3);
+    expect($last($pema))->toBe(['2026-12-01..2026-12-31', 1, 'Nu. 12,500.00'])
+        ->and($last($karma))->toBe(['2026-12-01..2027-02-28', 3, 'Nu. 37,500.00']);
 });

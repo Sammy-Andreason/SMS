@@ -138,7 +138,9 @@ final readonly class GenerateDues
      * Among $enrolments (academic years loaded), from a plain read: the ids with a charge expected as of $asOf
      * (`pending`; the nightly job's shortcut, a chunk at a time: what is found is read again under the locks before it
      * is written, and a charge that becomes due meanwhile is made by the next run), and the ids whose year has no fee
-     * calendar yet (`noCalendar`: nothing can be billed until it is made).
+     * calendar yet (`noCalendar`: nothing can be billed until it is made). An enrolment with no fee enrolment whose
+     * default plan has no row in its year's calendar is pending too, so its refusal (EnsureFeeEnrolment's
+     * `fees.enrolment.plan_not_in_calendar`) is made and counted, never a silent nothing (pilot plan R41).
      *
      * @param  Collection<int, Enrolment>  $enrolments
      * @return array{pending: list<string>, noCalendar: list<string>}
@@ -151,7 +153,7 @@ final readonly class GenerateDues
         foreach (DuesInputs::forMany($live, $context) as $enrolmentId => $inputs) {
             if ($inputs === null) {
                 $found['noCalendar'][] = $enrolmentId;
-            } elseif ($inputs->charges($asOf) !== []) {
+            } elseif ($inputs->charges($asOf) !== [] || $inputs->defaultPlanNotInCalendar()) {
                 $found['pending'][] = $enrolmentId;
             }
         }

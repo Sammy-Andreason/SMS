@@ -9,6 +9,7 @@ use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
 use App\Modules\Fees\Queries\FeeEnrolmentLocks;
 use App\Modules\Fees\Queries\FeeMonths;
+use App\Modules\Fees\Support\CalendarPlans;
 use App\Modules\Fees\Support\FeeEnrolmentMonths;
 use App\Modules\Fees\Support\FeesStartState;
 use App\Modules\People\EnrolmentStatus;
@@ -39,7 +40,9 @@ use App\Platform\Tenancy\CurrentSchool;
  *
  * Refused for a void enrolment (`enrolment`, `fees.enrolment.void`: it counts for nothing, O12), before the
  * enrolment's year has a fee calendar (`calendar`, `fees.calendar.missing`: no billing period yet), and before fees
- * are started (`form`, `fees.start.not_started`: no start month).
+ * are started (`form`, `fees.start.not_started`: no start month), and when the school's default plan
+ * (`fees.default_plan`) has no rows in the year's calendar (`plan`, `fees.enrolment.plan_not_in_calendar`: it would
+ * bill nothing; pilot plan R41, AddPlanToCalendar adds them).
  */
 final readonly class EnsureFeeEnrolment
 {
@@ -80,6 +83,12 @@ final readonly class EnsureFeeEnrolment
                 ?? throw new FieldError('form', 'fees.start.not_started');
             $period = FeeEnrolmentMonths::of($enrolment, $feeMonths, $start)->defaultPeriod();
 
+            // R41: a default plan the year's calendar has no rows of would bill the student nothing, the once heads too.
+            $plan = FeePlan::from($this->settings->string('fees.default_plan'));
+            if (! CalendarPlans::has($enrolment->academic_year_id, $plan)) {
+                throw new FieldError('plan', 'fees.enrolment.plan_not_in_calendar', CalendarPlans::replace($enrolment->academic_year_id, $plan));
+            }
+
             $feeEnrolment = FeeEnrolment::query()->create([
                 'enrolment_id' => $enrolment->id,
                 'billing_from' => $period['from']->toDateString(),
@@ -88,7 +97,7 @@ final readonly class EnsureFeeEnrolment
             ]);
             FeeEnrolmentPlan::query()->create([
                 'fee_enrolment_id' => $feeEnrolment->id,
-                'plan' => FeePlan::from($this->settings->string('fees.default_plan')),
+                'plan' => $plan,
                 'effective_from' => $period['from']->toDateString(),
             ]);
 

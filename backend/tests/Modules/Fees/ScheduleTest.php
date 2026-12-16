@@ -116,7 +116,7 @@ it('switching fees on starts a draft with Nu. 14,000 for every class', function 
     [$a] = twoSchools();
     ['year' => $year, 'five' => $five, 'draft' => $draft, 'tuition' => $tuition] = scheduleSchool($a);
 
-    // D1 and D2: one line, tuition for every class at Nu. 14,000 a month; the three plans with no discount. A draft,
+    // D1 and D2: one line, tuition for every class at Nu. 14,000 a month; every plan with no discount. A draft,
     // dated from the year's first month until it is published.
     expect($draft->status)->toBe(ScheduleStatus::Draft)
         ->and($draft->effective_from->toDateString())->toBe('2026-03-01')

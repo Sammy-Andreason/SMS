@@ -7,6 +7,7 @@ use App\Modules\Banking\Jobs\MatchBankLinesJob;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\DepositKind;
 use App\Modules\Fees\DepositReleaseStatus;
+use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Ledger\FeesSubledgerChecks;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
@@ -17,6 +18,7 @@ use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Posting\DepositReceived;
@@ -214,7 +216,7 @@ function demoMoneySide(School $pilot, School $second): void
         };
         $students = Student::query()->count();
 
-        expect($prices)->toBe([[1, 'Nu. 12,500.00'], [6, 'Nu. 75,000.00'], [12, 'Nu. 150,000.00']])
+        expect($prices)->toBe([[1, 'Nu. 12,500.00'], [3, 'Nu. 37,500.00'], [6, 'Nu. 75,000.00'], [12, 'Nu. 150,000.00']])
             // The admission fee of Nu. 2,000, once, on each student's first enrolment; and the additional learning
             // resource fee of Nu. 2,000, once a year, on the head the standard list calls Development.
             ->and($once('ADM'))->toBe([$students, $students, ['Nu. 2,000.00']])
@@ -222,6 +224,7 @@ function demoMoneySide(School $pilot, School $second): void
             ->and(FeeHead::query()->where('code', 'DEV')->sole()->name)->toBe('Additional learning resource fee')
             ->and($plans['half_yearly'] ?? 0)->toBe(3)
             ->and($plans['annual'] ?? 0)->toBe(2)
+            ->and($plans['quarterly'] ?? 0)->toBe(1)
             ->and(FeeConcession::query()->whereNotNull('decided_at')->count())->toBe(1)
             ->and(FeeChargeAdjustment::query()->where('kind', AdjustmentKind::Concession)->count())->toBeGreaterThan(0)
             ->and(FeeCharge::query()->where('source', 'opening')->count())->toBe(1)
@@ -265,6 +268,53 @@ function demoDeposits(School $pilot): void
             ->and(array_values(demoFormatted(DepositsHeld::perStudent())))->toBe(array_fill(0, 5, 'Nu. 12,500.00'))
             ->and($owed('2400'))->toBe(62_500_00)
             ->and($owed('4295'))->toBe(2_500_00);
+    });
+}
+
+/**
+ * "Issues the pilot's quarterly instalments on 1 March, 1 April, 1 July and 1 October 2026, each due on the 10th, and
+ * the second half-yearly instalment on 1 July" (pilot plan F1.2; spec R7, R42): the school's own dates, moved on the
+ * calendar before any charge used its rows. The other rows keep the default's dates.
+ */
+function demoPilotDates(School $pilot): void
+{
+    inSchool($pilot, function (): void {
+        $year = AcademicYear::query()->where('status', AcademicYearStatus::Current)->sole();
+        $rows = fn (FeePlan $plan): array => FeePlanInstalment::query()->where('academic_year_id', $year->id)->where('plan', $plan)->orderBy('seq')->get()
+            ->map(fn (FeePlanInstalment $row): array => [$row->covers_from->toDateString(), $row->issue_on->toDateString(), $row->due_on->toDateString()])->all();
+
+        expect($rows(FeePlan::Quarterly))->toBe([
+            ['2026-03-01', '2026-03-01', '2026-03-10'],
+            ['2026-06-01', '2026-04-01', '2026-04-10'],
+            ['2026-09-01', '2026-07-01', '2026-07-10'],
+            ['2026-12-01', '2026-10-01', '2026-10-10'],
+        ])
+            ->and($rows(FeePlan::HalfYearly))->toBe([
+                ['2026-03-01', '2026-03-01', '2026-03-10'],
+                ['2026-09-01', '2026-07-01', '2026-07-10'],
+            ])
+            ->and($rows(FeePlan::Annual))->toBe([['2026-03-01', '2026-03-01', '2026-03-10']])
+            ->and($rows(FeePlan::Monthly)[8])->toBe(['2026-11-01', '2026-11-01', '2026-11-10']);
+    });
+}
+
+/**
+ * "Seeds one quarterly payer charged Nu. 37,500 for each instalment issued so far" (pilot plan F1.2): on 18 November
+ * all four quarters are issued, three months each at Nu. 12,500.
+ */
+function demoQuarterlyPayer(School $pilot): void
+{
+    inSchool($pilot, function (): void {
+        $feeEnrolment = FeeEnrolmentPlan::query()->where('plan', FeePlan::Quarterly)->sole()->feeEnrolment;
+        $tuition = FeeCharge::query()->where('enrolment_id', $feeEnrolment->enrolment_id)->where('fee_head_id', FeeHead::query()->where('code', 'TUI')->sole()->id)
+            ->orderBy('covers_from')->get()->map(fn (FeeCharge $charge): array => [$charge->covers_from?->toDateString(), $charge->months, $charge->amount->format()])->all();
+
+        expect($tuition)->toBe([
+            ['2026-03-01', 3, 'Nu. 37,500.00'],
+            ['2026-06-01', 3, 'Nu. 37,500.00'],
+            ['2026-09-01', 3, 'Nu. 37,500.00'],
+            ['2026-12-01', 3, 'Nu. 37,500.00'],
+        ]);
     });
 }
 
@@ -469,7 +519,7 @@ function demoDirectorInbox(School $pilot): void
     http()->actingAs($director)->get('/s/'.DemoSeeder::PILOT.'/payables/approvals')->assertForbidden();
 }
 
-it('the seeded demo: two usable schools, the pilot\'s money side tied and nothing sent, definers and RLS, seeded once, isolation', function (): void {
+it('the seeded demo: two usable schools, the pilot\'s money side tied and nothing sent, its fee dates and quarterly payer, definers and RLS, seeded once, isolation', function (): void {
     // One seed for every check that only reads it (Phase G review M-2). The queue is faked before it, so "nothing
     // sent" sees every job the seed queued; the isolation block signs a user in, so it runs last.
     Queue::fake();
@@ -478,6 +528,8 @@ it('the seeded demo: two usable schools, the pilot\'s money side tied and nothin
     demoUsableSchools($pilot, $second);
     demoMoneySide($pilot, $second);
     demoDeposits($pilot);
+    demoPilotDates($pilot);
+    demoQuarterlyPayer($pilot);
     demoPilotRules($pilot, $second);
     demoDefinersAndRls();
     demoSeedsOnce();

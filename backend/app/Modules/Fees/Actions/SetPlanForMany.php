@@ -8,6 +8,7 @@ use App\Modules\Fees\Actions\Concerns\ChangesFeeEnrolment;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeEnrolment;
+use App\Modules\Fees\Support\CalendarPlans;
 use App\Modules\People\Models\Enrolment;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
@@ -27,7 +28,9 @@ use Illuminate\Support\Str;
  * one of the school's enrolments (`form`, `fees.setup.not_found`); a month that is not a first of month
  * (`from_month`, `fees.enrolment.not_first_of_month`) or comes after one student's billing period (`from_month`,
  * `fees.setup.month_after_period_for`, naming the student), or is already charged for one student (`from_month`,
- * `fees.setup.month_charged_for`, naming them, D6). Needs fees.enrolment.manage. Once it commits, each enrolment's
+ * `fees.setup.month_charged_for`, naming them, D6), or one student's year has no fee calendar rows of the plan
+ * (`plan`, `fees.setup.plan_not_in_calendar_for`, naming the first in student id order; pilot plan R41). Needs
+ * fees.enrolment.manage. Once it commits, each enrolment's
  * dues are generated (GenerateDues, after commit).
  */
 final readonly class SetPlanForMany
@@ -62,6 +65,12 @@ final readonly class SetPlanForMany
 
             $feeEnrolmentIds = $enrolments->map(fn (Enrolment $enrolment): string => $this->ensure->handle($enrolment)->id)->values()->all();
             $locked = FeeEnrolment::query()->whereIn('id', $feeEnrolmentIds)->orderBy('id')->lockForUpdate()->get();
+            // R41: the first student (in student id order) whose year's calendar has no rows of the plan.
+            $billable = CalendarPlans::yearsWith($plan, array_values(array_unique($enrolments->map(fn (Enrolment $enrolment): string => $enrolment->academic_year_id)->values()->all())));
+            $unbillable = $enrolments->first(fn (Enrolment $enrolment): bool => ! in_array($enrolment->academic_year_id, $billable, true));
+            if ($unbillable !== null) {
+                throw new FieldError('plan', 'fees.setup.plan_not_in_calendar_for', [...CalendarPlans::replace($unbillable->academic_year_id, $plan), 'name' => $unbillable->student->fullName()]);
+            }
             $covers = SetFeePlan::planCovers(array_values($locked->map(fn (FeeEnrolment $row): string => $row->enrolment_id)->all()));
             foreach ($locked as $row) {
                 try {

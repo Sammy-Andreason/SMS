@@ -216,6 +216,7 @@ final class MoneyProperty
         'schedules published' => 0,
         'plans set' => 0,
         'plans set for two' => 0,
+        'quarterly plans set' => 0,
         'split instalments issued' => 0,
         'bills at the limit' => 0,
         'bills approved on submit' => 0,

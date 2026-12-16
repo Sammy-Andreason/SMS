@@ -449,6 +449,7 @@ final class Operations
             }
             $run->counts['plans set']++;
             $run->counts['plans set for two'] += count($enrolments) > 1 ? 1 : 0;
+            $run->counts['quarterly plans set'] += $plan === FeePlan::Quarterly ? 1 : 0;
         }, ['from_month|fees.enrolment.month_charged', 'from_month|fees.enrolment.month_after_period', 'from_month|fees.setup.month_charged_for', 'from_month|fees.setup.month_after_period_for'], null);
     }
 

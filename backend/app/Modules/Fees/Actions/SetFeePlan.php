@@ -11,6 +11,7 @@ use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
+use App\Modules\Fees\Support\CalendarPlans;
 use App\Modules\People\Models\Enrolment;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
@@ -27,7 +28,9 @@ use Carbon\CarbonImmutable;
  *
  * Refused: a month that is not a first of month (`from_month`, `fees.enrolment.not_first_of_month`), is after the
  * billing period (`from_month`, `fees.enrolment.month_after_period`), or is already charged for a plan head
- * (`from_month`, `fees.enrolment.month_charged`, D6; the month as taken, from the first billed one). Needs
+ * (`from_month`, `fees.enrolment.month_charged`, D6; the month as taken, from the first billed one), and a plan the
+ * enrolment's year has no fee calendar rows of (`plan`, `fees.enrolment.plan_not_in_calendar`, naming the year and
+ * the plan: AddPlanToCalendar adds them; pilot plan R41), which would bill the student nothing. Needs
  * fees.enrolment.manage. In one transaction: the enrolment's fee enrolment, made with the defaults if it has none
  * (EnsureFeeEnrolment), locked FOR UPDATE, changed and confirmed (confirmed_by_user_id); a refusal makes nothing.
  * Once it commits, the enrolment's dues are generated (GenerateDues, after commit).
@@ -46,6 +49,10 @@ final readonly class SetFeePlan
 
         Transactions::run(function () use ($enrolment, $plan, $fromMonth, $userId): void {
             $locked = self::lockFeeEnrolment($this->ensure->handle($enrolment));
+            // R41: a plan the year's calendar has no rows of would bill nothing, silently.
+            if (! CalendarPlans::has($enrolment->academic_year_id, $plan)) {
+                throw new FieldError('plan', 'fees.enrolment.plan_not_in_calendar', CalendarPlans::replace($enrolment->academic_year_id, $plan));
+            }
             self::applyLocked($locked, $plan, $fromMonth, $userId, self::planCovers([$locked->enrolment_id])[$locked->enrolment_id] ?? []);
         });
     }

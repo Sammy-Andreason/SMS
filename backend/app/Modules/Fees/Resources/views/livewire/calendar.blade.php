@@ -2,7 +2,7 @@
     The fee calendar of one academic year. The year picker; then, before the calendar is made, the twelve fee months
     as the default would bill them (those after the year ends marked), the choice for those, and "Create default
     calendar"; once made, a table per plan with each row's months and dates (an unused row editable in place), the
-    choice again and "Recreate" while nothing is charged.
+    choice again and "Recreate" while nothing is charged; a plan with no rows in the year offers to add them.
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('fees.setup.eyebrow')" :title="__('fees.calendar.title')" :subtitle="__('fees.calendar.subtitle')" />
@@ -53,6 +53,10 @@
             @foreach ($plans as $plan)
                 <section class="ui-panel flex flex-col gap-3" aria-labelledby="calendar-{{ $loop->index }}">
                     <h2 id="calendar-{{ $loop->index }}" class="m-0 text-[18px]">{{ $plan['label'] }}</h2>
+                    @if ($plan['rows'] === [])
+                        <p class="m-0 text-muted">{{ __('fees.calendar.no_plan_rows', ['plan' => $plan['name']]) }}</p>
+                        <div><button type="button" class="ui-btn" wire:click="askAddPlan('{{ $plan['value'] }}')">{{ __('fees.calendar.add_plan', ['plan' => $plan['name']]) }}</button></div>
+                    @else
                     <div class="overflow-x-auto">
                         <table class="ui-table">
                             <thead>
@@ -95,6 +99,7 @@
                             </tbody>
                         </table>
                     </div>
+                    @endif
                 </section>
             @endforeach
 
@@ -109,6 +114,11 @@
                 @endif
             </section>
         @endif
+    @endif
+
+    @if ($asking === 'add-plan')
+        <x-ui::confirm-dialog :message="__('fees.calendar.add_plan_confirm', ['plan' => $plans[$askingAbout]['name'] ?? ''])" :warning="__('fees.calendar.add_plan_warning')"
+            confirm="addPlan" cancel="stopAsking" :confirm-label="__('fees.calendar.add_plan', ['plan' => $plans[$askingAbout]['name'] ?? ''])" />
     @endif
 
     @if ($asking === 'recreate')

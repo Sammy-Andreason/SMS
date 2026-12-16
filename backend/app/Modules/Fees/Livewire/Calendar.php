@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Livewire;
 
+use App\Modules\Fees\Actions\AddPlanToCalendar;
 use App\Modules\Fees\Actions\CreateFeeCalendar;
 use App\Modules\Fees\Actions\RecreateFeeCalendar;
 use App\Modules\Fees\Actions\SaveInstalment;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeePlanInstalment;
+use App\Modules\Fees\Support\CalendarPlans;
 use App\Modules\Fees\Support\CalendarUse;
 use App\Modules\Fees\Support\DefaultCalendar;
 use App\Modules\Fees\Support\FeeYear;
@@ -37,7 +39,9 @@ use Livewire\Component;
  * with the instalment of the year's last month in session (December), then "Create default calendar"
  * (CreateFeeCalendar, which saves the choice as `fees.calendar.last_issue_month`). Once made: per plan its rows,
  * each row's issue and due dates editable (SaveInstalment, the public save()) until a charge uses it, and
- * "Recreate" from the template and the choice (RecreateFeeCalendar, confirmed) while no row is used.
+ * "Recreate" from the template and the choice (RecreateFeeCalendar, confirmed) while no row is used, and for a plan
+ * with no rows in the year (one made before quarterly existed), "Add the plan to this year" (AddPlanToCalendar,
+ * confirmed; pilot plan F1.2), used or not.
  * fees.setup.manage, re-checked on every write.
  */
 #[Layout('ui::layouts.school')]
@@ -109,6 +113,32 @@ class Calendar extends Component
         }
     }
 
+    /** Opens the confirm dialog for adding $plan's rows to the year shown (a plan with none there). */
+    public function askAddPlan(string $plan): void
+    {
+        $this->requirePermission(FeesPermission::SETUP);
+        abort_if(FeePlan::tryFrom($plan) === null, 404);
+        $this->ask('add-plan', $plan);
+    }
+
+    /** Adds the plan the dialog was opened for (AddPlanToCalendar); only from the confirm dialog. */
+    public function addPlan(): void
+    {
+        $this->requirePermission(FeesPermission::SETUP);
+
+        $plan = FeePlan::tryFrom((string) $this->asked('add-plan'));
+        if ($plan === null) {
+            return;
+        }
+        $this->stopAsking();
+        $year = $this->yearModel();
+
+        if ($year !== null && $this->attempt(fn () => app(AddPlanToCalendar::class)->handle($year, $plan), fields: self::FIELDS)) {
+            $this->load();
+            $this->showSaved(__('fees.calendar.plan_added', ['plan' => CalendarPlans::name($plan)]));
+        }
+    }
+
     public function edit(string $id): void
     {
         $this->requirePermission(FeesPermission::SETUP);
@@ -153,7 +183,7 @@ class Calendar extends Component
 
         $plans = [];
         foreach (Options::fromEnum(FeePlan::class, 'fees.plan.') as $plan => $label) {
-            $plans[$plan] = ['label' => $label, 'rows' => []];
+            $plans[$plan] = ['value' => $plan, 'label' => $label, 'name' => CalendarPlans::name(FeePlan::from($plan)), 'rows' => []];
         }
         foreach ($rows as $row) {
             $plans[$row->plan->value]['rows'][] = [

@@ -70,7 +70,20 @@ final readonly class DuesInputs
         public FeesStart $start,
         public RoundingMode $rounding,
         public array $concessions,
+        public bool $onDefaults = false,
     ) {}
+
+    /**
+     * Whether these are the defaults of an enrolment with no fee enrolment yet whose default plan has no row in the
+     * year's calendar (pilot plan R41): EnsureFeeEnrolment refuses to make it, so generation is asked to try, and its
+     * refusal is counted, rather than charges() finding nothing to make and nothing said.
+     */
+    public function defaultPlanNotInCalendar(): bool
+    {
+        $plan = $this->plans[0]->plan ?? null;
+
+        return $this->onDefaults && ! array_any($this->calendar, fn (InstalmentFacts $row): bool => $row->plan === $plan);
+    }
 
     /**
      * The inputs of each of $enrolments (their academic years loaded), by enrolment id: from its fee enrolment, or,
@@ -228,6 +241,7 @@ final readonly class DuesInputs
                 $feesStart,
                 $context->rounding(),
                 $approved,
+                $fe === null,
             );
         }
 

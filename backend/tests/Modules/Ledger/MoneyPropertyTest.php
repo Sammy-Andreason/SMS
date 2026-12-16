@@ -67,6 +67,8 @@ const MONEY_REQUIRED_COUNTS = [
     'returns the month after' => 'return the month after leaving',
     'returns later' => 'return after a month away',
     'plans set for two' => 'plan set for two students at once',
+    // Pilot plan F1.2 (the controller's extra b): a student put on the quarterly plan, so its charges are tied too.
+    'quarterly plans set' => 'student put on the quarterly plan',
     // An instalment a published price change falls inside, issued as two charges (phase C review I2, re-review R3).
     'split instalments issued' => 'split instalment issued',
     // A bill at the limit, one approved when it was submitted, one sent to the principal, and one dated in a month
