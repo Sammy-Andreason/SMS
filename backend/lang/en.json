@@ -2251,6 +2251,7 @@
     "fees.attention.settle": "Settle",
     "fees.attention.settle_confirm": "Settle this leaver's fees?",
     "fees.attention.settle_warning": "Unpaid months after the month they left are cancelled, at once or for the principal's approval. Months paid stay.",
+    "fees.attention.reissue_first": "re-issue first, on the Re-admitted tab",
     "fees.attention.settle_away": "Settle the months away",
     "fees.attention.settle_away_confirm": "Cancel what is still charged for the months this student was away?",
     "fees.attention.settle_away_warning": "The unpaid share of :away is cancelled, at once or by the principal's approval where needed. Months paid stay paid.",

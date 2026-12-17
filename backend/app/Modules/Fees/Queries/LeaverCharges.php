@@ -105,6 +105,17 @@ final class LeaverCharges
     }
 
     /**
+     * Whether the return in $back still has a settlement's marks to re-issue (phase review I1): a settlement made when
+     * the student left before it (`left_on` before $back) whose marks reach $back or later (reissuable()). Settle the
+     * months away waits for that re-issue, which reverses them and records what it dealt with; settling first could
+     * leave fees once paid as credit once the re-issue charges the later months again.
+     */
+    public static function reissueFirst(string $enrolmentId, CarbonImmutable $back): bool
+    {
+        return self::reissuable($enrolmentId, $back)->where('fee_charge_adjustments.left_on', '<', $back->toDateString())->exists();
+    }
+
+    /**
      * The settlement's cancellations in force (`leaving_from` set).
      *
      * @return Builder<FeeChargeAdjustment>

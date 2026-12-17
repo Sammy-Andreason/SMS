@@ -141,7 +141,9 @@ final class NeedsAttention
      * $studentIds, only theirs.
      *
      * @param  list<string>|null  $studentIds
-     * @return array<string, list<array{left: CarbonImmutable, from: CarbonImmutable, back: CarbonImmutable}>> fee enrolment id => each gap with months to settle
+     *                                         Each gap says whether its return still waits for a re-issue (`reissue_first`, phase review I1): Settle the months
+     *                                         away does nothing for it until then, but it stays listed, so its close stays held.
+     * @return array<string, list<array{left: CarbonImmutable, from: CarbonImmutable, back: CarbonImmutable, reissue_first: bool}>> fee enrolment id => each gap with months to settle
      */
     public static function away(?array $studentIds = null): array
     {
@@ -158,7 +160,7 @@ final class NeedsAttention
                 $charges = LeaverCharges::awayCharges($fe->enrolment, $months['from'], $months['back'])->get();
                 foreach (ChargeFactsReader::factsOf($charges) as $id => $facts) {
                     if (LeaverSettlement::away($id, $facts, $months['from'], $months['back']) !== null) {
-                        $listed[] = $months;
+                        $listed[] = [...$months, 'reissue_first' => LeaverCharges::reissueFirst($fe->enrolment_id, $months['back'])];
 
                         break;
                     }
