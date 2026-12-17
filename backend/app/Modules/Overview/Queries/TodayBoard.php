@@ -40,7 +40,7 @@ final readonly class TodayBoard
 
     /**
      * Every section's roll call on $date, in the classes' order: its taker, whether, when and by whom it was taken, and
-     * when its taker was reminded that day.
+     * when its taker (the one now, D51) was reminded that day.
      *
      * @return list<array{section_id: string, label: string, taker_staff_id: ?string, taker_name: ?string, taken: bool, taken_at: ?CarbonImmutable, taken_by_name: ?string, reminded_at: ?CarbonImmutable}>
      */
@@ -70,7 +70,7 @@ final readonly class TodayBoard
                 'taken' => $row->taken,
                 'taken_at' => $row->takenAt,
                 'taken_by_name' => $row->takenByStaffId === null ? null : ($names[$row->takenByStaffId] ?? null),
-                'reminded_at' => $reminded[$row->sectionId] ?? null,
+                'reminded_at' => $row->takerStaffId === null ? null : ($reminded[$row->sectionId][$row->takerStaffId] ?? null),
             ];
         }
 
@@ -78,8 +78,9 @@ final readonly class TodayBoard
     }
 
     /**
-     * The sections to remind on $date by $callerStaffId: no morning roll call yet, no reminder that day, and a taker
-     * who is not the caller. The one definition of "remindable", for the today's `can_remind` and RemindRollCall.
+     * The sections to remind on $date by $callerStaffId: no morning roll call yet, a taker who is not the caller, and
+     * no reminder to that taker that day (a stand-in after the taker reminded went on leave is reminded too, owner
+     * decision D51). The one definition of "remindable", for the today's `can_remind` and RemindRollCall.
      *
      * @return list<array{section_id: string, taker_staff_id: string}>
      */
@@ -89,11 +90,8 @@ final readonly class TodayBoard
         $reminded = $this->remindedOn($date);
         $out = [];
         foreach ($missing as $sectionId) {
-            if (isset($reminded[$sectionId])) {
-                continue;
-            }
             $taker = $this->takers->takerOf($sectionId, $date);
-            if ($taker !== null && $taker !== $callerStaffId) {
+            if ($taker !== null && $taker !== $callerStaffId && ! isset($reminded[$sectionId][$taker])) {
                 $out[] = ['section_id' => $sectionId, 'taker_staff_id' => $taker];
             }
         }
@@ -101,12 +99,17 @@ final readonly class TodayBoard
         return $out;
     }
 
-    /** @return array<string, CarbonImmutable> section id => when its taker was reminded on $date */
+    /**
+     * Who was reminded for each section on $date, and when (owner decision D51: a section reminded to its old taker is
+     * not reminded for a stand-in).
+     *
+     * @return array<string, array<string, CarbonImmutable>> section id => taker staff id => when
+     */
     private function remindedOn(CarbonImmutable $date): array
     {
         $out = [];
         foreach (RollCallReminder::query()->where('reminder_date', $date->toDateString())->get() as $reminder) {
-            $out[$reminder->section_id] = CarbonImmutable::instance($reminder->reminded_at);
+            $out[$reminder->section_id][$reminder->taker_staff_id] = CarbonImmutable::instance($reminder->reminded_at);
         }
 
         return $out;

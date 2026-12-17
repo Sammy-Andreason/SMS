@@ -16,7 +16,7 @@ use Illuminate\Support\Carbon;
 
 /**
  * A section's roll-call taker reminded by the principal on a day (table `roll_call_reminders`, G1, P29; insert-only,
- * written by RemindRollCall): once per section and day.
+ * written by RemindRollCall): once per section, day and taker (owner decision D51: a stand-in is reminded too).
  *
  * @property string $id
  * @property string $school_id
