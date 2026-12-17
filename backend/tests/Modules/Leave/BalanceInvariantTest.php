@@ -118,8 +118,10 @@ function balanceProblems(array $people, array $years, array $closedAtDecision): 
 }
 
 it('keeps every balance equal to the sum of its ledger lines through a random run of opens, asks, approvals, rejections, cancels and adjusts', function (int $seed): void {
-    mt_srand($seed);
     $f = LeaveAsks::school();
+    // Seeded after the fixture: its factories draw from mt_rand too, and how many draws they make can depend on what
+    // ran before in the same process, which made a seed's run differ between runs (seen in the mutation runs).
+    mt_srand($seed);
     /** @var list<array{User, Staff}> $people */
     $people = [[$f->karma, $f->karmaStaff], [$f->principal, $f->principalStaff], [$f->admin, $f->adminStaff]];
     $deciders = [$f->principal, $f->admin];
