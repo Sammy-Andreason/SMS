@@ -75,7 +75,9 @@ it('keeps at least the scope the plan has reached', function (): void {
             'app/Modules/Fees/Support/ReminderRecipient.php',
             'app/Modules/Fees/Support/ReminderSettings.php',
             'app/Modules/Fees/Support/ReminderText.php',
-        );
+        )
+        // Stage 2 Part 3 Phase G fix wave (review I2): the principal's app's Actions and queries.
+        ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Overview\Actions', 'App\Modules\Overview\Queries');
 });
 
 it('takes in every module\'s Posting and Calculation directory, and the ledger\'s Verify', function (): void {

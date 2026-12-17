@@ -47,15 +47,15 @@ final readonly class TodayBoard
     public function rollCall(CarbonImmutable $date): array
     {
         $rows = $this->status->forDay($date);
-        if ($rows === []) {
-            return [];
-        }
-
-        $sections = Section::query()->with('schoolClass')->whereIn('id', array_map(fn (SectionRollCall $row): string => $row->sectionId, $rows))->get()->keyBy('id');
-        $staffIds = array_values(array_unique(array_filter(array_merge(
-            array_map(fn (SectionRollCall $row): ?string => $row->takerStaffId, $rows),
-            array_map(fn (SectionRollCall $row): ?string => $row->takenByStaffId, $rows),
-        ), is_string(...))));
+        /** @var array<string, string> $labels section id => "V · A"; every row's section is one of this school's */
+        $labels = Section::query()->with('schoolClass')->whereIn('id', array_map(fn (SectionRollCall $row): string => $row->sectionId, $rows))->get()
+            ->mapWithKeys(fn (Section $section): array => [$section->id => $section->label()])->all();
+        // Every taker and every one who took a roll call. whereIn needs no unique list, and a null (no taker, not taken)
+        // matches no row, so none is filtered out.
+        $staffIds = [
+            ...array_map(fn (SectionRollCall $row): ?string => $row->takerStaffId, $rows),
+            ...array_map(fn (SectionRollCall $row): ?string => $row->takenByStaffId, $rows),
+        ];
         /** @var array<string, string> $names */
         $names = Staff::query()->whereIn('id', $staffIds)->pluck('name', 'id')->all();
         $reminded = $this->remindedOn($date);
@@ -64,7 +64,7 @@ final readonly class TodayBoard
         foreach ($rows as $row) {
             $out[] = [
                 'section_id' => $row->sectionId,
-                'label' => $sections->get($row->sectionId)?->label() ?? '',
+                'label' => $labels[$row->sectionId],
                 'taker_staff_id' => $row->takerStaffId,
                 'taker_name' => $row->takerStaffId === null ? null : ($names[$row->takerStaffId] ?? null),
                 'taken' => $row->taken,
@@ -86,10 +86,6 @@ final readonly class TodayBoard
     public function toRemind(CarbonImmutable $date, ?string $callerStaffId): array
     {
         $missing = $this->status->missingOn($date);
-        if ($missing === []) {
-            return [];
-        }
-
         $reminded = $this->remindedOn($date);
         $out = [];
         foreach ($missing as $sectionId) {

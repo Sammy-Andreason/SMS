@@ -84,6 +84,17 @@ it('shows today\'s staff only to a holder of staff.attendance.view as well (Phas
         ->toBe(['Deki Yangzom', 'Karma Dorji', 'Pema Choden', 'Sonam Tobgay', 'Tandin Wangmo']);
 });
 
+it('names who took a roll call when they take no section of their own', function (): void {
+    $f = O::school();
+    // Deki, the principal, takes no section today, yet takes V A's roll call for Karma.
+    R::rollCalls($f['school'], $f['deki'], $f['a'], [S::TODAY]);
+
+    $json = O::today($f['school'], $f['deki'])->assertOk();
+
+    expect($json->json('roll_call.*.taken_by_name'))->toBe(['Deki Yangzom', null])
+        ->and($json->json('roll_call.*.taker_name'))->toBe(['Karma Dorji', 'Pema Choden']);
+});
+
 it('answers school_day false on a holiday with nothing to remind', function (): void {
     $f = O::school();
     ChildLeaves::holiday($f['school'], S::TODAY);

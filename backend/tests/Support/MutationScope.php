@@ -57,6 +57,10 @@ final class MutationScope
         // reject, cancel, adjust, the year start), and the leave queries, which read the balance and the closed year.
         'App\Modules\Leave\Actions',
         'App\Modules\Leave\Queries',
+        // Stage 2 part 3 Phase G fix wave (review I2): the principal's app, its two Actions (decide leave, remind the
+        // roll-call takers) and its four queries (what waits, how many, today's board and who is remindable).
+        'App\Modules\Overview\Actions',
+        'App\Modules\Overview\Queries',
     ];
 
     /**
