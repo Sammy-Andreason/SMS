@@ -74,8 +74,9 @@ it('lists the queues waiting for the principal with their counts and web links',
 
     expect($json->json('leave_requests'))->toBeNull()
         ->and($json->collect()->keys()->all())->toBe(['leave_requests', 'queues'])
-        // Payables is off here, so its bills queue is not listed.
-        ->and(array_keys($queues))->toBe(['fees.concessions', 'fees.adjustments', 'fees.refunds', 'ledger.journals', 'ledger.budgets'])
+        // Payables is off here, so its bills queue is not listed. Part 2's leave queue is listed like any other until
+        // G3 moves it into leave_requests (P30).
+        ->and(array_keys($queues))->toBe(['fees.concessions', 'fees.adjustments', 'fees.refunds', 'leave.requests', 'ledger.journals', 'ledger.budgets'])
         ->and($queues['fees.concessions'])->toBe([
             'key' => 'fees.concessions',
             'label' => 'Concessions',

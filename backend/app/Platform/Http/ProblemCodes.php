@@ -117,6 +117,7 @@ final class ProblemCodes
 
     /** A check-in on a day the office has already marked. */
     public const string STAFF_ATTENDANCE_ALREADY_MARKED = 'staff_attendance.already_marked';
+
     /** A journal number already on a payment or on another family's waiting claim (409; extra first_used_on only). */
     public const string FEES_DUPLICATE_JOURNAL_NUMBER = 'fees.duplicate_journal_number';
 
