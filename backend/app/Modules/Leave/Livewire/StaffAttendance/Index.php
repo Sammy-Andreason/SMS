@@ -23,10 +23,10 @@ use Livewire\Component;
 /**
  * `/staff-attendance?day=` (plan D1; staff.attendance.view, checked on every request): the staff board on a day
  * (StaffToday, prototype StaffTodayScreen), today unless an earlier day is chosen, in four groups with their counts:
- * not marked yet, absent, on leave (with the type and last day of approved leave) and present (with the time they came
- * in). Each row shows the person's position and whether the office marked the day. A staff.attendance.mark holder
- * has Present, Absent and Leave on each row, only Present on a row of approved leave (T216) (MarkStaffDay, which
- * checks the permission and the day again). Each press sends the group the row was drawn in, so a check-in made
+ * not marked yet, absent, on leave (with the type and last day of approved leave; the last day alone for support, owner
+ * decision D38) and present (with the time they came in). Each row shows the person's position and whether the
+ * office marked the day. A staff.attendance.mark holder has Present, Absent and Leave on each row, only Present on a
+ * row of approved leave (T216) (MarkStaffDay, which checks the permission and the day again). Each press sends the group the row was drawn in, so a check-in made
  * since the board was drawn is not overwritten unseen (review Minor 1). Opening the screen writes nothing.
  */
 #[Layout('ui::layouts.school')]
@@ -85,8 +85,9 @@ class Index extends Component
                 'id' => $row->staffId,
                 'name' => $row->name,
                 'note' => $this->note($row, $key === 'present', $clock),
-                // Approved leave decides the day over any mark but present (T216).
-                'marks' => $row->leaveTypeName === null ? ['present', 'absent', 'leave'] : ['present'],
+                // Approved leave (told by its last day: support reads no type, D38) decides the day over any mark but
+                // present (T216).
+                'marks' => $row->leaveUntil === null ? ['present', 'absent', 'leave'] : ['present'],
             ];
             $groups[] = ['key' => $key, 'title' => __('staff_attendance.board.'.$key, ['count' => count($rows)]), 'rows' => array_map($row, $rows)];
         }
@@ -117,8 +118,9 @@ class Index extends Component
      */
     private function note(StaffTodayRow $row, bool $present, SchoolClock $clock): string
     {
-        if ($row->leaveTypeName !== null && $row->leaveUntil !== null) {
-            return __('staff_attendance.board.leave_until', ['type' => $row->leaveTypeName, 'date' => $row->leaveUntil->format('j F')]);
+        if ($row->leaveUntil !== null) {
+            // Support is told only that it is leave (D38).
+            return __('staff_attendance.board.leave_until', ['type' => $row->leaveTypeName ?? __('staff_attendance.board.on_leave'), 'date' => $row->leaveUntil->format('j F')]);
         }
 
         $parts = [$row->position ?? __('staff_attendance.board.no_position')];

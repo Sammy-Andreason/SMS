@@ -4849,6 +4849,7 @@
     "staff_attendance.board.came_in_at": "came in at :time",
     "staff_attendance.board.by_office": "marked by the office",
     "staff_attendance.board.leave_until": ":type, until :date",
+    "staff_attendance.board.on_leave": "On leave",
     "staff_attendance.board.mark_who": "Mark :name",
     "staff_attendance.board.mark.present": "Present",
     "staff_attendance.board.mark.absent": "Absent",
