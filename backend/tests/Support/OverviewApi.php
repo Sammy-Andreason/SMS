@@ -23,8 +23,10 @@ use Symfony\Component\HttpFoundation\Response;
 use Tests\TestCase;
 
 /**
- * The principal's app tests' calls (TodayTest, RemindRollCallTest, ApprovalsSummaryTest, and the leave
- * approvals of LeaveApprovalsApiTest on LeaveAsks::school()), on AttendanceSync::school(): the clock is Wednesday 6 May 2026; V A is Karma's, V B is Pema's, Deki is the principal.
+ * The principal's app tests' calls. TodayTest, RemindRollCallTest and ApprovalsSummaryTest run on school() below
+ * (AttendanceSync::school(): the clock is Wednesday 6 May 2026; V A is Karma's, V B is Pema's, Deki is the principal).
+ * LeaveApprovalsApiTest runs on LeaveAsks::school() instead (Wednesday 10 March 2027; Karma asks, Pema is the
+ * principal and Deki the school admin).
  */
 final class OverviewApi
 {
@@ -119,6 +121,8 @@ final class OverviewApi
         Auth::forgetGuards();
         Sanctum::actingAs($user);
         app(CurrentSchool::class)->clear();
+        // Each call is a new request, as in production: what one request remembered (ApprovalQueues' counts) is gone.
+        app()->forgetScopedInstances();
         $test = TestSuite::getInstance()->test;
 
         if (! $test instanceof TestCase) {

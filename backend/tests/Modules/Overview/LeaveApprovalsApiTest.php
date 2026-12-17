@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Leave\Actions\CancelLeave;
+use App\Modules\Leave\LeaveSystemKey;
 use App\Modules\Leave\LedgerKind;
 use App\Modules\Leave\Models\LeaveLedgerLine;
 use App\Modules\Leave\Models\LeaveRequest;
@@ -16,6 +17,7 @@ use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\ChildLeaves;
 use Tests\Support\LeaveAsks;
+use Tests\Support\LeaveLedgers;
 use Tests\Support\OverviewApi as O;
 
 /*
@@ -102,9 +104,11 @@ it('approves with an optional note and rejects only with one; the staff member i
         ->and(lvaTaken($f, $wedding->id))->toBe(1)
         ->and(ChildLeaves::inbox($f->school, 'leave.request_decided'))->toHaveCount(1);
 
-    // The note is optional on an approve, at most 500 characters.
+    // The note is optional on an approve, at most 500 characters; a note that is not text is told so, not "too long".
     O::decideLeave($f->school, $f->principal, $later->id, true, ['note' => str_repeat('a', 501)])
-        ->assertUnprocessable()->assertJsonPath('code', 'validation.failed')->assertJsonStructure(['errors' => ['note']]);
+        ->assertUnprocessable()->assertJsonPath('code', 'validation.failed')->assertJsonPath('errors.note.0', 'Keep the note to 500 characters or fewer.');
+    $notText = O::decideLeave($f->school, $f->principal, $later->id, true, ['note' => ['a']])->assertUnprocessable()->json('errors.note.0');
+    expect(is_string($notText) && $notText !== '' && $notText !== 'Keep the note to 500 characters or fewer.')->toBeTrue();
 
     // A reject needs a note of 3 to 500 characters.
     Carbon::setTestNow('2027-03-10 05:00:00');
@@ -161,6 +165,20 @@ it('passes up Part 2\'s refusal of a request no longer waiting', function (): vo
     O::decideLeave($f->school, $f->principal, 'not-a-uuid', false, ['note' => 'Who is this'])->assertNotFound()->assertJsonPath('code', 'resource.not_found');
 
     expect(inSchool($f->school, fn (): string => $pemas->refresh()->status->value))->toBe('waiting');
+});
+
+it('passes up Part 2\'s refusal of more days than the balance left (G3 review Minor 4)', function (): void {
+    $f = LeaveAsks::school();
+    $wedding = $f->ask($f->karma);
+    // An older request of 9 days, made before the asking rules held it to the balance, approved first: 1 day is left
+    // for a 3 day request (as Part 2's DecideLeaveTest).
+    ActsInSchool::signedIn($f->school, $f->admin);
+    LeaveLedgers::approve(LeaveLedgers::waiting($f->karmaStaff, LeaveSystemKey::Casual, '2027-04-05', '2027-04-15', 9, 2027));
+    ActsInSchool::none();
+
+    O::decideLeave($f->school, $f->principal, $wedding->id, true)->assertStatus(409)->assertJsonPath('code', 'leave.request.over_balance');
+    expect(lvaTaken($f, $wedding->id))->toBe(0)
+        ->and(inSchool($f->school, fn (): string => $wedding->refresh()->status->value))->toBe('waiting');
 });
 
 it('answers 404 for another school\'s request and 422 with no id: the id is in the query or body, so the route walkers cannot probe it (P140)', function (): void {

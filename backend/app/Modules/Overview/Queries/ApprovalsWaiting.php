@@ -39,15 +39,27 @@ final readonly class ApprovalsWaiting
         return $out;
     }
 
-    /** How many leave requests wait for the signed-in user's decision. */
-    public function leaveWaiting(): int
+    /**
+     * How many leave requests wait for $access's decision: Part 2's leave queue's one count query (the same requests
+     * LeaveRequestFeed::waiting() lists), or, when that queue is not theirs to open or its count failed, the feed's
+     * own count (G3 review Minor 1).
+     */
+    public function leaveWaiting(AccessContext $access): int
     {
+        $leaveKey = $this->leave->queueKey();
+
+        foreach ($this->queues->for($access) as $queue) {
+            if ($queue->key() === $leaveKey) {
+                return $this->queues->count($access, $queue) ?? $this->leave->waitingCount();
+            }
+        }
+
         return $this->leave->waitingCount();
     }
 
     /** Everything waiting for $access: every queue's count and the waiting leave requests. */
     public function total(AccessContext $access, School $school): int
     {
-        return array_sum(array_column($this->queues($access, $school), 'count')) + $this->leaveWaiting();
+        return array_sum(array_column($this->queues($access, $school), 'count')) + $this->leaveWaiting($access);
     }
 }

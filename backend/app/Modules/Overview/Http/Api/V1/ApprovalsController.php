@@ -32,7 +32,7 @@ final class ApprovalsController
         $access = AccessContext::require(PermissionRegistry::APPROVALS_VIEW);
 
         return new JsonResponse([
-            'leave_requests' => ['waiting' => $waiting->leaveWaiting()],
+            'leave_requests' => ['waiting' => $waiting->leaveWaiting($access)],
             'queues' => $waiting->queues($access, $school),
         ]);
     }

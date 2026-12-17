@@ -32,96 +32,6 @@
                 "title": "AbsentToday",
                 "type": "array"
             },
-            "App.Modules.Overview.Http.Api.V1.Resources.LeaveRequestResource": {
-                "properties": {
-                    "also_on_leave": {
-                        "description": "Everyone else with leave waiting or approved on any of its days, by name.",
-                        "type": "string"
-                    },
-                    "asked_at": {
-                        "description": "When it was asked (UTC).",
-                        "type": "string"
-                    },
-                    "balance": {
-                        "description": "The leave type's balance in the request's leave year, decimal strings: entitled (granted, carried forward\nand adjusted), used, waiting (this request's days included while it waits) and what is left if it is\napproved (the balance itself once decided).",
-                        "type": "string"
-                    },
-                    "days": {
-                        "description": "The days it takes, a decimal string such as \"1.5\" or \"3\".",
-                        "type": "string"
-                    },
-                    "decided_at": {
-                        "type": [
-                            "string",
-                            "null"
-                        ]
-                    },
-                    "decided_by": {
-                        "description": "The name on the staff record of the one who decided it, or \"The office\" when they have none here.",
-                        "type": "string"
-                    },
-                    "decision_note": {
-                        "description": "The note with the decision.",
-                        "type": "string"
-                    },
-                    "first_day": {
-                        "description": "The first day, Y-m-d.",
-                        "type": "string"
-                    },
-                    "half_day": {
-                        "type": "string"
-                    },
-                    "id": {
-                        "type": "string"
-                    },
-                    "last_day": {
-                        "description": "The last day, Y-m-d.",
-                        "type": "string"
-                    },
-                    "leave_type": {
-                        "description": "The leave type's name.",
-                        "type": "string"
-                    },
-                    "position": {
-                        "description": "Their current position, if any.",
-                        "type": "string"
-                    },
-                    "reason": {
-                        "type": "string"
-                    },
-                    "staff_id": {
-                        "type": "string"
-                    },
-                    "staff_name": {
-                        "type": "string"
-                    },
-                    "status": {
-                        "description": "`waiting`, `approved`, `rejected` or `cancelled`.",
-                        "type": "string"
-                    }
-                },
-                "required": [
-                    "id",
-                    "staff_id",
-                    "staff_name",
-                    "position",
-                    "leave_type",
-                    "first_day",
-                    "last_day",
-                    "half_day",
-                    "days",
-                    "reason",
-                    "asked_at",
-                    "status",
-                    "decided_by",
-                    "decided_at",
-                    "decision_note",
-                    "balance",
-                    "also_on_leave"
-                ],
-                "title": "App.Modules.Overview.Http.Api.V1.Resources.LeaveRequestResource",
-                "type": "object"
-            },
             "ChildLeaveResource": {
                 "properties": {
                     "answer_note": {
@@ -13081,7 +12991,120 @@
                                 "schema": {
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/components/schemas/App.Modules.Overview.Http.Api.V1.Resources.LeaveRequestResource"
+                                            "properties": {
+                                                "also_on_leave": {
+                                                    "items": {
+                                                        "type": "string"
+                                                    },
+                                                    "type": "array"
+                                                },
+                                                "asked_at": {
+                                                    "type": "string"
+                                                },
+                                                "balance": {
+                                                    "properties": {
+                                                        "entitled": {
+                                                            "type": "string"
+                                                        },
+                                                        "left_if_approved": {
+                                                            "type": "string"
+                                                        },
+                                                        "used": {
+                                                            "type": "string"
+                                                        },
+                                                        "waiting": {
+                                                            "type": "string"
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "entitled",
+                                                        "used",
+                                                        "waiting",
+                                                        "left_if_approved"
+                                                    ],
+                                                    "type": "object"
+                                                },
+                                                "days": {
+                                                    "type": "string"
+                                                },
+                                                "decided_at": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "decided_by": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "decision_note": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "first_day": {
+                                                    "type": "string"
+                                                },
+                                                "half_day": {
+                                                    "type": "boolean"
+                                                },
+                                                "id": {
+                                                    "type": "string"
+                                                },
+                                                "last_day": {
+                                                    "type": "string"
+                                                },
+                                                "leave_type": {
+                                                    "type": "string"
+                                                },
+                                                "position": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "reason": {
+                                                    "type": "string"
+                                                },
+                                                "staff_id": {
+                                                    "type": "string"
+                                                },
+                                                "staff_name": {
+                                                    "type": "string"
+                                                },
+                                                "status": {
+                                                    "enum": [
+                                                        "waiting",
+                                                        "approved",
+                                                        "rejected",
+                                                        "cancelled"
+                                                    ],
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "required": [
+                                                "id",
+                                                "staff_id",
+                                                "staff_name",
+                                                "position",
+                                                "leave_type",
+                                                "first_day",
+                                                "last_day",
+                                                "half_day",
+                                                "days",
+                                                "reason",
+                                                "asked_at",
+                                                "status",
+                                                "decided_by",
+                                                "decided_at",
+                                                "decision_note",
+                                                "balance",
+                                                "also_on_leave"
+                                            ],
+                                            "type": "object"
                                         }
                                     },
                                     "required": [
@@ -13091,7 +13114,7 @@
                                 }
                             }
                         },
-                        "description": "`App.Modules.Overview.Http.Api.V1.Resources.LeaveRequestResource`"
+                        "description": ""
                     },
                     "401": {
                         "content": {
@@ -13723,7 +13746,120 @@
                                 "schema": {
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/components/schemas/App.Modules.Overview.Http.Api.V1.Resources.LeaveRequestResource"
+                                            "properties": {
+                                                "also_on_leave": {
+                                                    "items": {
+                                                        "type": "string"
+                                                    },
+                                                    "type": "array"
+                                                },
+                                                "asked_at": {
+                                                    "type": "string"
+                                                },
+                                                "balance": {
+                                                    "properties": {
+                                                        "entitled": {
+                                                            "type": "string"
+                                                        },
+                                                        "left_if_approved": {
+                                                            "type": "string"
+                                                        },
+                                                        "used": {
+                                                            "type": "string"
+                                                        },
+                                                        "waiting": {
+                                                            "type": "string"
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "entitled",
+                                                        "used",
+                                                        "waiting",
+                                                        "left_if_approved"
+                                                    ],
+                                                    "type": "object"
+                                                },
+                                                "days": {
+                                                    "type": "string"
+                                                },
+                                                "decided_at": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "decided_by": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "decision_note": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "first_day": {
+                                                    "type": "string"
+                                                },
+                                                "half_day": {
+                                                    "type": "boolean"
+                                                },
+                                                "id": {
+                                                    "type": "string"
+                                                },
+                                                "last_day": {
+                                                    "type": "string"
+                                                },
+                                                "leave_type": {
+                                                    "type": "string"
+                                                },
+                                                "position": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "reason": {
+                                                    "type": "string"
+                                                },
+                                                "staff_id": {
+                                                    "type": "string"
+                                                },
+                                                "staff_name": {
+                                                    "type": "string"
+                                                },
+                                                "status": {
+                                                    "enum": [
+                                                        "waiting",
+                                                        "approved",
+                                                        "rejected",
+                                                        "cancelled"
+                                                    ],
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "required": [
+                                                "id",
+                                                "staff_id",
+                                                "staff_name",
+                                                "position",
+                                                "leave_type",
+                                                "first_day",
+                                                "last_day",
+                                                "half_day",
+                                                "days",
+                                                "reason",
+                                                "asked_at",
+                                                "status",
+                                                "decided_by",
+                                                "decided_at",
+                                                "decision_note",
+                                                "balance",
+                                                "also_on_leave"
+                                            ],
+                                            "type": "object"
                                         }
                                     },
                                     "required": [
@@ -13733,7 +13869,7 @@
                                 }
                             }
                         },
-                        "description": "`App.Modules.Overview.Http.Api.V1.Resources.LeaveRequestResource`"
+                        "description": ""
                     },
                     "400": {
                         "content": {
@@ -14134,7 +14270,120 @@
                                 "schema": {
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/components/schemas/App.Modules.Overview.Http.Api.V1.Resources.LeaveRequestResource"
+                                            "properties": {
+                                                "also_on_leave": {
+                                                    "items": {
+                                                        "type": "string"
+                                                    },
+                                                    "type": "array"
+                                                },
+                                                "asked_at": {
+                                                    "type": "string"
+                                                },
+                                                "balance": {
+                                                    "properties": {
+                                                        "entitled": {
+                                                            "type": "string"
+                                                        },
+                                                        "left_if_approved": {
+                                                            "type": "string"
+                                                        },
+                                                        "used": {
+                                                            "type": "string"
+                                                        },
+                                                        "waiting": {
+                                                            "type": "string"
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "entitled",
+                                                        "used",
+                                                        "waiting",
+                                                        "left_if_approved"
+                                                    ],
+                                                    "type": "object"
+                                                },
+                                                "days": {
+                                                    "type": "string"
+                                                },
+                                                "decided_at": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "decided_by": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "decision_note": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "first_day": {
+                                                    "type": "string"
+                                                },
+                                                "half_day": {
+                                                    "type": "boolean"
+                                                },
+                                                "id": {
+                                                    "type": "string"
+                                                },
+                                                "last_day": {
+                                                    "type": "string"
+                                                },
+                                                "leave_type": {
+                                                    "type": "string"
+                                                },
+                                                "position": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "reason": {
+                                                    "type": "string"
+                                                },
+                                                "staff_id": {
+                                                    "type": "string"
+                                                },
+                                                "staff_name": {
+                                                    "type": "string"
+                                                },
+                                                "status": {
+                                                    "enum": [
+                                                        "waiting",
+                                                        "approved",
+                                                        "rejected",
+                                                        "cancelled"
+                                                    ],
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "required": [
+                                                "id",
+                                                "staff_id",
+                                                "staff_name",
+                                                "position",
+                                                "leave_type",
+                                                "first_day",
+                                                "last_day",
+                                                "half_day",
+                                                "days",
+                                                "reason",
+                                                "asked_at",
+                                                "status",
+                                                "decided_by",
+                                                "decided_at",
+                                                "decision_note",
+                                                "balance",
+                                                "also_on_leave"
+                                            ],
+                                            "type": "object"
                                         }
                                     },
                                     "required": [
@@ -14144,7 +14393,7 @@
                                 }
                             }
                         },
-                        "description": "`App.Modules.Overview.Http.Api.V1.Resources.LeaveRequestResource`"
+                        "description": ""
                     },
                     "400": {
                         "content": {

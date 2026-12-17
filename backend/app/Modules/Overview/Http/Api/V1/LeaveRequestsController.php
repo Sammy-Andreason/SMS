@@ -58,6 +58,8 @@ final class LeaveRequestsController
      *
      * @param  School  $school  bound by the route (the tenant middleware has already made it current)
      *
+     * @response array{data: array{id: string, staff_id: string, staff_name: string, position: string|null, leave_type: string, first_day: string, last_day: string, half_day: bool, days: string, reason: string, asked_at: string, status: 'waiting'|'approved'|'rejected'|'cancelled', decided_by: string|null, decided_at: string|null, decision_note: string|null, balance: array{entitled: string, used: string, waiting: string, left_if_approved: string}, also_on_leave: list<string>}}
+     *
      * @throws Problem 404 resource.not_found
      */
     public function show(School $school, Request $http, LeaveRequestFeed $feed): LeaveRequestResource
@@ -78,6 +80,8 @@ final class LeaveRequestsController
      *
      * @param  School  $school  bound by the route (the tenant middleware has already made it current)
      *
+     * @response array{data: array{id: string, staff_id: string, staff_name: string, position: string|null, leave_type: string, first_day: string, last_day: string, half_day: bool, days: string, reason: string, asked_at: string, status: 'waiting'|'approved'|'rejected'|'cancelled', decided_by: string|null, decided_at: string|null, decision_note: string|null, balance: array{entitled: string, used: string, waiting: string, left_if_approved: string}, also_on_leave: list<string>}}
+     *
      * @throws Problem 404 resource.not_found
      * @throws Problem 403 leave.request.not_yours_to_decide
      * @throws Problem 409 leave.request.not_waiting
@@ -87,7 +91,7 @@ final class LeaveRequestsController
     {
         $http->validate(
             ['request_id' => ['required', 'string'], 'note' => ['nullable', 'string', 'max:'.DecideLeaveRequest::NOTE_MAX]],
-            ['note.*' => (string) __('overview.leave.note_too_long')],
+            ['note.max' => (string) __('overview.leave.note_too_long')],
         );
 
         return new LeaveRequestResource($decide->handle(self::requestId($http), true, self::note($http)));
@@ -100,6 +104,8 @@ final class LeaveRequestsController
      * is required: the reason, 3 to 500 characters. `request_id` names it. Needs an `Idempotency-Key`.
      *
      * @param  School  $school  bound by the route (the tenant middleware has already made it current)
+     *
+     * @response array{data: array{id: string, staff_id: string, staff_name: string, position: string|null, leave_type: string, first_day: string, last_day: string, half_day: bool, days: string, reason: string, asked_at: string, status: 'waiting'|'approved'|'rejected'|'cancelled', decided_by: string|null, decided_at: string|null, decision_note: string|null, balance: array{entitled: string, used: string, waiting: string, left_if_approved: string}, also_on_leave: list<string>}}
      *
      * @throws Problem 404 resource.not_found
      * @throws Problem 403 leave.request.not_yours_to_decide
