@@ -12,6 +12,7 @@ use App\Platform\Database\Transactions;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
 /** The current school's leave year and the policy in force for a leave type and a year (T14, T17). */
@@ -122,6 +123,26 @@ final readonly class LeavePolicies
     public function currentYear(): int
     {
         return LeaveYear::containing($this->clock->today(), $this->startMonth());
+    }
+
+    /**
+     * The leave year just ended while days may still be recorded against it (the first 30 days of the current one,
+     * D27), else null.
+     */
+    public function lateYear(): ?int
+    {
+        return self::lateYearOn($this->clock->today(), $this->startMonth());
+    }
+
+    /**
+     * The leave year before the one $today falls in, while $today is within its first 30 days (D27), else null. Dates
+     * are compared as Y-m-d text, so no time zone counts.
+     */
+    public static function lateYearOn(CarbonImmutable $today, int $startMonth): ?int
+    {
+        $before = LeaveYear::containing($today, $startMonth) - 1;
+
+        return $today->toDateString() <= LeaveYear::lateRecordUntil($before, $startMonth)->toDateString() ? $before : null;
     }
 
     private function startMonthLock(): string

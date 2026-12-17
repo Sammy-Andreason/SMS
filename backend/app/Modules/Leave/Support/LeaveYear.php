@@ -12,6 +12,9 @@ use Carbon\CarbonImmutable;
  */
 final class LeaveYear
 {
+    /** How many days into a new leave year the office may still record days against the year before (D27). */
+    public const int LATE_RECORD_DAYS = 30;
+
     /** The leave year $date falls in: the calendar year in which that leave year starts. */
     public static function containing(CarbonImmutable $date, int $startMonth): int
     {
@@ -29,6 +32,12 @@ final class LeaveYear
     public static function end(int $year, int $startMonth): CarbonImmutable
     {
         return self::start($year, $startMonth)->addYear()->subDay();
+    }
+
+    /** The last day days may still be recorded against leave year $year: the 30th day of the year after (D27). */
+    public static function lateRecordUntil(int $year, int $startMonth): CarbonImmutable
+    {
+        return self::start($year + 1, $startMonth)->addDays(self::LATE_RECORD_DAYS - 1);
     }
 
     /**

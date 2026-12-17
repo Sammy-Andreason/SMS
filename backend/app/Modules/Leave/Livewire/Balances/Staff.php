@@ -27,8 +27,9 @@ use Livewire\Component;
  * `/leave/staff/{staff}` (plan L2; leave.balance.view_all, checked on every request): one staff member's leave for the
  * leave year chosen, per type: the balance and its parts (granted, carried in and out, adjusted, taken, lapsed,
  * waiting, available) and the ledger lines of the year (date, what, days, the note or the request's dates). Adjust
- * (leave.balance.adjust only) adds days to, or takes days from, a type in the current leave year with a note
- * (AdjustLeaveBalance).
+ * (leave.balance.adjust only) adds days to, or takes days from, a type with a note (AdjustLeaveBalance): in the year
+ * shown while days may still be recorded against it (the year before, for the first 30 days of the current one, D27),
+ * else in the current leave year.
  */
 #[Layout('ui::layouts.school')]
 class Staff extends Component
@@ -80,7 +81,9 @@ class Staff extends Component
         $days = preg_match('/^[-+]?\d{1,3}(\.\d)?$/', $typed) === 1 ? (float) $typed : 0.0;
         $staff = $this->record();
 
-        if ($this->attempt(fn () => app(AdjustLeaveBalance::class)->handle($staff, $type, $days, $this->adjustNote), fields: ['days' => 'adjustDays', 'note' => 'adjustNote', 'type' => 'adjustType'])) {
+        $year = $this->adjustYear();
+
+        if ($this->attempt(fn () => app(AdjustLeaveBalance::class)->handle($staff, $type, $days, $this->adjustNote, $year), fields: ['days' => 'adjustDays', 'note' => 'adjustNote', 'type' => 'adjustType'])) {
             $this->adjustType = '';
             $this->adjustDays = '';
             $this->adjustNote = '';
@@ -106,7 +109,10 @@ class Staff extends Component
             'parts' => self::parts($balance),
             'lines' => array_map(fn (LeaveLedgerLine $line): array => [
                 'date' => $line->recorded_on->translatedFormat('j M Y'),
-                'kind' => __('leave.ledger.kind.'.$line->kind->value.($line->days > 0 ? '_in' : '_out')),
+                // A line of an opening with a note is its close counted again (D27), whatever its kind and sign.
+                'kind' => $line->opening_id !== null && $line->note !== null
+                    ? __('leave.ledger.kind.recount')
+                    : __('leave.ledger.kind.'.$line->kind->value.($line->days > 0 ? '_in' : '_out')),
                 'days' => LeaveDays::number($line->days),
                 'about' => $line->request === null
                     ? (string) $line->note
@@ -115,14 +121,17 @@ class Staff extends Component
         ], $balances->for($staff->id, $year));
 
         $mayAdjust = $this->may(LeavePermission::BALANCE_ADJUST);
-        $currentYear = app(LeavePolicies::class)->currentYear();
+        $policies = app(LeavePolicies::class);
+        $adjustYear = $this->adjustYear();
 
         return view('leave::livewire.staff-balances', [
             'staff' => $staff,
             'sections' => $sections,
             'years' => LeaveYear::options(app(LeavePolicies::class)->shownYears($this->staffId)),
             'mayAdjust' => $mayAdjust,
-            'currentYear' => $currentYear,
+            'adjustYear' => $adjustYear,
+            // The last day the year shown may still be adjusted, when it is the year before (D27).
+            'lateUntil' => $adjustYear === $policies->currentYear() ? null : LeaveYear::lateRecordUntil($adjustYear, $policies->startMonth())->translatedFormat('j M Y'),
             'adjustTypes' => $mayAdjust ? LeaveType::query()->whereNull('archived_at')->orderBy('position')->orderBy('name')->pluck('name', 'id')->all() : [],
             'backUrl' => route('leave.balances', ['school' => $current->require(), 'year' => $year]),
         ])->title(__('leave.staff.title', ['name' => $staff->name]));
@@ -131,6 +140,15 @@ class Staff extends Component
     private function record(): StaffMember
     {
         return $this->loaded ??= StaffMember::query()->whereKey($this->staffId)->firstOrFail();
+    }
+
+    /** The year Adjust changes: the year shown while days may still be recorded against it (D27), else the current one. */
+    private function adjustYear(): int
+    {
+        $policies = app(LeavePolicies::class);
+        $shown = $this->shownYear();
+
+        return $shown === $policies->lateYear() ? $shown : $policies->currentYear();
     }
 
     /** The year shown: the one chosen when it is offered for this person, else the current leave year. */

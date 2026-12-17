@@ -94,6 +94,26 @@ final class LeaveLedgerWriter
     }
 
     /**
+     * The close made by opening $o counted again (D27): $days (not 0) more carried out of the year before into $o's
+     * year, or fewer when negative, with the office's $note. Two lines: one in each year.
+     */
+    public function recountCarry(LeaveYearOpening $o, float $days, string $note): void
+    {
+        $days = self::nonZero($days);
+        $this->write($o->staff_id, $o->leave_type_id, $o->leave_year - 1, LedgerKind::CarryForward, -$days, openingId: $o->id, note: $note);
+        $this->write($o->staff_id, $o->leave_type_id, $o->leave_year, LedgerKind::CarryForward, $days, openingId: $o->id, note: $note);
+    }
+
+    /**
+     * The close made by opening $o counted again (D27): $days (not 0) more lapsed in the year before $o's, or fewer
+     * when negative (days that lapsed, used after all), with the office's $note.
+     */
+    public function recountLapse(LeaveYearOpening $o, float $days, string $note): LeaveLedgerLine
+    {
+        return $this->write($o->staff_id, $o->leave_type_id, $o->leave_year - 1, LedgerKind::Lapse, -self::nonZero($days), openingId: $o->id, note: $note);
+    }
+
+    /**
      * Keeps the remembered locks true when a transaction on $connection ends (LeaveServiceProvider, on
      * TransactionCommitted and TransactionRolledBack, both fired after the level has changed).
      */
@@ -152,5 +172,10 @@ final class LeaveLedgerWriter
     private static function positive(float $days): float
     {
         return $days > 0 ? $days : throw new InvalidArgumentException("Days must be more than 0, not [{$days}].");
+    }
+
+    private static function nonZero(float $days): float
+    {
+        return $days !== 0.0 ? $days : throw new InvalidArgumentException('Days must not be 0.');
     }
 }
