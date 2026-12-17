@@ -90,3 +90,17 @@ it('tells months priced alike by both the price and the rate, never one run into
         ->and($key(1, '0.5'))->not->toBe($key(10, '.5'))
         ->and($key(1, '0.5'))->not->toBe($key(51, '0.'));
 });
+
+it('gives the discount of a pay-by instalment as the full price less the discounted one: Nu. 1,50,000 at 5% is Nu. 7,500', function (): void {
+    $mode = RoundingMode::HalfUpNgultrum;
+
+    // Nu. 12,500 a month for twelve months: Nu. 1,50,000 in full, Nu. 1,42,500 at 5% off, so the offer is Nu. 7,500.
+    expect(InstalmentAmount::discount(Money::ngultrum(12_500), 12, '0.05', $mode)->format())->toBe('Nu. 7,500.00')
+        // The net is exactly what a discount at issue would have charged, rounding and all: Nu. 10,001 for six months
+        // is Nu. 60,006 in full and Nu. 57,006 at 5% off (57,005.70 rounded), so the discount is Nu. 3,000, not 3,000.30.
+        ->and(InstalmentAmount::discount(Money::ngultrum(10_001), 6, '0.05', $mode)->chhetrum)->toBe(300_000)
+        ->and(Money::ngultrum(60_006)->minus(InstalmentAmount::discount(Money::ngultrum(10_001), 6, '0.05', $mode))->chhetrum)
+        ->toBe(InstalmentAmount::of(Money::ngultrum(10_001), 6, '0.05', $mode)->chhetrum)
+        // No rate, no discount.
+        ->and(InstalmentAmount::discount(Money::ngultrum(12_500), 12, '0', $mode)->chhetrum)->toBe(0);
+});

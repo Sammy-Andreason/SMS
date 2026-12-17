@@ -1,0 +1,341 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Fees\Actions\AddAdHocCharge;
+use App\Modules\Fees\Actions\CorrectClassPrice;
+use App\Modules\Fees\Actions\PublishSchedule;
+use App\Modules\Fees\Actions\SaveScheduleDraft;
+use App\Modules\Fees\Actions\SetFeePlan;
+use App\Modules\Fees\Actions\StartScheduleDraft;
+use App\Modules\Fees\FeePlan;
+use App\Modules\Fees\Livewire\Schedule;
+use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeSchedulePlanTerm;
+use App\Modules\Fees\Models\FeeScheduleVersion;
+use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Fees\ScheduleStatus;
+use App\Modules\Fees\Support\SchedulePrices;
+use App\Modules\People\Actions\ChangeClass;
+use App\Modules\People\Models\Enrolment;
+use App\Modules\School\Models\AcademicYear;
+use App\Modules\School\Models\SchoolClass;
+use App\Modules\School\Models\Section;
+use App\Platform\Authorization\Role;
+use App\Platform\Identity\Models\User;
+use App\Platform\Money\Money;
+use App\Platform\Settings\Actions\SaveSetting;
+use App\Platform\Tenancy\Models\School;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Livewire\Livewire;
+use Tests\Support\ActsInSchool;
+use Tests\Support\FeeConcessions;
+use Tests\Support\FeeDues;
+use Tests\Support\FeeEnrolments;
+use Tests\Support\FeePayments;
+
+/*
+ * A plan discount that must be earned by paying in time (pilot plan F2.1; spec 6.1; rulings R29, R43): a schedule's
+ * plan term may carry `pay_by_days`, and a charge of that plan is then issued at the full price and carries the
+ * offer (amount, rate, last day). Giving the discount is F2.2's; here the offer is only written. The pilot's prices:
+ * tuition Nu. 12,500 a month, annual 5% off if paid within 30 days.
+ */
+
+beforeEach(function (): void {
+    Carbon::setTestNow('2026-11-15 10:00:00');
+});
+
+afterEach(function (): void {
+    Carbon::setTestNow();
+    ActsInSchool::none();
+});
+
+/**
+ * FeeDues' school with its first schedule published from March 2026 at tuition Nu. 12,500 a month for every class,
+ * annual 5% off within $days days (none: taken at issue), and annual the school's default plan.
+ *
+ * @return array{school: School, year: AcademicYear, accountant: User, section: Section}
+ */
+function payBySchool(?int $days = 30): array
+{
+    $fixture = FeeDues::school(publish: false);
+    $draft = FeeScheduleVersion::query()->where('academic_year_id', $fixture['year']->id)->with('terms')->sole();
+    app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse('2026-03-01'),
+        [['head_id' => FeeDues::head('TUI')->id, 'class_id' => null, 'amount' => Money::ngultrum(12_500)]],
+        [...$draft->rates(), 'annual' => '0.05'], ['annual' => $days]);
+    app(SaveSetting::class)->handle('fees.default_plan', 'annual');
+
+    return $fixture;
+}
+
+function payByTuition(Enrolment $enrolment): FeeCharge
+{
+    return FeeCharge::query()->where('enrolment_id', $enrolment->id)->where('fee_head_id', FeeDues::head('TUI')->id)->sole();
+}
+
+/**
+ * The charge's amount and offer as [amount, offer amount, rate, last day], each null where none.
+ *
+ * @return array{string, string|null, string|null, string|null}
+ */
+function payByOffer(FeeCharge $charge): array
+{
+    return [$charge->amount->format(), $charge->plan_discount_amount?->format(), $charge->plan_discount_rate, $charge->plan_discount_by?->toDateString()];
+}
+
+/**
+ * The version's terms as plan => [rate, days].
+ *
+ * @return array<string, array{string, int|null}>
+ */
+function payByTerms(FeeScheduleVersion $version): array
+{
+    $terms = [];
+    foreach (FeeSchedulePlanTerm::query()->where('fee_schedule_version_id', $version->id)->get() as $term) {
+        $terms[$term->plan->value] = [$term->discount_rate, $term->pay_by_days];
+    }
+    ksort($terms);
+
+    return $terms;
+}
+
+/**
+ * A save of $draft as SaveScheduleDraft takes it, to run later.
+ *
+ * @param  list<array{head_id: string, class_id: string|null, amount: Money}>  $lines
+ * @param  array<array-key, mixed>  $rates
+ * @param  array<array-key, mixed>  $payBy
+ */
+function payBySave(FeeScheduleVersion $draft, array $lines, array $rates, array $payBy): Closure
+{
+    return function () use ($draft, $lines, $rates, $payBy): void {
+        $typedRates = [];
+        foreach ($rates as $plan => $rate) {
+            $typedRates[(string) $plan] = is_string($rate) ? $rate : '';
+        }
+        $typedDays = [];
+        foreach ($payBy as $plan => $days) {
+            $typedDays[(string) $plan] = is_int($days) || is_string($days) ? $days : null;
+        }
+        app(SaveScheduleDraft::class)->handle($draft, $lines, $typedRates, $typedDays);
+    };
+}
+
+it('saves 30 days on the annual term of a draft, copies it into the next draft, and refuses any change once published', function (): void {
+    ['year' => $year] = FeeDues::school(publish: false);
+    $draft = FeeScheduleVersion::query()->where('academic_year_id', $year->id)->sole();
+    $lines = [['head_id' => FeeDues::head('TUI')->id, 'class_id' => null, 'amount' => Money::ngultrum(12_500)]];
+
+    app(SaveScheduleDraft::class)->handle($draft, $lines, ['annual' => '0.05', 'quarterly' => '0.02'], ['annual' => 30, 'quarterly' => 0]);
+    expect(payByTerms($draft))->toBe([
+        'annual' => ['0.050000', 30], 'half_yearly' => ['0.000000', null], 'monthly' => ['0.000000', null], 'quarterly' => ['0.020000', 0],
+    ]);
+
+    // A plan the map leaves out keeps its days; one given null loses them.
+    app(SaveScheduleDraft::class)->handle($draft, $lines, [], ['quarterly' => null]);
+    expect(payByTerms($draft)['annual'])->toBe(['0.050000', 30])
+        ->and(payByTerms($draft)['quarterly'])->toBe(['0.020000', null]);
+
+    app(PublishSchedule::class)->handle($draft->refresh()->load('terms'), CarbonImmutable::parse('2026-03-01'), $lines, $draft->rates());
+    expect(SchedulePrices::forYear($year->id)->payByDays(FeePlan::Annual, CarbonImmutable::parse('2026-03-01')))->toBe(30);
+
+    $next = app(StartScheduleDraft::class)->handle($year);
+    expect(payByTerms($next)['annual'])->toBe(['0.050000', 30]);
+
+    // Published, the term is frozen, days and all (fee_schedule_plan_terms_published).
+    $term = FeeSchedulePlanTerm::query()->where('fee_schedule_version_id', $draft->id)->where('plan', FeePlan::Annual)->sole();
+    expect(fn () => DB::transaction(fn () => $term->forceFill(['pay_by_days' => 15])->save()))->toThrow(QueryException::class)
+        ->and(FeeScheduleVersion::query()->whereKey($draft->id)->sole()->status)->toBe(ScheduleStatus::Published);
+});
+
+it('refuses pay-by days without a discount, below 0 or above 366', function (): void {
+    ['year' => $year] = FeeDues::school(publish: false);
+    $draft = FeeScheduleVersion::query()->where('academic_year_id', $year->id)->sole();
+    $lines = [['head_id' => FeeDues::head('TUI')->id, 'class_id' => null, 'amount' => Money::ngultrum(12_500)]];
+    $save = fn (array $rates, array $payBy): Closure => payBySave($draft, $lines, $rates, $payBy);
+
+    expect([
+        refusedWith($save(['annual' => '0.05'], ['annual' => -1])),
+        refusedWith($save(['annual' => '0.05'], ['annual' => 367])),
+        refusedWith($save(['annual' => '0.05'], ['annual' => '30.5'])),
+        refusedWith($save(['annual' => '0.05'], ['annual' => 'thirty'])),
+        refusedWith($save(['annual' => '0'], ['annual' => 30])),
+        // No rate given: the stored one (none) is the one the days would sit on.
+        refusedWith($save([], ['half_yearly' => 30])),
+        refusedWith($save([], ['weekly' => 30])),
+    ])->toBe([
+        'plan_pay_by.annual|fees.schedule.pay_by_invalid',
+        'plan_pay_by.annual|fees.schedule.pay_by_invalid',
+        'plan_pay_by.annual|fees.schedule.pay_by_invalid',
+        'plan_pay_by.annual|fees.schedule.pay_by_invalid',
+        'plan_pay_by.annual|fees.schedule.pay_by_needs_rate',
+        'plan_pay_by.half_yearly|fees.schedule.pay_by_needs_rate',
+        'plan_pay_by|fees.schedule.plan_invalid',
+    ]);
+
+    // The bounds are taken, as a whole number typed as text is.
+    app(SaveScheduleDraft::class)->handle($draft, $lines, ['annual' => '0.05', 'quarterly' => '0.05'], ['annual' => 366, 'quarterly' => '0']);
+    expect(payByTerms($draft)['annual'])->toBe(['0.050000', 366])
+        ->and(payByTerms($draft)['quarterly'])->toBe(['0.050000', 0])
+        // A discount taken off while its days stand is refused, not left to the database.
+        ->and(refusedWith($save(['annual' => '0'], [])))->toBe('plan_pay_by.annual|fees.schedule.pay_by_needs_rate');
+});
+
+it('writes the offer on the charge: Nu. 7,500, rate 0.05, by 31 March 2026 for a charge issued on 1 March with 30 days', function (): void {
+    ['section' => $section] = payBySchool();
+    $pema = FeeEnrolments::enrol($section);
+    FeeDues::generate($pema, '2026-03-01');
+
+    $charge = payByTuition($pema);
+    expect(payByOffer($charge))->toBe(['Nu. 150,000.00', 'Nu. 7,500.00', '0.050000', '2026-03-31'])
+        ->and($charge->issued_on->toDateString())->toBe('2026-03-01')
+        // The discount is not earned until paid in time: the whole Nu. 1,50,000 is owed.
+        ->and(Outstanding::ofCharge($charge)->format())->toBe('Nu. 150,000.00')
+        ->and(Outstanding::owedNow([$pema->student_id], CarbonImmutable::parse('2026-03-01'))[$pema->student_id]->format())->toBe('Nu. 150,000.00');
+
+    // With no days on the term, as today: Nu. 1,42,500 and no offer.
+    ActsInSchool::none();
+    ['section' => $other] = payBySchool(null);
+    $karma = FeeEnrolments::enrol($other, 'Karma');
+    FeeDues::generate($karma, '2026-03-01');
+    expect(payByOffer(payByTuition($karma)))->toBe(['Nu. 142,500.00', null, null, null]);
+});
+
+it('gives a late joiner whose charge is issued on 10 June until 10 July', function (): void {
+    ['section' => $section] = payBySchool();
+    $dawa = FeeEnrolments::enrol($section, 'Dawa', '2026-06-10');
+    FeeDues::generate($dawa, '2026-06-10');
+
+    // June to February, nine months: Nu. 1,12,500 in full, Nu. 5,625 off if paid by 10 July.
+    expect(payByOffer(payByTuition($dawa)))->toBe(['Nu. 112,500.00', 'Nu. 5,625.00', '0.050000', '2026-07-10'])
+        ->and(payByTuition($dawa)->issued_on->toDateString())->toBe('2026-06-10');
+});
+
+it('writes no offer on a charge a 100% scholarship covers, nor on one a 96% scholarship leaves Nu. 6,000 of (at or below the Nu. 7,500 offer); money received in March then settles that charge in full', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'section' => $section] = payBySchool();
+    $principal = FeeConcessions::userWith($school, Role::Principal);
+    ActsInSchool::signedIn($school, $accountant);
+    $scholar = function (string $first, string $rate) use ($school, $section, $principal, $accountant): FeeCharge {
+        $enrolment = FeeEnrolments::enrol($section, $first);
+        FeeConcessions::approve($school, FeeConcessions::propose($enrolment, $rate), $principal, $accountant);
+        FeeDues::generate($enrolment, '2026-03-01');
+
+        return payByTuition($enrolment);
+    };
+
+    $whole = $scholar('Pema', '1');
+    $most = $scholar('Karma', '0.96');
+    $exactly = $scholar('Dawa', '0.95');
+    expect(payByOffer($whole))->toBe(['Nu. 150,000.00', null, null, null])
+        ->and(payByOffer($most))->toBe(['Nu. 150,000.00', null, null, null])
+        // Nu. 7,500 left is the offer exactly: none either.
+        ->and(payByOffer($exactly))->toBe(['Nu. 150,000.00', null, null, null])
+        ->and(Outstanding::ofCharge($whole)->format())->toBe('Nu. 0.00')
+        ->and(Outstanding::ofCharge($most)->format())->toBe('Nu. 6,000.00');
+
+    // Owed at its amount less its concessions, with no discount to earn: Nu. 6,000 in March settles it.
+    FeePayments::record([[$most->student_id, 6_000]], on: '2026-03-12');
+    expect(Outstanding::ofCharge($most)->format())->toBe('Nu. 0.00');
+});
+
+it('writes the whole offer of Nu. 7,500 on a charge a 50% scholarship leaves Nu. 75,000 of: Nu. 67,500 in March settles it', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'section' => $section] = payBySchool();
+    $principal = FeeConcessions::userWith($school, Role::Principal);
+    ActsInSchool::signedIn($school, $accountant);
+    $pema = FeeEnrolments::enrol($section);
+    FeeConcessions::approve($school, FeeConcessions::propose($pema, '0.5'), $principal, $accountant);
+    FeeDues::generate($pema, '2026-03-01');
+
+    // The concession is half the full price; the offer is never cut down to fit.
+    $charge = payByTuition($pema);
+    expect(payByOffer($charge))->toBe(['Nu. 150,000.00', 'Nu. 7,500.00', '0.050000', '2026-03-31'])
+        ->and(FeeConcessions::rows($pema)[0][2])->toBe(['Nu. 75,000.00']);
+
+    // Nu. 67,500 in March is the net price. Giving the discount is F2.2's (SettlePlanDiscount): until then the
+    // offer's Nu. 7,500 stays open on the charge.
+    FeePayments::record([[$pema->student_id, 67_500]], on: '2026-03-12');
+    expect(Outstanding::ofCharge($charge)->format())->toBe($charge->plan_discount_amount?->format());
+});
+
+it('prices a pay-by charge afresh at the full price for a class correction: the difference is full price against full price', function (): void {
+    ['year' => $year, 'section' => $fiveA] = FeeDues::school(publish: false);
+    $five = SchoolClass::query()->where('name', 'V')->sole();
+    $six = SchoolClass::factory()->create(['name' => 'VI', 'position' => 8]);
+    $sixA = sectionIn($year, $six, 'A');
+    $draft = FeeScheduleVersion::query()->where('academic_year_id', $year->id)->with('terms')->sole();
+    $tui = FeeDues::head('TUI');
+    app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse('2026-03-01'), [
+        ['head_id' => $tui->id, 'class_id' => $five->id, 'amount' => Money::ngultrum(12_500)],
+        ['head_id' => $tui->id, 'class_id' => $six->id, 'amount' => Money::ngultrum(14_000)],
+    ], [...$draft->rates(), 'annual' => '0.05'], ['annual' => 30]);
+
+    // Annual from March, set today (15 November): the year's one charge, issued today in full, Nu. 1,50,000 at V's price.
+    $pema = FeeEnrolments::enrol($fiveA);
+    app(SetFeePlan::class)->handle($pema, FeePlan::Annual, CarbonImmutable::parse('2026-03-01'));
+    $charge = payByTuition($pema);
+    expect(payByOffer($charge))->toBe(['Nu. 150,000.00', 'Nu. 7,500.00', '0.050000', '2026-12-15']);
+
+    // Moved to VI: VI's full Nu. 1,68,000 against V's full Nu. 1,50,000, for November to February (four of twelve):
+    // Nu. 6,000 more (at issue it would be 1,59,600 against 1,42,500: Nu. 5,700). The difference is an ad hoc charge,
+    // with no offer of its own.
+    app(ChangeClass::class)->handle(Enrolment::query()->findOrFail($pema->id), $sixA);
+    app(CorrectClassPrice::class)->handle($charge, 'Was in VI all along');
+    $difference = FeeCharge::query()->where('source', 'ad_hoc')->sole();
+    expect(payByOffer($difference))->toBe(['Nu. 6,000.00', null, null, null]);
+});
+
+it('writes no offer on a once charge, an ad hoc charge or an opening charge', function (): void {
+    ['section' => $section] = payBySchool();
+    $line = FeeDues::head('DEV');
+    // A development fee for the year, priced in a second version from April with the same pay-by term.
+    $draft = app(StartScheduleDraft::class)->handle(AcademicYear::query()->sole())->load(['lines', 'terms']);
+    $lines = array_map(fn (array $l): array => ['head_id' => $l['head_id'], 'class_id' => $l['class_id'], 'amount' => $l['amount']], $draft->priceLines());
+    app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse('2026-04-01'), [...$lines, ['head_id' => $line->id, 'class_id' => null, 'amount' => Money::ngultrum(3_000)]], $draft->rates());
+
+    $pema = FeeEnrolments::enrol($section, 'Pema', '2026-04-01');
+    FeeDues::generate($pema, '2026-04-01');
+    app(AddAdHocCharge::class)->handle($pema->student_id, $pema->id, FeeDues::head('MIS')->id, Money::ngultrum(500), CarbonImmutable::parse('2026-11-20'), 'Field trip');
+
+    // April to February, eleven months: Nu. 1,37,500 in full, with an offer of Nu. 6,875; the rest carry none.
+    $charges = FeeCharge::query()->where('student_id', $pema->student_id)->with('head')->get();
+    expect($charges->mapWithKeys(fn (FeeCharge $c): array => [$c->head->code => $c->plan_discount_amount?->format()])->all())
+        ->toBe(['TUI' => 'Nu. 6,875.00', 'DEV' => null, 'MIS' => null]);
+
+    // The database holds it too: an offer only on a plan charge, whole or not at all.
+    $offer = ['plan_discount_amount' => Money::ngultrum(10), 'plan_discount_rate' => '0.05', 'plan_discount_by' => '2026-12-15'];
+    // Each in a savepoint of its own, so the refusal leaves the test's transaction usable.
+    expect(fn () => DB::transaction(fn () => FeeCharge::factory()->create(['enrolment_id' => $pema->id, ...$offer])))->toThrow(QueryException::class)
+        ->and(fn () => DB::transaction(fn () => FeeCharge::factory()->create(['enrolment_id' => $pema->id, 'plan_discount_rate' => '0.05'])))->toThrow(QueryException::class);
+});
+
+it('shows "5%, if paid within 30 days" on the schedule screen, with the full price in the totals', function (): void {
+    ['year' => $year] = FeeDues::school(publish: false);
+
+    // The draft at Nu. 14,000 a month: annual 5% within 30 days is one instalment of the full Nu. 1,68,000, less
+    // Nu. 8,400 if paid in time.
+    $screen = Livewire::test(Schedule::class);
+    $screen->set('planRates.annual', '5')
+        ->set('planPayBy.annual', '30')
+        ->assertSee(__('fees.schedule.instalments', ['count' => 1, 'amount' => 'Nu. 168,000.00']))
+        ->assertSee(__('fees.schedule.less_if_paid_in_time', ['amount' => 'Nu. 8,400.00']))
+        ->call('save')
+        ->assertHasNoErrors();
+    expect(payByTerms(FeeScheduleVersion::query()->where('academic_year_id', $year->id)->sole())['annual'])->toBe(['0.050000', 30]);
+
+    // Blank days: taken at issue, Nu. 1,59,600, and nothing to earn.
+    $screen->set('planPayBy.annual', '')
+        ->assertSee(__('fees.schedule.instalments', ['count' => 1, 'amount' => 'Nu. 159,600.00']))
+        ->assertDontSee(__('fees.schedule.less_if_paid_in_time', ['amount' => 'Nu. 8,400.00']));
+    // Days that do not read are refused under their own field.
+    $screen->set('planPayBy.annual', 'soon')->call('save')->assertHasErrors(['planPayBy.annual']);
+    $screen->set('planPayBy.annual', '30')->set('planRates.monthly', '0')->set('planPayBy.monthly', '10')->call('save')->assertHasErrors(['planPayBy.monthly']);
+
+    // Published, read-only.
+    $screen->set('planPayBy.monthly', '')->call('askPublish')->call('publish')->assertHasNoErrors();
+    Livewire::test(Schedule::class)
+        ->assertSee(__('fees.schedule.discount_pay_by', ['rate' => '5', 'days' => 30]))
+        ->assertSee(__('fees.schedule.less_if_paid_in_time', ['amount' => 'Nu. 8,400.00']));
+});

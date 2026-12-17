@@ -87,6 +87,21 @@ class FeeScheduleVersion extends Model
     }
 
     /**
+     * Its plans' pay-by days, by FeePlan value (from the terms, loaded once): null where the discount is taken at issue.
+     *
+     * @return array<string, int|null>
+     */
+    public function payBy(): array
+    {
+        $days = [];
+        foreach ($this->terms as $term) {
+            $days[$term->plan->value] = $term->pay_by_days;
+        }
+
+        return $days;
+    }
+
+    /**
      * Its prices as PriceVersion and the screen read them (from the lines, loaded once).
      *
      * @return list<array{id: string, head_id: string, class_id: string|null, amount: Money}>

@@ -1,7 +1,7 @@
 {{--
     The fee schedule of one academic year. The year picker and the year's versions; then the version shown: a draft
-    as a form (a section per head with a money field for every class and each class, the plan discounts, the plan
-    totals as calculated (each instalment a new month falls inside as it is charged, split at $effectiveLabel), Save
+    as a form (a section per head with a money field for every class and each class, the plan discounts and the days to pay
+    within to earn each, the plan totals as calculated (each instalment a new month falls inside as it is charged, split at $effectiveLabel), Save
     draft, and Publish with its month and a confirm), a published one read-only.
 --}}
 <div class="flex flex-col gap-5">
@@ -53,9 +53,12 @@
 
                 <fieldset class="m-0 flex flex-col gap-3 border-0 p-0 md:col-span-2">
                     <legend class="mb-1 text-[16px] font-semibold">{{ __('fees.schedule.discounts') }}</legend>
-                    <div class="grid gap-3 sm:grid-cols-3">
+                    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                         @foreach ($planLabels as $plan => $planLabel)
-                            <x-ui::field.text :name="'planRates.'.$plan" :label="__('fees.schedule.discount_for', ['plan' => $planLabel])" :hint="__('fees.schedule.discount_hint')" inputmode="decimal" />
+                            <div class="flex flex-col gap-2">
+                                <x-ui::field.text :name="'planRates.'.$plan" :label="__('fees.schedule.discount_for', ['plan' => $planLabel])" :hint="__('fees.schedule.discount_hint')" inputmode="decimal" />
+                                <x-ui::field.text :name="'planPayBy.'.$plan" :label="__('fees.schedule.pay_by_for', ['plan' => $planLabel])" :hint="__('fees.schedule.pay_by_hint')" inputmode="numeric" />
+                            </div>
                         @endforeach
                     </div>
                 </fieldset>
@@ -90,7 +93,13 @@
                 <dl class="m-0 grid gap-x-4 gap-y-1.5 sm:grid-cols-[max-content_1fr]">
                     @foreach ($planLabels as $plan => $planLabel)
                         <dt class="text-muted">{{ __('fees.schedule.discount_for', ['plan' => $planLabel]) }}</dt>
-                        <dd class="m-0">{{ $publishedRates[$plan] ?? '0' }}%</dd>
+                        <dd class="m-0">
+                            @if (($publishedPayBy[$plan] ?? null) !== null)
+                                {{ __('fees.schedule.discount_pay_by', ['rate' => $publishedRates[$plan] ?? '0', 'days' => $publishedPayBy[$plan]]) }}
+                            @else
+                                {{ $publishedRates[$plan] ?? '0' }}%
+                            @endif
+                        </dd>
                     @endforeach
                 </dl>
             </section>
@@ -119,6 +128,9 @@
                                             @isset($row['plans'][$plan])
                                                 {{ __('fees.schedule.instalments', ['count' => $row['plans'][$plan]['count'], 'amount' => $row['plans'][$plan]['each']]) }}
                                                 <span class="block text-muted">{{ __('fees.schedule.year_total', ['amount' => $row['plans'][$plan]['year']]) }}</span>
+                                                @if ($row['plans'][$plan]['less'] !== null)
+                                                    <span class="block text-muted">{{ __('fees.schedule.less_if_paid_in_time', ['amount' => $row['plans'][$plan]['less']]) }}</span>
+                                                @endif
                                                 @foreach ($row['plans'][$plan]['split'] as $part)
                                                     <span class="block text-muted">{{ __('fees.schedule.split_instalment', ['effective' => $effectiveLabel, 'month' => $part['month'], 'amount' => $part['amount']]) }}</span>
                                                 @endforeach

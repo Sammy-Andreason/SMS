@@ -17,7 +17,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 
 /**
- * Publishes a draft schedule version with the grid the publisher submitted ($lines and $planRates, as
+ * Publishes a draft schedule version with the grid the publisher submitted ($lines, $planRates and $planPayBy, as
  * SaveScheduleDraft takes them), from $effectiveFrom (design 3.3; ruling I1): in one transaction under the draft's
  * lock, the grid is written into the draft and the draft published, so what is published is exactly what was
  * submitted. A draft save that got the lock first is overwritten by it; one that comes after finds the version
@@ -41,8 +41,9 @@ final readonly class PublishSchedule
     /**
      * @param  array<array-key, array{head_id: string, class_id: string|null, amount: Money}>  $lines
      * @param  array<string, string>  $planRates
+     * @param  array<string, int|string|null>  $planPayBy  a plan left out keeps the draft's days
      */
-    public function handle(FeeScheduleVersion $draft, CarbonImmutable $effectiveFrom, array $lines, array $planRates): void
+    public function handle(FeeScheduleVersion $draft, CarbonImmutable $effectiveFrom, array $lines, array $planRates, array $planPayBy = []): void
     {
         $this->current->require();
         $userId = AccessContext::require(FeesPermission::SETUP)->userId;
@@ -52,7 +53,7 @@ final readonly class PublishSchedule
         }
 
         try {
-            Transactions::run(function () use ($draft, $effectiveFrom, $lines, $planRates, $userId): void {
+            Transactions::run(function () use ($draft, $effectiveFrom, $lines, $planRates, $planPayBy, $userId): void {
                 $locked = SaveScheduleDraft::lockDraft($draft);
 
                 if (! FeeYear::isFeeMonth($locked->academicYear, $effectiveFrom)) {
@@ -68,7 +69,7 @@ final readonly class PublishSchedule
                     throw new FieldError('effective_from', 'fees.schedule.month_taken');
                 }
 
-                if ($this->save->apply($locked, $lines, $planRates) === 0) {
+                if ($this->save->apply($locked, $lines, $planRates, $planPayBy) === 0) {
                     throw new FieldError('form', 'fees.schedule.no_lines');
                 }
 

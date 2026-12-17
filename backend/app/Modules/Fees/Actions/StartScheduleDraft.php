@@ -25,7 +25,7 @@ use App\Platform\Tenancy\CurrentSchool;
  * The draft of $year's fee schedule (design 3.3), to edit and publish: the year's draft when it has one (a year has
  * at most one), else a new one copied from the school's latest published version (this year's, or failing that the
  * last of an earlier year), else from the template's defaults (Templates/school_standard.php: tuition Nu. 14,000 a
- * month for every class, no plan discount; D1, D2), with every plan's term. A line of a head or class no longer
+ * month for every class, no plan discount; D1, D2), with every plan's term, its rate and its pay-by days (pilot plan F2.1). A line of a head or class no longer
  * live is left out of either. The draft's month is provisional, the year's first fee month, until it is
  * published.
  *
@@ -56,12 +56,12 @@ final readonly class StartScheduleDraft
                 'status' => ScheduleStatus::Draft,
             ]);
 
-            [$lines, $rates] = $this->source($year);
+            [$lines, $rates, $payBy] = $this->source($year);
             foreach ($lines as $line) {
                 FeeScheduleLine::query()->create(['fee_schedule_version_id' => $draft->id, ...$line]);
             }
             foreach (FeePlan::cases() as $plan) {
-                FeeSchedulePlanTerm::query()->create(['fee_schedule_version_id' => $draft->id, 'plan' => $plan, 'discount_rate' => $rates[$plan->value] ?? '0']);
+                FeeSchedulePlanTerm::query()->create(['fee_schedule_version_id' => $draft->id, 'plan' => $plan, 'discount_rate' => $rates[$plan->value] ?? '0', 'pay_by_days' => $payBy[$plan->value] ?? null]);
             }
 
             return $draft;
@@ -69,11 +69,11 @@ final readonly class StartScheduleDraft
     }
 
     /**
-     * The lines and rates to start from: the latest published version on or before $year's, else the template's.
+     * The lines, rates and pay-by days (pilot plan F2.1) to start from: the latest published version on or before $year's, else the template's.
      * Either way only what can still be priced: a line of a head archived (or now ad hoc) or of a class archived since
      * is left out, so the draft saves as it starts.
      *
-     * @return array{list<array{fee_head_id: string, class_id: string|null, amount: Money}>, array<string, string>}
+     * @return array{list<array{fee_head_id: string, class_id: string|null, amount: Money}>, array<string, string>, array<string, int|null>}
      */
     private function source(AcademicYear $year): array
     {
@@ -101,7 +101,7 @@ final readonly class StartScheduleDraft
                 }
             }
 
-            return [$lines, $latest->rates()];
+            return [$lines, $latest->rates(), $latest->payBy()];
         }
 
         $template = FeesTemplate::rows()['schedule'];
@@ -113,6 +113,6 @@ final readonly class StartScheduleDraft
             }
         }
 
-        return [$lines, $template['plan_terms']];
+        return [$lines, $template['plan_terms'], []];
     }
 }

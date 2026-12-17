@@ -26,6 +26,6 @@ final class SchedulePrices
 
     public static function version(FeeScheduleVersion $version): PriceVersion
     {
-        return new PriceVersion(CarbonImmutable::parse($version->effective_from->toDateString()), $version->priceLines(), $version->rates());
+        return new PriceVersion(CarbonImmutable::parse($version->effective_from->toDateString()), $version->priceLines(), $version->rates(), $version->payBy());
     }
 }

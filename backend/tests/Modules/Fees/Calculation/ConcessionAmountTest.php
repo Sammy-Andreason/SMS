@@ -88,3 +88,24 @@ it('gives a fixed concession nothing on a charge with no months', function (): v
         // A percent one applies to the whole once charge.
         ->and(caAmount(caPercent('0.1'), caCharge(months: null, amount: Money::ngultrum(5_000), basis: FeeBasis::OncePerYear)))->toBe('Nu. 500.00');
 });
+
+it('takes a 5% sibling concession on the full Nu. 1,50,000 of a pay-by charge: Nu. 7,500', function (): void {
+    // An annual charge issued in full at Nu. 12,500 a month, carrying the plan's 5% offer of Nu. 7,500 (pilot plan F2.1).
+    $first = CarbonImmutable::parse('2026-03-01');
+    $payBy = new ExpectedCharge('tuition', FeeBasis::Plan, $first, CarbonImmutable::parse('2027-02-28'), 12, 'row', 'line',
+        Money::ngultrum(12_500), Money::ngultrum(150_000), $first, $first->addDays(9), [], Money::ngultrum(7_500), '0.050000', 30);
+
+    // The sibling discount is a share of the charge's amount, the full price: Nu. 7,500, as the school's document has it.
+    expect(caAmount(caPercent('0.05'), $payBy))->toBe('Nu. 7,500.00')
+        ->and($payBy->withConcessions([caPercent('0.05')], RoundingMode::HalfUpNgultrum)->concessions[0]->amount->format())->toBe('Nu. 7,500.00');
+});
+
+it('still takes it on the reduced Nu. 1,42,500 when the discount is at issue: Nu. 7,125, so Nu. 1,35,375 is charged', function (): void {
+    // Unchanged for existing schools: no pay-by days, so the charge is the discounted price and carries no offer.
+    $atIssue = caCharge(months: 12, amount: Money::ngultrum(142_500));
+    $written = $atIssue->withConcessions([caPercent('0.05')], RoundingMode::HalfUpNgultrum);
+
+    expect(caAmount(caPercent('0.05'), $atIssue))->toBe('Nu. 7,125.00')
+        ->and($atIssue->amount->minus($written->concessions[0]->amount)->format())->toBe('Nu. 135,375.00')
+        ->and($written->planDiscount)->toBeNull();
+});

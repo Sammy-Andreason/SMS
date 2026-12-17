@@ -685,3 +685,81 @@ it('applies no concession by itself: none given, none written', function (): voi
     // D12: no sibling discount is applied automatically.
     expect(array_merge(...array_map(fn (ExpectedCharge $c): array => $c->concessions, ecCharges('2027-02-01'))))->toBe([]);
 });
+
+/**
+ * The pilot's prices (pilot plan F2.1): tuition at Nu. 12,500 a month for every class from $from, annual 5% off unless
+ * $rates says otherwise, with $payBy (plan value => days).
+ *
+ * @param  array<string, string>  $rates
+ * @param  array<string, int|null>  $payBy
+ */
+function ecPilot(string $from = '2026-03-01', array $rates = ['annual' => '0.05'], array $payBy = []): PriceVersion
+{
+    return new PriceVersion(ecDate($from), [['id' => 'tui-'.$from, 'head_id' => 'tuition', 'class_id' => null, 'amount' => Money::ngultrum(12_500)]], $rates, $payBy);
+}
+
+/**
+ * Each charge's offer as [amount, rate, days], or null.
+ *
+ * @param  list<ExpectedCharge>  $charges
+ * @return list<array{string, string, int}|null>
+ */
+function ecOffers(array $charges): array
+{
+    return array_map(fn (ExpectedCharge $c): ?array => $c->planDiscount === null ? null : [$c->planDiscount->format(), (string) $c->planDiscountRate, (int) $c->payByDays], $charges);
+}
+
+it('issues an annual charge at the full Nu. 1,50,000 with an offer of Nu. 7,500 when the plan term has pay_by_days', function (): void {
+    $charges = ecOnly('tuition', ecCharges('2026-03-01', plans: [['annual', '2026-03-01']], prices: new PriceBook([ecPilot(payBy: ['annual' => 30])])));
+
+    expect(ecRows($charges))->toBe([['tuition', '2026-03-01..2027-02-28', 12, 'annual-1', 'Nu. 150,000.00']])
+        ->and(ecOffers($charges))->toBe([['Nu. 7,500.00', '0.050000', 30]])
+        ->and($charges[0]->unitAmount->format())->toBe('Nu. 12,500.00');
+});
+
+it('issues it at Nu. 1,42,500 with no offer when pay_by_days is not set, as today', function (): void {
+    foreach ([[], ['annual' => null]] as $payBy) {
+        $charges = ecOnly('tuition', ecCharges('2026-03-01', plans: [['annual', '2026-03-01']], prices: new PriceBook([ecPilot(payBy: $payBy)])));
+        expect(ecRows($charges))->toBe([['tuition', '2026-03-01..2027-02-28', 12, 'annual-1', 'Nu. 142,500.00']])
+            ->and(ecOffers($charges))->toBe([null]);
+    }
+
+    // Days on a plan with no discount offer nothing (the database refuses such a term; the calculation ignores it).
+    $none = ecOnly('tuition', ecCharges('2026-03-01', plans: [['annual', '2026-03-01']], prices: new PriceBook([ecPilot(rates: [], payBy: ['annual' => 30])])));
+    expect(ecRows($none)[0][4])->toBe('Nu. 150,000.00')->and(ecOffers($none))->toBe([null]);
+});
+
+it('ends a run where the pay-by days in force change', function (): void {
+    // The same price and rate all year, but from September the annual term asks for payment within 15 days: two
+    // charges, each its months in full with its own offer. Days of 0 and none are told apart too.
+    $split = fn (?int $after): array => ecOnly('tuition', ecCharges('2026-03-01', plans: [['annual', '2026-03-01']], prices: new PriceBook([
+        ecPilot(payBy: ['annual' => 30]), ecPilot('2026-09-01', payBy: ['annual' => $after]),
+    ])));
+
+    expect(ecRows($split(15)))->toBe([
+        ['tuition', '2026-03-01..2026-08-31', 6, 'annual-1', 'Nu. 75,000.00'],
+        ['tuition', '2026-09-01..2027-02-28', 6, 'annual-1', 'Nu. 75,000.00'],
+    ])
+        ->and(ecOffers($split(15)))->toBe([['Nu. 3,750.00', '0.050000', 30], ['Nu. 3,750.00', '0.050000', 15]])
+        ->and(ecOffers($split(0)))->toBe([['Nu. 3,750.00', '0.050000', 30], ['Nu. 3,750.00', '0.050000', 0]])
+        // From September the discount is taken at issue again: the second part is Nu. 71,250, with no offer.
+        ->and(ecRows($split(null))[1][4])->toBe('Nu. 71,250.00')
+        ->and(ecOffers($split(null)))->toBe([['Nu. 3,750.00', '0.050000', 30], null])
+        // The same days in both versions: one charge, as before.
+        ->and(ecRows($split(30)))->toBe([['tuition', '2026-03-01..2027-02-28', 12, 'annual-1', 'Nu. 150,000.00']]);
+});
+
+it('gives each quarterly instalment its own offer, and writes none where the concessions leave the offer or less', function (): void {
+    // Quarterly 5% within 30 days: each quarter Nu. 37,500 in full with an offer of Nu. 1,875.
+    $quarters = ecOnly('tuition', ecCharges('2026-12-01', plans: [['quarterly', '2026-03-01']], prices: new PriceBook([ecPilot(rates: ['quarterly' => '0.05'], payBy: ['quarterly' => 30])])));
+    expect(array_column(ecRows($quarters), 4))->toBe(['Nu. 37,500.00', 'Nu. 37,500.00', 'Nu. 37,500.00', 'Nu. 37,500.00'])
+        ->and(ecOffers($quarters))->toBe(array_fill(0, 4, ['Nu. 1,875.00', '0.050000', 30]));
+
+    // Annual with a scholarship (R43): at 95% Nu. 7,500 is left, exactly the offer, so none; at 94% Nu. 9,000, so the
+    // whole Nu. 7,500 offer is written; 100% leaves nothing.
+    $annual = fn (string $rate): ExpectedCharge => ecOnly('tuition', ecCharges('2026-03-01', plans: [['annual', '2026-03-01']], prices: new PriceBook([ecPilot(payBy: ['annual' => 30])]),
+        concessions: [new FeeConcessionFacts('c-1', 'tuition', ConcessionMethod::Percent, $rate, null, ecDate('2026-03-01'), null)]))[0];
+    expect(ecOffers([$annual('0.95'), $annual('0.94'), $annual('1'), $annual('0.96')]))->toBe([null, ['Nu. 7,500.00', '0.050000', 30], null, null])
+        ->and($annual('0.95')->amount->format())->toBe('Nu. 150,000.00')
+        ->and($annual('0.95')->concessions[0]->amount->format())->toBe('Nu. 142,500.00');
+});

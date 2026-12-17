@@ -17,6 +17,7 @@ use App\Modules\Fees\FeeAppliesTo;
 use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\PeriodKind;
+use App\Modules\Fees\Support\DiscountRate;
 use App\Modules\People\EnrolmentStatus;
 use App\Platform\Money\Money;
 use App\Platform\Money\RoundingMode;
@@ -44,6 +45,10 @@ use Carbon\CarbonImmutable;
  *   is one charge, priced at its price × months × (1 − the plan's rate), rounded once (InstalmentAmount, ruling M2);
  *   nothing after rounding, no charge. So an instalment a price change falls inside is two charges of it, and a
  *   half-yearly or annual payer pays what a monthly payer pays for the same months.
+ * - A discount to earn (pilot plan F2.1, R29): where the plan's rate is above nothing and its term has pay-by days,
+ *   the run is charged at the full price (no rate) and carries the discount as an offer (InstalmentAmount::discount,
+ *   the rate, the days), unless nothing would be left to pay net of it (ExpectedCharge::offerStands, R43). A run
+ *   also ends where the pay-by days in force change, so each charge has one offer.
  * - Once heads, with the first instalment: the instalment, of the plan in force in the first billable month, that
  *   covers it, once it is due to be charged. `once_per_year` once per enrolment, `once_on_admission` once per student and on
  *   the first enrolment only (D10); both only for a student who joined on or after the fees start month (design
@@ -207,24 +212,35 @@ final class ExpectedCharges
         $chargeable = [];
         $priced = [];
         // A run ends where the price or the plan's rate in force changes (phase C review I2, ruled: split), so each
-        // charge is priced alike in all its months, as a monthly payer pays them.
+        // charge is priced alike in all its months, as a monthly payer pays them; and where the pay-by days in force
+        // change (pilot plan F2.1), so each charge carries one offer ('-' is none, never read as 0 days).
         $alike = [];
         foreach ($months as $month) {
             $price = $prices->unitPrice($head->id, $classId, $month);
             if ($price !== null && self::applies($head, $month, $assigned) && ! self::charged($month, $existing)) {
                 $chargeable[] = $month;
                 $priced[$month->toDateString()] = $price;
-                $alike[$month->toDateString()] = InstalmentAmount::alike($price->amount, $prices->discountRate($instalment->plan, $month));
+                $alike[$month->toDateString()] = InstalmentAmount::alike($price->amount, $prices->discountRate($instalment->plan, $month)).'|'.($prices->payByDays($instalment->plan, $month) ?? '-');
             }
         }
 
         $charges = [];
         foreach (MonthRange::runs($chargeable, $alike) as $run) {
             $price = $priced[$run->first->toDateString()];
-            $amount = InstalmentAmount::of($price->amount, $run->months, $prices->discountRate($instalment->plan, $run->first), $rounding);
-            if ($amount->isPositive()) {
-                $charges[] = self::charge($head, $run, $run->months, $instalment, $price, $amount, $dates);
+            $rate = $prices->discountRate($instalment->plan, $run->first);
+            $payBy = $rate === DiscountRate::normalise('0') ? null : $prices->payByDays($instalment->plan, $run->first);
+            if ($payBy === null) {
+                $amount = InstalmentAmount::of($price->amount, $run->months, $rate, $rounding);
+                if ($amount->isPositive()) {
+                    $charges[] = self::charge($head, $run, $run->months, $instalment, $price, $amount, $dates);
+                }
+
+                continue;
             }
+            // Issued in full, the discount to earn by paying within $payBy days (R29).
+            $charges[] = new ExpectedCharge($head->id, $head->basis, $run->first, $run->coversTo(), $run->months, $instalment->id, $price->lineId, $price->amount,
+                InstalmentAmount::of($price->amount, $run->months, '0', $rounding), $dates->issuedOn, $dates->dueOn, [],
+                InstalmentAmount::discount($price->amount, $run->months, $rate, $rounding), $rate, $payBy);
         }
 
         return $charges;

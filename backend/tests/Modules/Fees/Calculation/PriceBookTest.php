@@ -111,3 +111,21 @@ it('gives no price for a head with no line, so it is not charged', function (): 
         ->and($book->unitPrice('development', 'class-i', feeMonth('2026-09-01')))->toBeNull()
         ->and((new PriceBook([]))->unitPrice('tuition', 'class-i', feeMonth('2026-03-01')))->toBeNull();
 });
+
+it('gives each plan\'s pay-by days from the version in force, and none where a version sets none', function (): void {
+    $book = new PriceBook([
+        new PriceVersion(feeMonth('2026-03-01'), [], ['annual' => '0.05', 'half_yearly' => '0.02'], ['annual' => 30, 'half_yearly' => null]),
+        new PriceVersion(feeMonth('2026-09-01'), [], ['annual' => '0.05'], ['annual' => 15]),
+        priceVersion('2027-01-01', []),
+    ]);
+
+    expect($book->payByDays(FeePlan::Annual, feeMonth('2026-03-01')))->toBe(30)
+        ->and($book->payByDays(FeePlan::Annual, feeMonth('2026-08-01')))->toBe(30)
+        ->and($book->payByDays(FeePlan::Annual, feeMonth('2026-09-01')))->toBe(15)
+        // A plan whose term sets none, a plan with no term, a version with none at all, and a month before every version.
+        ->and($book->payByDays(FeePlan::HalfYearly, feeMonth('2026-03-01')))->toBeNull()
+        ->and($book->payByDays(FeePlan::Monthly, feeMonth('2026-03-01')))->toBeNull()
+        ->and($book->payByDays(FeePlan::Annual, feeMonth('2027-01-01')))->toBeNull()
+        ->and($book->payByDays(FeePlan::Annual, feeMonth('2026-02-01')))->toBeNull()
+        ->and((new PriceVersion(feeMonth('2026-03-01'), [], [], ['quarterly' => 0]))->payByDays(FeePlan::Quarterly))->toBe(0);
+});

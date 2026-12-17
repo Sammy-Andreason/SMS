@@ -55,7 +55,7 @@ use Throwable;
  * 4. The payments whose lines hold the student's advance FOR UPDATE, in id order (ApplyAdvance::lockHeld, step 6),
  *    then $asOf's month locked open (Periods::lockOpen, step 7) before the first insert: a day in no open month writes
  *    nothing and says so (GenerateResult::noOpenMonth). All or nothing per run: every charge has the one day.
- * 5. Each charge inserted (source schedule) and posted (P1, `fees.charge`, its id, `issued`), then the concession
+ * 5. Each charge inserted (source schedule; a charge whose discount must be earned with its offer, pilot plan F2.1) and posted (P1, `fees.charge`, its id, `issued`), then the concession
  *    adjustments of the approved concessions in force for its first month (C6, D13), each posted (P3,
  *    `fees.adjustment`, its id, `applied`) on the charge's day; then the student's advance applied to their open
  *    charges (ApplyAdvance, D16: P8 for each allocation, on $asOf), its payments locked in 4.
@@ -209,6 +209,11 @@ final readonly class GenerateDues
             'issued_on' => $expected->issuedOn->toDateString(),
             'due_on' => $expected->dueOn->toDateString(),
             'description' => self::description($enrolment, $head, $expected),
+            // The offer it is issued with, if any (pilot plan F2.1, R29): its last day is this charge's own issue day
+            // plus the term's days.
+            'plan_discount_amount' => $expected->planDiscount,
+            'plan_discount_rate' => $expected->planDiscountRate,
+            'plan_discount_by' => $expected->planDiscountBy()?->toDateString(),
         ]);
 
         $this->poster->post(ChargeIssued::request($charge->id, $enrolment->student_id, $head->income_account_id, $expected->amount, $expected->issuedOn, $charge->description));
