@@ -68,7 +68,8 @@ final class ReminderRecipient
     public static function everyone(array $studentIds): array
     {
         $links = GuardianStudent::query()->current()->whereIn('student_id', $studentIds)->with('guardian')->orderBy('id')->get()
-            ->sortBy(fn (GuardianStudent $link): int => $link->is_primary ? -1 : self::slot($link->role));
+            // The primary before every slot: any place below the first slot's (0) orders the same.
+            ->sortBy(fn (GuardianStudent $link): int => $link->is_primary ? -1 : self::slot($link->role)); // @pest-mutate-ignore: DecrementInteger
 
         $guardians = [];
         foreach ($links as $link) {

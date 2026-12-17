@@ -67,7 +67,7 @@ final readonly class FeesCloseChecks implements CloseChecks
         $waiting = FeePaymentClaim::query()->where('status', ClaimStatus::Waiting)
             ->whereBetween('paid_on', [$month->startOfMonth()->toDateString(), $month->endOfMonth()->toDateString()])->count();
 
-        return new CloseCheckResult(self::CLAIMS_WAITING, $waiting === 0, false, $waiting === 0 ? null : trans_choice('fees.close.claims_waiting', $waiting, ['count' => $waiting]));
+        return new CloseCheckResult(self::CLAIMS_WAITING, $waiting === 0, false, $waiting === 0 ? null : trans_choice('fees.close.claims_waiting', $waiting));
     }
 
     private function approvalsWaiting(CarbonImmutable $month): CloseCheckResult
@@ -117,9 +117,10 @@ final readonly class FeesCloseChecks implements CloseChecks
             self::NAME,
             $waiting === 0,
             true,
+            // trans_choice() fills :count from the number itself.
             match (true) {
                 $waiting === 0 => null,
-                $later > 0 => trans_choice('fees.close.dues_waiting_later', $waiting, ['count' => $waiting, 'later' => $later]),
+                $later > 0 => trans_choice('fees.close.dues_waiting_later', $waiting, ['later' => $later]),
                 default => trans_choice('fees.close.dues_waiting', $waiting, ['count' => $waiting]),
             },
         );

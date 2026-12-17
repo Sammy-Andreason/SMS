@@ -17,6 +17,7 @@ use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\GuardianStudent;
 use App\Modules\School\Models\Section;
+use App\Platform\Database\ScrubbedFailure;
 use App\Platform\Identity\Sms\SmsSender;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Notifications\Channel;
@@ -33,6 +34,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -195,11 +197,12 @@ it('tells each current guardian once for each child, names the first by slot, an
     $gone = appRmGuardian($pema, 'Kinley Wangdi', GuardianRole::Guardian, primary: false);
     GuardianStudent::query()->where('guardian_id', $gone->id)->firstOrFail()
         ->forceFill(['ended_at' => now(), 'ended_by_user_id' => auth()->id(), 'end_reason' => 'Moved away'])->save();
-    // Karma: Deki is his mother too, and his father's notices fail.
+    // Karma: his father linked first, then Deki, his mother too, marked primary (so first, whatever the slots); his
+    // father's notices fail.
     $karma = FeeEnrolments::enrol($section, 'Karma');
     FeeDues::generate($karma, '2026-03-01');
-    GuardianStudent::factory()->create(['guardian_id' => $deki->id, 'student_id' => $karma->student_id, 'role' => GuardianRole::Mother, 'is_primary' => true]);
     $sangay = appRmGuardian($karma, 'Sangay Dorji', GuardianRole::Father, primary: false);
+    GuardianStudent::factory()->create(['guardian_id' => $deki->id, 'student_id' => $karma->student_id, 'role' => GuardianRole::Mother, 'is_primary' => true]);
     // Sonam: his only guardian's notice fails.
     $sonam = FeeEnrolments::enrol($section, 'Sonam');
     FeeDues::generate($sonam, '2026-03-01');
@@ -217,8 +220,12 @@ it('tells each current guardian once for each child, names the first by slot, an
     Carbon::setTestNow(CarbonImmutable::parse('2026-03-13 10:30', 'Asia/Thimphu')->utc());
     Livewire::test(Reminders::class)->assertSeeText('Ugyen Dorji, Deki Dorji')->assertSeeText('Deki Dorji, Sangay Dorji');
 
+    Exceptions::fake();
     $counts = appRmRun('2026-03-13');
 
+    // Each failed notice is reported, by the student only: Sangay's and Pem's.
+    Exceptions::assertReportedCount(2);
+    Exceptions::assertReported(fn (ScrubbedFailure $e): bool => str_contains($e->getMessage(), "Fee reminder notice for student [{$karma->student_id}]"));
     expect($counts)->toMatchArray(['due' => 3, 'notified' => 2, 'failed' => 1])
         ->and(FeeReminder::query()->get()->map(fn (FeeReminder $r): array => [$r->student_id, $r->outcome, $r->guardian_id])->all())
         ->toEqualCanonicalizing([

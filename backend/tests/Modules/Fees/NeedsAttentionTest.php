@@ -23,6 +23,7 @@ use App\Modules\Fees\Calculation\LeaverCancellation;
 use App\Modules\Fees\Calculation\LeaverSettlement;
 use App\Modules\Fees\CancellationStepKind;
 use App\Modules\Fees\FeePlan;
+use App\Modules\Fees\Ledger\FeesCloseChecks;
 use App\Modules\Fees\Livewire\NeedsAttention;
 use App\Modules\Fees\Livewire\StudentFees;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
@@ -38,6 +39,7 @@ use App\Modules\Fees\Queries\ChargeFactsReader;
 use App\Modules\Fees\Queries\NeedsAttention as Worklist;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\Support\MonthLabels;
+use App\Modules\Ledger\Contracts\CloseCheckResult;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Models\FiscalPeriod;
@@ -1042,6 +1044,10 @@ it('lists a student re-admitted before being settled and settles the months away
     expect(naAway())->toBe([$fe->id => [['2026-04-30', '2026-05-01', '2026-08-01']]])
         ->and(Worklist::readmitted())->toBe([])
         ->and(Worklist::counts()['away'])->toBe(1);
+    // The close of April (she left on its last day) is held, and says why; March's is not.
+    $away = fn (string $month): array => array_values(array_map(fn (CloseCheckResult $r): array => [$r->passed, $r->message], array_filter(app(FeesCloseChecks::class)->forMonth(CarbonImmutable::parse($month)), fn (CloseCheckResult $r): bool => $r->name === FeesCloseChecks::AWAY_WAITING)));
+    expect($away('2026-04-01'))->toBe([[false, trans_choice('fees.close.away_waiting', 1)]])
+        ->and($away('2026-03-01'))->toBe([[true, null]]);
 
     $page = naPage('away')->assertSee('Pema Dorji')->assertSee('May 2026');
     $page->call('runRowAction', 'settle_away', $fe->id, 'Away from May to July');
