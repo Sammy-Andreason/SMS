@@ -52,8 +52,9 @@ use Throwable;
  * school's reminders.
  *
  * By the app (`fees.reminders.channel` = `app`, the default; Stage 2 part 3, P24 to P26), the same students, steps,
- * claims and rows, but each is told through Notifier::notify() as `fees.overdue_reminder_app`: an inbox row for the
- * guardian ReminderRecipient names with no phone needed (P25), a push to each phone they are signed in on (the
+ * claims and rows, but each is told through Notifier::notify() as `fees.overdue_reminder_app`: an inbox row for
+ * every current guardian, each once, with no phone needed (P25, owner decision D3: ReminderRecipient::everyone(); the
+ * row names the first), a push to each phone they are signed in on (the
  * type, the school and the student only), and an email when they have one (the fixed subject, naming no child).
  * The text is the fixed `fees.notice.overdue.*` lines (notice()): the school's template is the SMS's only (P26).
  * Recorded `notified`, or `skipped_no_parent` for a student with no current guardian; any error `failed`, reported
@@ -218,13 +219,14 @@ final readonly class SendFeeReminders
             // taken, which no single test can see; it keeps the order every fee writer shares.
             FeeEnrolmentLocks::students([$studentId]); // @pest-mutate-ignore: RemoveMethodCall,RemoveArrayItem
             $student = Student::query()->findOrFail($studentId);
-            $guardian = ReminderRecipient::forStudents([$studentId], needsPhone: ! $byApp)[$studentId] ?? null;
-
+            $guardian = $byApp ? null : ReminderRecipient::forStudents([$studentId])[$studentId] ?? null;
             $delivery = null;
             $guardianId = null;
             if ($byApp) {
-                $guardianId = $guardian?->id;
-                $outcome = $guardian === null ? ReminderOutcome::SkippedNoParent : $this->notifyByApp($guardian, $one, $student->first_name, $today);
+                // Every current guardian (owner decision D3); the row names the first, the SMS's pick.
+                $guardians = ReminderRecipient::everyone([$studentId])[$studentId] ?? null;
+                $guardianId = $guardians === null ? null : $guardians[0]->id;
+                $outcome = $guardians === null ? ReminderOutcome::SkippedNoParent : $this->notifyByApp($guardians, $one, $student->first_name, $today);
             } elseif ($guardian === null || $guardian->phone === null) {
                 $outcome = ReminderOutcome::SkippedNoPhone;
             } else {
@@ -259,19 +261,25 @@ final readonly class SendFeeReminders
     }
 
     /**
-     * Tells $guardian of $one by the app: `notified`, or `failed` when the Notifier raised (its own transaction, a
-     * savepoint, rolled back: no inbox row, push or email is left), reported by its class and the student only.
+     * Tells each of $guardians of $one by the app (owner decision D3): `notified` when at least one was told, `failed`
+     * when the Notifier raised for every one (its own transaction, a savepoint, rolled back: no inbox row, push or
+     * email is left for that guardian), each failure reported by its class and the student only. A guardian whose
+     * notice failed is not told again for this step when another was (ruling O3).
+     *
+     * @param  non-empty-list<Guardian>  $guardians
      */
-    private function notifyByApp(Guardian $guardian, ReminderDue $one, string $firstName, CarbonImmutable $today): ReminderOutcome
+    private function notifyByApp(array $guardians, ReminderDue $one, string $firstName, CarbonImmutable $today): ReminderOutcome
     {
-        try {
-            $this->notifier->notify(self::APP_TYPE, new Recipient(SubjectKind::Guardian->value, $guardian->id, null, $guardian->email), $this->notice($one, $firstName, $today));
-
-            return ReminderOutcome::Notified;
-        } catch (Throwable $e) {
-            report(ScrubbedFailure::of("Fee reminder notice for student [{$one->studentId}]", $e));
-
-            return ReminderOutcome::Failed;
+        $outcome = ReminderOutcome::Failed;
+        foreach ($guardians as $guardian) {
+            try {
+                $this->notifier->notify(self::APP_TYPE, new Recipient(SubjectKind::Guardian->value, $guardian->id, null, $guardian->email), $this->notice($one, $firstName, $today));
+                $outcome = ReminderOutcome::Notified;
+            } catch (Throwable $e) {
+                report(ScrubbedFailure::of("Fee reminder notice for student [{$one->studentId}]", $e));
+            }
         }
+
+        return $outcome;
     }
 }

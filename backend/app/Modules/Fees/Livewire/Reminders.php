@@ -10,6 +10,7 @@ use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Support\ReminderRecipient;
 use App\Modules\Fees\Support\ReminderSettings;
 use App\Modules\Fees\Support\ReminderText;
+use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\Student;
 use App\Platform\Notifications\Channels\SmsChannel;
 use App\Platform\Notifications\Notifier;
@@ -31,8 +32,8 @@ use Livewire\Component;
  * reminders only those of the students in arrears, by the unique index: review M7; nothing at all while off, M8),
  * each with the text they would get and its SMS segments (G16); this month's SMS count against the school's cap;
  * and a warning while no SMS gateway is set up (phase C review I5). The SMS parts (the cap, the gateway warning, the
- * text and its segments) show only while the form's choice is SMS; by the app the preview names the guardian the
- * app tells (no phone needed, P25) with the notice's fixed text (P26). The screen follows the choice on the form, not
+ * text and its segments) show only while the form's choice is SMS; by the app the preview names every guardian the
+ * app tells (no phone needed, P25; owner decision D3) with the notice's fixed text (P26). The screen follows the choice on the form, not
  * the saved one (P93), so each choice shows what it means before it is saved. The log is its own page
  * (RemindersLog). Never a guardian's phone.
  * fees.reminder.schedule (the accountant's, the principal's and the school admin's: the holders of either setting
@@ -106,7 +107,8 @@ class Reminders extends Component
         $ids = array_map(fn ($one): string => $one->studentId, $shown);
         $students = Student::query()->whereIn('id', $ids)->get()->keyBy('id');
         $bySms = $this->channel === ReminderSettings::CHANNEL_SMS;
-        $guardians = ReminderRecipient::forStudents($ids, needsPhone: $bySms);
+        // By SMS the one guardian with a phone; by the app every current guardian (owner decision D3).
+        $guardians = $bySms ? array_map(fn (Guardian $guardian): array => [$guardian], ReminderRecipient::forStudents($ids)) : ReminderRecipient::everyone($ids);
 
         $rows = [];
         foreach ($shown as $one) {
@@ -118,7 +120,7 @@ class Reminders extends Component
             $rows[] = [
                 'student' => $student->fullName(),
                 'url' => route('fees.students.show', ['school' => app(CurrentSchool::class)->require(), 'student' => $student->id]),
-                'guardian' => ($guardians[$one->studentId] ?? null)?->name,
+                'guardian' => isset($guardians[$one->studentId]) ? implode(', ', array_map(fn (Guardian $guardian): string => $guardian->name, $guardians[$one->studentId])) : null,
                 'step' => $one->step,
                 'amount' => $one->amount->format(),
                 'since' => $one->since->translatedFormat('j F Y'),

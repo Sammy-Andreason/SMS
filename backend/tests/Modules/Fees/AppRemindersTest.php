@@ -138,11 +138,11 @@ it('starts every school with reminders off until accounts switch them on (owner 
     expect(appRmRun('2026-03-14'))->toMatchArray(['enabled' => true, 'notified' => 1]);
 });
 
-it('sends an overdue reminder to the chosen guardian in the inbox, by push and by email, with no SMS gateway', function (): void {
+it('sends an overdue reminder to every current guardian in the inbox, by push and by email, with no SMS gateway (owner decision D3)', function (): void {
     ['pema' => $pema] = appRmSchool();
     $deki = appRmGuardian($pema, 'Deki Dorji', email: 'deki@example.com', app: true);
-    // Not the one chosen: the primary is Deki.
-    appRmGuardian($pema, 'Tashi Dorji', GuardianRole::Father, primary: false, phone: '+97517000002', email: 'tashi@example.com', app: true);
+    // Not the primary, but a current guardian too: told as well (owner decision D3).
+    $tashi = appRmGuardian($pema, 'Tashi Dorji', GuardianRole::Father, primary: false, phone: '+97517000002', email: 'tashi@example.com', app: true);
     // The production binding: the log driver is the only SMS sender there is, and production refuses it.
     app()->forgetInstance(SmsSender::class);
     config(['sms.driver' => 'log']);
@@ -150,24 +150,75 @@ it('sends an overdue reminder to the chosen guardian in the inbox, by push and b
 
     $counts = appRmRun('2026-03-13');
 
+    // One reminder for the child (its step and gap are the child's), told to both.
     expect($counts)->toMatchArray(['enabled' => true, 'no_gateway' => false, 'in_arrears' => 1, 'due' => 1, 'notified' => 1, 'skipped_no_parent' => 0, 'sent' => 0, 'failed' => 0]);
 
     $body = 'Fees of Nu. 14,000.00 for Pema are overdue since 10 Mar. Pay in mBoB or MPay, then send the proof in the app.';
-    expect(InboxNotification::query()->get()->map(fn (InboxNotification $n): array => [$n->type, $n->recipient_id, $n->title, $n->body, $n->target_kind, $n->target_id, $n->student_id])->all())
-        ->toBe([['fees.overdue_reminder_app', $deki->id, 'Fees overdue for Pema', $body, 'fees.child', $pema->student_id, $pema->student_id]])
-        ->and(NotificationDelivery::query()->orderBy('channel')->get()->map(fn (NotificationDelivery $d): array => [$d->type, $d->channel, $d->recipient_id])->all())
-        ->toBe([['fees.overdue_reminder_app', Channel::Email, $deki->id], ['fees.overdue_reminder_app', Channel::Push, $deki->id]])
-        ->and(fakePush()->sent())->toHaveCount(1)
+    expect(InboxNotification::query()->orderBy('id')->get()->map(fn (InboxNotification $n): array => [$n->type, $n->recipient_id, $n->title, $n->body, $n->target_kind, $n->target_id, $n->student_id])->all())
+        ->toBe([
+            ['fees.overdue_reminder_app', $deki->id, 'Fees overdue for Pema', $body, 'fees.child', $pema->student_id, $pema->student_id],
+            ['fees.overdue_reminder_app', $tashi->id, 'Fees overdue for Pema', $body, 'fees.child', $pema->student_id, $pema->student_id],
+        ])
+        ->and(NotificationDelivery::query()->orderBy('channel')->orderBy('recipient_id')->get()->map(fn (NotificationDelivery $d): array => [$d->type, $d->channel, $d->recipient_id])->all())
+        ->toEqualCanonicalizing([['fees.overdue_reminder_app', Channel::Email, $deki->id], ['fees.overdue_reminder_app', Channel::Push, $deki->id], ['fees.overdue_reminder_app', Channel::Email, $tashi->id], ['fees.overdue_reminder_app', Channel::Push, $tashi->id]])
+        ->and(fakePush()->sent())->toHaveCount(2)
         ->and(fakePush()->sent()[0]['message']->recordId)->toBe($pema->student_id);
-    Mail::assertSent(NoticeMail::class, 1);
+    Mail::assertSent(NoticeMail::class, 2);
     Mail::assertSent(NoticeMail::class, fn (NoticeMail $mail): bool => $mail->hasTo('deki@example.com') && $mail->noticeSubject === 'Fees overdue'
         && $mail->text === "Fees overdue for Pema\n\n{$body}");
+    Mail::assertSent(NoticeMail::class, fn (NoticeMail $mail): bool => $mail->hasTo('tashi@example.com'));
 
+    // The row names the first of them by the SMS's order: the primary.
     $row = FeeReminder::query()->sole();
     expect($row->outcome)->toBe(ReminderOutcome::Notified)
         ->and($row->guardian_id)->toBe($deki->id)
         ->and($row->delivery_id)->toBeNull()
         ->and($row->step)->toBe(1);
+});
+
+it('tells each current guardian once for each child, names the first by slot, and counts the child told unless every notice failed (owner decision D3)', function (): void {
+    ['section' => $section, 'pema' => $pema] = appRmSchool();
+    // Pema: no primary; her mother linked first, her father second (the father comes first by slot); an uncle taken off.
+    $deki = appRmGuardian($pema, 'Deki Dorji', GuardianRole::Mother, primary: false);
+    $ugyen = appRmGuardian($pema, 'Ugyen Dorji', GuardianRole::Father, primary: false);
+    $gone = appRmGuardian($pema, 'Kinley Wangdi', GuardianRole::Guardian, primary: false);
+    GuardianStudent::query()->where('guardian_id', $gone->id)->firstOrFail()
+        ->forceFill(['ended_at' => now(), 'ended_by_user_id' => auth()->id(), 'end_reason' => 'Moved away'])->save();
+    // Karma: Deki is his mother too, and his father's notices fail.
+    $karma = FeeEnrolments::enrol($section, 'Karma');
+    FeeDues::generate($karma, '2026-03-01');
+    GuardianStudent::factory()->create(['guardian_id' => $deki->id, 'student_id' => $karma->student_id, 'role' => GuardianRole::Mother, 'is_primary' => true]);
+    $sangay = appRmGuardian($karma, 'Sangay Dorji', GuardianRole::Father, primary: false);
+    // Sonam: his only guardian's notice fails.
+    $sonam = FeeEnrolments::enrol($section, 'Sonam');
+    FeeDues::generate($sonam, '2026-03-01');
+    $pem = appRmGuardian($sonam, 'Pem Choden');
+    InboxNotification::creating(function (InboxNotification $row) use ($sangay, $pem): void {
+        if (in_array($row->recipient_id, [$sangay->id, $pem->id], true)) {
+            throw new RuntimeException('The inbox refused it.');
+        }
+    });
+
+    $ids = fn (array $guardians): array => array_map(fn (array $theirs): array => array_map(fn (Guardian $g): string => $g->id, $theirs), $guardians);
+    expect($ids(ReminderRecipient::everyone([$pema->student_id, $karma->student_id, (string) Str::uuid7()])))
+        ->toEqualCanonicalizing([$pema->student_id => [$ugyen->id, $deki->id], $karma->student_id => [$deki->id, $sangay->id]])
+        ->and($ids(ReminderRecipient::everyone([$karma->student_id])))->toBe([$karma->student_id => [$deki->id, $sangay->id]]);
+    // The preview names them all, in that order.
+    Carbon::setTestNow(CarbonImmutable::parse('2026-03-13 10:30', 'Asia/Thimphu')->utc());
+    Livewire::test(Reminders::class)->assertSeeText('Ugyen Dorji, Deki Dorji')->assertSeeText('Deki Dorji, Sangay Dorji');
+
+    $counts = appRmRun('2026-03-13');
+
+    expect($counts)->toMatchArray(['due' => 3, 'notified' => 2, 'failed' => 1])
+        ->and(FeeReminder::query()->get()->map(fn (FeeReminder $r): array => [$r->student_id, $r->outcome, $r->guardian_id])->all())
+        ->toEqualCanonicalizing([
+            [$pema->student_id, ReminderOutcome::Notified, $ugyen->id],
+            [$karma->student_id, ReminderOutcome::Notified, $deki->id],
+            [$sonam->student_id, ReminderOutcome::Failed, $pem->id],
+        ])
+        // Deki is told once for each of her two children; Ugyen once; nobody taken off.
+        ->and(InboxNotification::query()->get()->map(fn (InboxNotification $n): array => [$n->recipient_id, $n->student_id])->all())
+        ->toEqualCanonicalizing([[$ugyen->id, $pema->student_id], [$deki->id, $pema->student_id], [$deki->id, $karma->student_id]]);
 });
 
 it('records notified, takes the step and keeps the minimum gap after it', function (): void {

@@ -22,9 +22,9 @@ use App\Modules\People\Models\GuardianStudent;
  * are read in id order, so every pick is stable (C13 review N3); two guardians marked primary cannot both
  * be: People keeps one primary per student (`guardian_students_school_id_student_id_primary_unique`, pinned).
  *
- * By the app (Stage 2 part 3, P25) the phone is not needed: the same order, and the first of it is taken, phone or
- * not (the marked primary, else the first by slot). The inbox reaches every guardian; push and email only those
- * who have them.
+ * By the app (Stage 2 part 3, P25; owner decision D3) the phone is not needed and every current guardian is told
+ * (everyone()): the marked primary first, then the rest by slot, each guardian once. The inbox reaches every one of
+ * them; push and email only those who have them. forStudents() without the phone is the first of that order.
  */
 final class ReminderRecipient
 {
@@ -55,6 +55,29 @@ final class ReminderRecipient
         }
 
         return $chosen;
+    }
+
+    /**
+     * Every current guardian of each of $studentIds, in one read (owner decision D3: an app reminder goes to them all),
+     * each once: the marked primary first, then the others by slot (Father, Mother, Guardian, then none), within a
+     * slot by link id. Those with none left out.
+     *
+     * @param  list<string>  $studentIds
+     * @return array<string, non-empty-list<Guardian>> student id => guardians
+     */
+    public static function everyone(array $studentIds): array
+    {
+        $links = GuardianStudent::query()->current()->whereIn('student_id', $studentIds)->with('guardian')->orderBy('id')->get()
+            ->sortBy(fn (GuardianStudent $link): int => $link->is_primary ? -1 : self::slot($link->role));
+
+        $guardians = [];
+        foreach ($links as $link) {
+            if ($link->guardian !== null) {
+                $guardians[$link->student_id][$link->guardian->id] = $link->guardian;
+            }
+        }
+
+        return array_map(array_values(...), $guardians);
     }
 
     /**
