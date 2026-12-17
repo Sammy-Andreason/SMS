@@ -76,6 +76,13 @@ it('keeps at least the scope the plan has reached', function (): void {
             'app/Modules/Fees/Support/ReminderSettings.php',
             'app/Modules/Fees/Support/ReminderText.php',
         )
+        // Stage 2 owner decisions D1 and D6 (phase review M2): what the Away list, the re-issue and the close decide.
+        ->and(MutationScope::FILES)->toContain(
+            'app/Modules/Fees/Queries/LeaverCharges.php',
+            'app/Modules/Fees/Ledger/FeesCloseChecks.php',
+            'app/Modules/Fees/Actions/ReissueCancelledMonths.php',
+            'app/Modules/Fees/Actions/SettleAwayMonths.php',
+        )
         // Stage 2 Part 3 Phase G fix wave (review I2): the principal's app's Actions and queries.
         ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Overview\Actions', 'App\Modules\Overview\Queries');
 });

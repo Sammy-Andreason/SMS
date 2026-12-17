@@ -4943,7 +4943,7 @@
     "fees.claims.tabs_label": "Payment proof",
     "fees.claims.tab.waiting": "Waiting",
     "fees.claims.tab.confirmed": "Confirmed",
-    "fees.claims.tab.rejected": "Not matched",
+    "fees.claims.tab.rejected": "Not matched or already recorded",
     "fees.claims.none.waiting": "No payment proof is waiting.",
     "fees.claims.none.confirmed": "No payment proof has been confirmed yet.",
     "fees.claims.none.rejected": "No payment proof has been rejected.",

@@ -368,7 +368,9 @@ it('shows proof found already recorded as already recorded, with the receipt, no
         ->and($html)->toContain('No such journal number')
         ->and($html)->toContain('Recorded before')
         ->and($html)->not->toContain((string) $voided->receipt_no)
-        ->and($old->fresh()?->status)->toBe(ClaimStatus::Rejected);
+        ->and($old->fresh()?->status)->toBe(ClaimStatus::Rejected)
+        // Its tab does not call an already recorded claim "Not matched" alone (phase review M5).
+        ->and($html)->toContain('Not matched or already recorded');
 });
 
 it('closes the panel, keeping the message, when another clerk checked the claim meanwhile', function (): void {

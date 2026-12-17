@@ -119,6 +119,12 @@ final class MutationScope
         'app/Modules/Fees/Support/ReminderRecipient.php',
         'app/Modules/Fees/Support/ReminderSettings.php',
         'app/Modules/Fees/Support/ReminderText.php',
+        // Stage 2 owner decisions D1 and D6 (phase review M2): the leaver queries behind the Away list and the re-issue,
+        // the fees close checks, and the two Actions that settle the months away and re-issue a return.
+        'app/Modules/Fees/Queries/LeaverCharges.php',
+        'app/Modules/Fees/Ledger/FeesCloseChecks.php',
+        'app/Modules/Fees/Actions/ReissueCancelledMonths.php',
+        'app/Modules/Fees/Actions/SettleAwayMonths.php',
     ];
 
     /**
