@@ -2,11 +2,15 @@
 
 declare(strict_types=1);
 
+use App\Modules\Leave\Actions\ApproveLeave;
 use App\Modules\Leave\Actions\CancelLeave;
+use App\Modules\Leave\Actions\RejectLeave;
+use App\Modules\Leave\Contracts\LeaveApprovals;
 use App\Modules\Leave\LeaveSystemKey;
 use App\Modules\Leave\LedgerKind;
 use App\Modules\Leave\Models\LeaveLedgerLine;
 use App\Modules\Leave\Models\LeaveRequest;
+use App\Modules\Overview\Actions\DecideLeaveRequest;
 use App\Platform\Http\Idempotency\Idempotent;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Support\Carbon;
@@ -238,6 +242,29 @@ it('counts waiting leave in the approvals summary and today, and drops Part 2\'s
 
     expect(O::approvals($f->school, $f->principal)->assertOk()->json('leave_requests'))->toBe(['waiting' => 0])
         ->and(O::today($f->school, $f->principal)->assertOk()->json('approvals_waiting'))->toBe(0);
+});
+
+it('keeps every leave route under the one noun leave-requests (P141)', function (): void {
+    $f = LeaveAsks::school();
+    $wedding = $f->ask($f->karma);
+    ActsInSchool::none();
+
+    $paths = collect(Route::getRoutes()->getRoutes())->map(fn ($route): string => $route->uri())
+        ->filter(fn (string $uri): bool => str_starts_with($uri, 'api/v1/schools/{school}/overview/leave'))->sort()->values()->all();
+    expect($paths)->toBe([
+        'api/v1/schools/{school}/overview/leave-requests',
+        'api/v1/schools/{school}/overview/leave-requests/approve',
+        'api/v1/schools/{school}/overview/leave-requests/reject',
+        'api/v1/schools/{school}/overview/leave-requests/show',
+    ]);
+
+    O::leaveRequest($f->school, $f->principal, $wedding->id)->assertOk()->assertJsonPath('data.id', $wedding->id);
+});
+
+it('takes the longest note from Part 2\'s contract, the limit Part 2 itself checks (P142)', function (): void {
+    expect(DecideLeaveRequest::NOTE_MAX)->toBe(LeaveApprovals::NOTE_MAX)
+        ->and(LeaveApprovals::NOTE_MAX)->toBe(ApproveLeave::NOTE_MAX)
+        ->and(LeaveApprovals::NOTE_MAX)->toBe(RejectLeave::REASON_MAX);
 });
 
 it('names no Leave class under Overview\\Http', function (): void {

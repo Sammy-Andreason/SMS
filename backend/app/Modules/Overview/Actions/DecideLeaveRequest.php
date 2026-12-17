@@ -19,8 +19,8 @@ use App\Platform\Http\Problem;
  */
 final readonly class DecideLeaveRequest
 {
-    /** The longest note, as Part 2 allows. */
-    public const int NOTE_MAX = 500;
+    /** The longest note, Part 2's own (P142): named here so Overview's Http need not name Leave (P38). */
+    public const int NOTE_MAX = LeaveApprovals::NOTE_MAX;
 
     /** The shortest reason a reject takes in the app (the prototype's reject sheet). */
     public const int REJECT_NOTE_MIN = 3;

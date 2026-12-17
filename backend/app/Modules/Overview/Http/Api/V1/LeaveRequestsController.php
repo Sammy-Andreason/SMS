@@ -90,7 +90,7 @@ final class LeaveRequestsController
     {
         $http->validate(
             ['request_id' => ['required', 'string'], 'note' => ['nullable', 'string', 'max:'.DecideLeaveRequest::NOTE_MAX]],
-            ['note.max' => (string) __('overview.leave.note_too_long')],
+            ['note.max' => (string) __('overview.leave.note_too_long', ['max' => DecideLeaveRequest::NOTE_MAX])],
         );
 
         return new LeaveRequestResource($decide->handle($http->string('request_id')->value(), true, self::note($http)));
@@ -114,7 +114,7 @@ final class LeaveRequestsController
     {
         $http->validate(
             ['request_id' => ['required', 'string'], 'note' => ['required', 'string', 'min:'.DecideLeaveRequest::REJECT_NOTE_MIN, 'max:'.DecideLeaveRequest::NOTE_MAX]],
-            ['note.*' => (string) __('overview.leave.reject_reason')],
+            ['note.*' => (string) __('overview.leave.reject_reason', ['min' => DecideLeaveRequest::REJECT_NOTE_MIN, 'max' => DecideLeaveRequest::NOTE_MAX])],
         );
 
         return new LeaveRequestResource($decide->handle($http->string('request_id')->value(), false, self::note($http)));

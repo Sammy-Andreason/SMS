@@ -22,11 +22,12 @@ Route::middleware(['auth:sanctum', 'school'])->prefix('schools/{school}')->group
 
         // Staff leave approvals (G3), under Part 2's own permission, named as text: Overview imports only Leave's
         // contracts (P38). The request's id is in the query or the body, not the path: a path parameter must bind a
-        // typed model (RouteWalker) and Overview may not name Leave's (P140). The decides take an Idempotency-Key and
-        // share Part 2's allowance of leave writes a person (throttle:leave.writes, P132).
+        // typed model (RouteWalker) and Overview may not name Leave's (P140). All four sit under the one noun
+        // `leave-requests` (P141). The decides take an Idempotency-Key and share Part 2's allowance of leave writes a
+        // person (throttle:leave.writes, P132).
         $decide = 'leave.request.decide';
         Route::get('leave-requests', [LeaveRequestsController::class, 'index'])->can($decide);
-        Route::get('leave-request', [LeaveRequestsController::class, 'show'])->can($decide);
+        Route::get('leave-requests/show', [LeaveRequestsController::class, 'show'])->can($decide);
         Route::post('leave-requests/approve', [LeaveRequestsController::class, 'approve'])
             ->can($decide)->middleware(['throttle:leave.writes', 'idempotent']);
         Route::post('leave-requests/reject', [LeaveRequestsController::class, 'reject'])

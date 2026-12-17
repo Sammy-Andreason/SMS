@@ -76,7 +76,7 @@ final class OverviewApi
     /** @return TestResponse<Response> */
     public static function leaveRequest(School $school, User $user, string $requestId): TestResponse
     {
-        return self::as($user)->getJson("/api/v1/schools/{$school->id}/overview/leave-request?id=".urlencode($requestId));
+        return self::as($user)->getJson("/api/v1/schools/{$school->id}/overview/leave-requests/show?id=".urlencode($requestId));
     }
 
     /**

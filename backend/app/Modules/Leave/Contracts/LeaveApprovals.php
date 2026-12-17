@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Leave\Contracts;
 
+use App\Modules\Leave\Actions\ApproveLeave;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\Problem;
 
@@ -13,6 +14,9 @@ use App\Platform\Http\Problem;
  */
 interface LeaveApprovals
 {
+    /** The longest note decide() takes, approve or reject: ApproveLeave's and RejectLeave's own limit (P142). */
+    public const int NOTE_MAX = ApproveLeave::NOTE_MAX;
+
     /**
      * The waiting requests the signed-in user may decide, never their own, the oldest first day first; none without
      * leave.request.decide.
