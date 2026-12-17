@@ -110,6 +110,17 @@ function appRmRows(): array
         ->map(fn (FeeReminder $row): array => [$row->reminder_date->toDateString(), $row->student->first_name, $row->step, $row->outcome->value])->all());
 }
 
+/**
+ * The guardians ReminderRecipient::everyone() gives, as their ids.
+ *
+ * @param  array<string, non-empty-list<Guardian>>  $guardians
+ * @return array<string, list<string>>
+ */
+function appRmIds(array $guardians): array
+{
+    return array_map(fn (array $theirs): array => array_map(fn (Guardian $g): string => $g->id, $theirs), $guardians);
+}
+
 /** The SMS text field's hint, which shows only with the field. */
 function appRmTemplateHint(): string
 {
@@ -199,10 +210,9 @@ it('tells each current guardian once for each child, names the first by slot, an
         }
     });
 
-    $ids = fn (array $guardians): array => array_map(fn (array $theirs): array => array_map(fn (Guardian $g): string => $g->id, $theirs), $guardians);
-    expect($ids(ReminderRecipient::everyone([$pema->student_id, $karma->student_id, (string) Str::uuid7()])))
+    expect(appRmIds(ReminderRecipient::everyone([$pema->student_id, $karma->student_id, (string) Str::uuid7()])))
         ->toEqualCanonicalizing([$pema->student_id => [$ugyen->id, $deki->id], $karma->student_id => [$deki->id, $sangay->id]])
-        ->and($ids(ReminderRecipient::everyone([$karma->student_id])))->toBe([$karma->student_id => [$deki->id, $sangay->id]]);
+        ->and(appRmIds(ReminderRecipient::everyone([$karma->student_id])))->toBe([$karma->student_id => [$deki->id, $sangay->id]]);
     // The preview names them all, in that order.
     Carbon::setTestNow(CarbonImmutable::parse('2026-03-13 10:30', 'Asia/Thimphu')->utc());
     Livewire::test(Reminders::class)->assertSeeText('Ugyen Dorji, Deki Dorji')->assertSeeText('Deki Dorji, Sangay Dorji');

@@ -353,8 +353,8 @@ it('shows proof found already recorded as already recorded, with the receipt, no
     app(VoidPayment::class)->handle($voided, 'Entered twice');
 
     $screen = Livewire::test(Index::class);
-    $screen->call('open', $claim->id)->set('reason', 'Already in the books')->call('reject')->assertHasNoErrors()
-        ->assertSee(__('fees.claims.already_recorded_saved', ['receipt' => $web->receipt_no]))
+    $screen->call('open', $claim->id)->set('reason', 'Already in the books')->call('reject')->assertHasNoErrors();
+    $screen->assertSee(__('fees.claims.already_recorded_saved', ['receipt' => $web->receipt_no]))
         ->assertDontSee(__('fees.claims.rejected'));
     $dawaClaim = FeePaymentClaim::query()->where('student_id', $dawa->id)->where('status', ClaimStatus::Waiting)->sole();
     $screen->call('open', $dawaClaim->id)->set('reason', 'No such journal number')->call('reject')
