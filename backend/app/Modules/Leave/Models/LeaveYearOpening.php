@@ -26,7 +26,8 @@ use Illuminate\Database\Eloquent\Model;
  * @property int $leave_year
  * @property string $policy_version_id
  * @property float $granted_days
- * @property float $carried_days
+ * @property float $carried_days the days carried in when it was opened; a late record against the year before counts
+ *                               that close again (D27) in the ledger only, so the ledger, not this, is the carry (review M5)
  * @property CarbonImmutable $opened_at
  */
 #[Fillable(['staff_id', 'leave_type_id', 'leave_year', 'policy_version_id', 'granted_days', 'carried_days', 'opened_at'])]

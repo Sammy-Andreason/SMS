@@ -8,6 +8,7 @@ use App\Modules\Leave\LeaveSystemKey;
 use App\Modules\Leave\LedgerKind;
 use App\Modules\Leave\Livewire\Balances\Staff as StaffBalances;
 use App\Modules\Leave\Models\LeaveLedgerLine;
+use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\Leave\Models\LeaveType;
 use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\People\Models\Staff;
@@ -251,4 +252,35 @@ it('takes every day left at the close, to the last half day, and lets a type tha
     // One carried day already used in 2028 is refused.
     lateAdjust($staff, $earned, -24, 2028, 'Paid out');
     expect(refusedWith(fn () => lateAdjust($staff, $earned, -1, 2027)))->toBe('days|leave.adjust.carried_used');
+});
+
+it('refuses a save from a page drawn for the year before once its window has closed, never moving it to the current year (review I1)', function (): void {
+    [$staff, $casual] = closedYear('2028-01-30 04:00:00');
+
+    $page = Livewire::test(StaffBalances::class, ['staff' => $staff])->set('year', '2027')
+        ->assertSee(__('leave.adjust.title', ['year' => 2027]))
+        ->set('adjustType', $casual->id)->set('adjustDays', '-2')->set('adjustNote', 'Sick on 30 and 31 December');
+    // 31 January in Thimphu: the page still says 2027.
+    Carbon::setTestNow('2028-01-30 18:00:00');
+    $lines = LeaveLedgerLine::query()->count();
+    $page->call('saveAdjustment')->assertHasErrors(['year' => __('leave.adjust.year_closed', ['year' => 2027])]);
+
+    expect(LeaveLedgerLine::query()->count())->toBe($lines)
+        ->and(LeaveLedgers::balance($staff, $casual, 2028)->adjusted)->toBe(0.0);
+});
+
+it('keeps a closed year at its waiting days when days are recorded late, then at 0 once the request is decided (review M2)', function (): void {
+    [$staff, $casual] = closedYear(before: function (Staff $staff): void {
+        LeaveLedgers::waiting($staff, LeaveSystemKey::Casual, '2027-12-20', '2027-12-21', 2, 2027);
+    });
+    // 8 free at the close lapsed; the 2 waiting stay held back.
+    expect([LeaveLedgers::balance($staff, $casual, 2027)->lapsed, LeaveLedgers::balance($staff, $casual, 2027)->balance])->toBe([8.0, 2.0]);
+
+    lateAdjust($staff, $casual, -3, 2027);
+    $old = LeaveLedgers::balance($staff, $casual, 2027);
+    expect([$old->adjusted, $old->lapsed, $old->balance, $old->waiting])->toBe([-3.0, 5.0, 2.0, 2.0])
+        ->and(refusedWith(fn () => lateAdjust($staff, $casual, -5.5, 2027)))->toBe('days|leave.adjust.closed_year_short');
+
+    LeaveLedgers::reject(LeaveRequest::query()->where('staff_id', $staff->id)->sole());
+    expect(LeaveLedgers::balance($staff, $casual, 2027)->balance)->toBe(0.0);
 });

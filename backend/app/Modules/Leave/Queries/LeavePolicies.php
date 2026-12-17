@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Leave\Queries;
 
+use App\Modules\Leave\LedgerKind;
+use App\Modules\Leave\Models\LeaveLedgerLine;
 use App\Modules\Leave\Models\LeavePolicyVersion;
 use App\Modules\Leave\Models\LeaveType;
 use App\Modules\Leave\Models\LeaveYearOpening;
@@ -50,6 +52,17 @@ final readonly class LeavePolicies
     public function isClosedFor(string $staffId, string $typeId, int $year): bool
     {
         return $this->isOpenedFor($staffId, $typeId, $year + 1);
+    }
+
+    /**
+     * Whether $staffId's $typeId in leave year $year holds a return lapse: they came back to it after a year or more
+     * away (LapseLeaveOnReturn, owner decision D30). Such a year carries nothing when it closes, so days it gets back
+     * later (a request turned down or cancelled, a late record) lapse too (review I2).
+     */
+    public function lapsedOnReturn(string $staffId, string $typeId, int $year): bool
+    {
+        return LeaveLedgerLine::query()->where('staff_id', $staffId)->where('leave_type_id', $typeId)->where('leave_year', $year)
+            ->where('kind', LedgerKind::Lapse)->whereNull('opening_id')->whereNull('leave_request_id')->exists();
     }
 
     /** Whether any leave year was ever opened in the school: its first Grant now was pressed (GrantLeaveYear). */

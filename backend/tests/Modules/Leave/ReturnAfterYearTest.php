@@ -2,17 +2,21 @@
 
 declare(strict_types=1);
 
+use App\Modules\Leave\Actions\AdjustLeaveBalance;
 use App\Modules\Leave\Actions\ArchiveLeaveType;
 use App\Modules\Leave\LeaveSystemKey;
 use App\Modules\Leave\Ledger\OpenLeaveYear;
 use App\Modules\Leave\LedgerKind;
 use App\Modules\Leave\Models\LeaveLedgerLine;
+use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\People\Actions\ArchiveStaff;
 use App\Modules\People\Actions\RestoreStaff;
+use App\Modules\People\Events\StaffRestored;
 use App\Modules\People\Models\Staff;
 use App\Platform\Tenancy\MissingSchoolContext;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Event;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LeaveLedgers;
 
@@ -161,4 +165,67 @@ it('restores only in a school', function (): void {
     ActsInSchool::none();
 
     expect(fn () => app(RestoreStaff::class)->handle($staff))->toThrow(MissingSchoolContext::class);
+});
+
+it('carries nothing of the days a request gives back between the return and the opening of the return year (review I2)', function (): void {
+    $staff = awayFromNow();
+    Carbon::setTestNow('2028-03-20 04:00:00');
+    app(RestoreStaff::class)->handle($staff->refresh());
+
+    // The 2 earned days waiting in 2027 are turned down before the night run: 2027 is not closed yet, so they come back.
+    LeaveLedgers::reject(LeaveRequest::query()->where('staff_id', $staff->id)->sole());
+    expect(LeaveLedgers::balance($staff, LeaveSystemKey::Earned, 2027)->balance)->toBe(2.0);
+
+    LeaveLedgers::runDaily();
+    $old = LeaveLedgers::balance($staff, LeaveSystemKey::Earned, 2027);
+    expect([$old->carriedOut, $old->lapsed, $old->balance])->toBe([0.0, 12.0, 0.0])
+        ->and(LeaveLedgers::balance($staff, LeaveSystemKey::Earned, 2028)->carriedForward)->toBe(0.0)
+        ->and(LeaveLedgers::balance($staff, LeaveSystemKey::Earned, 2028)->balance)->toBe(12.0);
+});
+
+it('carries nothing of days recorded late against the year they returned from, before or after the return year opens (review I2)', function (): void {
+    // Granted and archived on 5 January 2027; back on 10 January 2028, inside the 30 days for 2027.
+    Carbon::setTestNow('2027-01-05 04:00:00');
+    $staff = Staff::factory()->create(['joined_on' => '2020-06-01']);
+    LeaveLedgers::grantNow();
+    app(ArchiveStaff::class)->handle($staff);
+    Carbon::setTestNow('2028-01-10 04:00:00');
+    app(RestoreStaff::class)->handle($staff->refresh());
+    $earned = LeaveLedgers::type(LeaveSystemKey::Earned);
+
+    // Before the night run: an ordinary line in 2027, lapsed at its close.
+    app(AdjustLeaveBalance::class)->handle($staff, $earned, 3, 'Days owed from December', 2027);
+    LeaveLedgers::runDaily();
+    expect(LeaveLedgers::balance($staff, $earned, 2027)->carriedOut)->toBe(0.0)
+        ->and(LeaveLedgers::balance($staff, $earned, 2027)->balance)->toBe(0.0)
+        ->and(LeaveLedgers::balance($staff, $earned, 2028)->balance)->toBe(12.0);
+
+    // After it: the recount lapses them too.
+    app(AdjustLeaveBalance::class)->handle($staff, $earned, 2, 'Two more days owed', 2027);
+    expect(LeaveLedgers::balance($staff, $earned, 2027)->carriedOut)->toBe(0.0)
+        ->and(LeaveLedgers::balance($staff, $earned, 2027)->lapsed)->toBe(17.0)
+        ->and(LeaveLedgers::balance($staff, $earned, 2028)->balance)->toBe(12.0);
+});
+
+it('tells of a restore once, from the row as it is, whatever the caller holds (review M1)', function (): void {
+    $staff = awayFromNow();
+    $stale = Staff::query()->findOrFail($staff->id);
+    Carbon::setTestNow('2028-03-20 04:00:00');
+    Event::fake([StaffRestored::class]);
+
+    app(RestoreStaff::class)->handle($staff->refresh());
+    app(RestoreStaff::class)->handle($stale);
+
+    Event::assertDispatchedTimes(StaffRestored::class, 1);
+    Event::assertDispatched(StaffRestored::class, fn (StaffRestored $e): bool => $e->archivedAt->toIso8601ZuluString() === '2027-03-15T04:00:00Z');
+});
+
+it('undoes the restore when the lapse fails (review M3)', function (): void {
+    $staff = awayFromNow();
+    Carbon::setTestNow('2028-03-20 04:00:00');
+    Event::listen(StaffRestored::class, fn () => throw new RuntimeException('A later listener failed.'));
+
+    expect(fn () => app(RestoreStaff::class)->handle($staff->refresh()))->toThrow(RuntimeException::class, 'A later listener failed.');
+    expect(Staff::query()->findOrFail($staff->id)->archived_at)->not->toBeNull()
+        ->and(LeaveLedgerLine::query()->where('staff_id', $staff->id)->whereNull('opening_id')->whereNull('leave_request_id')->exists())->toBeFalse();
 });

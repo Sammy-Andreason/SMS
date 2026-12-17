@@ -30,6 +30,10 @@ return new class extends Migration
         });
     }
 
+    /**
+     * Forward only once used (review M4): the old constraints refuse the lines this one allows, so down() fails while
+     * any such line is in the ledger, which is insert-only.
+     */
     public function down(): void
     {
         Schema::table('leave_ledger', function (Blueprint $table) {

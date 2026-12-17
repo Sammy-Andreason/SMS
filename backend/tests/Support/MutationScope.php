@@ -57,6 +57,8 @@ final class MutationScope
         // reject, cancel, adjust, the year start), and the leave queries, which read the balance and the closed year.
         'App\Modules\Leave\Actions',
         'App\Modules\Leave\Queries',
+        // Owner decision D30 (review M6): the listener that lapses leave left from before when someone returns.
+        'App\Modules\Leave\Listeners',
         // Stage 2 part 3 Phase G fix wave (review I2): the principal's app, its two Actions (decide leave, remind the
         // roll-call takers) and its four queries (what waits, how many, today's board and who is remindable).
         'App\Modules\Overview\Actions',
@@ -94,6 +96,8 @@ final class MutationScope
         // Stage 2 part 2 Phase L fix wave (review I2): when each leave year opens, and how a ledger line reads back.
         'app/Modules/Leave/Jobs/OpenLeaveYears.php',
         'app/Modules/Leave/Models/LeaveLedgerLine.php',
+        // Owner decision D30 (review M6): the restore that tells Leave someone is back, read from the locked row.
+        'app/Modules/People/Actions/RestoreStaff.php',
         // Stage 2 part 2 landing: who takes a section's roll call on a day and answers its child leave (Phase D), and
         // the waiting child leave listed to that one person (review Minor 4). The rest of Attendance\Queries is
         // screens' and reports' reads, run by the suite but not mutated.

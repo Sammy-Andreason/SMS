@@ -48,6 +48,13 @@ class Staff extends Component
 
     public string $adjustNote = '';
 
+    /**
+     * The year Adjust names on the page as last drawn: Save sends it as it was, so a page drawn for the year before
+     * whose 30 days run out before Save is refused (`year_closed`), never moved to the current year (review I1).
+     */
+    #[Locked]
+    public ?int $adjustFor = null;
+
     /** This request's staff row (not state). */
     private ?StaffMember $loaded = null;
 
@@ -81,7 +88,7 @@ class Staff extends Component
         $days = preg_match('/^[-+]?\d{1,3}(\.\d)?$/', $typed) === 1 ? (float) $typed : 0.0;
         $staff = $this->record();
 
-        $year = $this->adjustYear();
+        $year = $this->adjustFor ?? $this->adjustYear();
 
         if ($this->attempt(fn () => app(AdjustLeaveBalance::class)->handle($staff, $type, $days, $this->adjustNote, $year), fields: ['days' => 'adjustDays', 'note' => 'adjustNote', 'type' => 'adjustType'])) {
             $this->adjustType = '';
@@ -122,7 +129,7 @@ class Staff extends Component
 
         $mayAdjust = $this->may(LeavePermission::BALANCE_ADJUST);
         $policies = app(LeavePolicies::class);
-        $adjustYear = $this->adjustYear();
+        $adjustYear = $this->adjustFor = $this->adjustYear();
 
         return view('leave::livewire.staff-balances', [
             'staff' => $staff,

@@ -115,9 +115,10 @@ final readonly class AdjustLeaveBalance
      * $days recorded against the year $closing closed, and that close counted again (D27). What was free then is what
      * it carried and lapsed (a close frees the balance less its waiting days, never below 0, and no Action leaves a
      * balance below its waiting days). With $days added it must not fall below 0 (`leave.adjust.closed_year_short`);
-     * then it is carried up to the cap of the policy that close used, when that policy carries, and the rest lapses.
-     * So days taken come first out of what lapsed, then out of what was carried, and a carry taken back may not leave
-     * the new year below its own waiting days (`leave.adjust.carried_used`). Runs under the caller's staff row lock.
+     * then it is carried up to the cap of the policy that close used, when that policy carries and the year holds no
+     * return lapse (D30), and the rest lapses. So days taken come first out of what lapsed, then out of what was
+     * carried, and a carry taken back may not leave the new year below its own waiting days
+     * (`leave.adjust.carried_used`). Runs under the caller's staff row lock.
      */
     private function recount(LeaveYearOpening $closing, LeaveType $type, float $days, string $note): void
     {
@@ -138,7 +139,9 @@ final readonly class AdjustLeaveBalance
         }
 
         $policy = LeavePolicyVersion::query()->findOrFail($closing->policy_version_id);
-        $carry = $policy->carries_forward ? min($free, $policy->carry_forward_cap ?? $free) : 0.0;
+        // A year they came back to after a year or more away carries nothing, as at its close (D30, review I2).
+        $carries = $policy->carries_forward && ! $this->policies->lapsedOnReturn($closing->staff_id, $type->id, $year);
+        $carry = $carries ? min($free, $policy->carry_forward_cap ?? $free) : 0.0;
         $moreCarried = $carry - $carried;
         if ($moreCarried < 0) {
             $next = $this->balances->one($closing->staff_id, $type->id, $closing->leave_year);

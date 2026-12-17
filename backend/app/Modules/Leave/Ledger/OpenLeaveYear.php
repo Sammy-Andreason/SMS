@@ -131,11 +131,13 @@ final readonly class OpenLeaveYear
         }
 
         // The year before closes, if it was opened for them: what is free of its waiting requests carries forward up
-        // to the cap or lapses; the waiting days stay there until each request is decided (T19). A negative balance
+        // to the cap (nothing when it holds a return lapse) or lapses; the waiting days stay there until each request is decided (T19). A negative balance
         // stays as it is. Nothing is free in a year that was not opened for them.
         $before = $this->policies->isOpenedFor($staff->id, $type->id, $year - 1) ? $this->balances->one($staff->id, $type->id, $year - 1) : null;
         $free = $before === null ? 0.0 : max(0.0, $before->balance - $before->waiting);
-        $carried = $policy->carries_forward ? min($free, $policy->carry_forward_cap ?? $free) : 0.0;
+        // A year they came back to after a year or more away carries nothing (D30, review I2).
+        $carries = $policy->carries_forward && ! $this->policies->lapsedOnReturn($staff->id, $type->id, $year - 1);
+        $carried = $carries ? min($free, $policy->carry_forward_cap ?? $free) : 0.0;
 
         $granted = $grant ? LeaveDays::proRata($policy->yearly_days, LeaveYear::monthsLeft($joinedOn, $year, $startMonth)) : 0.0;
 

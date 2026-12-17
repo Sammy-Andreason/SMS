@@ -55,6 +55,9 @@ it('keeps at least the scope the plan has reached', function (): void {
         // opening job and the ledger line model.
         ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Leave\Actions', 'App\Modules\Leave\Queries')
         ->and(MutationScope::FILES)->toContain('app/Modules/Leave/Jobs/OpenLeaveYears.php', 'app/Modules/Leave/Models/LeaveLedgerLine.php')
+        // Owner decisions D27 and D30 (review M6): the return lapse's listener and the restore that raises it.
+        ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Leave\Listeners')
+        ->and(MutationScope::FILES)->toContain('app/Modules/People/Actions/RestoreStaff.php')
         // Stage 2 part 2 landing: the roll-call taker (who answers a child's leave) and the child leave queue.
         ->and(MutationScope::FILES)->toContain('app/Modules/Attendance/Queries/RollCallTaker.php', 'app/Modules/Attendance/Queries/ChildLeaveQueue.php')
         // Stage 2 Part 3 Phase F: the payment proof Actions and rules (F5, and the fix wave's review minors 3 and 4),

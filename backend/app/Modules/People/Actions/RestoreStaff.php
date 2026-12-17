@@ -36,7 +36,8 @@ final readonly class RestoreStaff
             WithinOwnRoles::lock($staff);
             $this->withinOwnRoles->assertMayArchiveOrRestore($staff);
 
-            $archivedAt = $staff->archived_at;
+            // As the locked row has it, not the caller's copy: a second restore of a stale model tells nobody (review M1).
+            $archivedAt = $staff->refresh()->archived_at;
             $staff->archived_at = null;
             $staff->withAuditReason($reason)->save();
 
