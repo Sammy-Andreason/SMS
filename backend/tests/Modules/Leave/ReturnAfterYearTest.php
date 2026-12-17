@@ -10,6 +10,7 @@ use App\Modules\Leave\Ledger\OpenLeaveYear;
 use App\Modules\Leave\LedgerKind;
 use App\Modules\Leave\Models\LeaveLedgerLine;
 use App\Modules\Leave\Models\LeaveRequest;
+use App\Modules\Leave\Models\LeaveReturn;
 use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\People\Actions\ArchiveStaff;
 use App\Modules\People\Actions\RestoreStaff;
@@ -306,4 +307,24 @@ it('carries nothing of days recorded late, when nothing was free at the return (
     app(AdjustLeaveBalance::class)->handle($staff, $earned, 2, 'Two more days owed', 2027);
     expect(pemaEarned($request, 2027)[1])->toBe(0.0)
         ->and(pemaEarned($request, 2028))->toBe([0.0, 0.0, 12.0]);
+});
+
+it('carries nothing of days recorded late against a gap year, for someone away two years and back in January (review M9)', function (): void {
+    // Granted 2027 and archived on 5 January 2027; back on 10 January 2029, inside the 30 days for 2028, a gap year.
+    Carbon::setTestNow('2027-01-05 04:00:00');
+    $staff = Staff::factory()->create(['joined_on' => '2020-06-01']);
+    LeaveLedgers::grantNow();
+    app(ArchiveStaff::class)->handle($staff);
+    Carbon::setTestNow('2029-01-10 04:00:00');
+    app(RestoreStaff::class)->handle($staff->refresh());
+    LeaveLedgers::runDaily();
+    $earned = LeaveLedgers::type(LeaveSystemKey::Earned);
+
+    app(AdjustLeaveBalance::class)->handle($staff, $earned, 3, 'Days owed from December', 2028);
+    expect(LeaveLedgers::balance($staff, $earned, 2028)->carriedOut)->toBe(0.0)
+        ->and(LeaveLedgers::balance($staff, $earned, 2028)->lapsed)->toBe(3.0)
+        ->and(LeaveLedgers::balance($staff, $earned, 2029)->carriedForward)->toBe(0.0)
+        ->and(LeaveLedgers::balance($staff, $earned, 2029)->balance)->toBe(12.0)
+        // Each year they came back from or over is recorded, and the year they return to is not.
+        ->and(LeaveReturn::query()->where('staff_id', $staff->id)->where('leave_type_id', $earned->id)->orderBy('leave_year')->pluck('leave_year')->all())->toBe([2027, 2028]);
 });

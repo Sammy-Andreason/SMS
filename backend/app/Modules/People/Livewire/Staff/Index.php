@@ -16,6 +16,7 @@ use App\Platform\Ui\Table\Column;
 use App\Platform\Ui\Table\RowAction;
 use App\Platform\Ui\Table\SelectFilter;
 use App\Platform\Ui\Table\WithDataTable;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -107,6 +108,9 @@ class Index extends Component
                 ->permission('people.staff.manage')
                 ->confirm('people.staff.restore_confirm', reason: true)
                 ->visible(fn (Staff $row): bool => $row->archived_at !== null)
+                // Owner decision D30 (review M10): back after a year or more to the moment, their old leave lapses
+                // (Leave's LapseLeaveOnReturn, on StaffRestored), so the confirm says so first.
+                ->warning(fn (Staff $row): ?string => $row->archived_at !== null && ! $row->archived_at->greaterThan(CarbonImmutable::now()->subYear()) ? (string) __('people.staff.restore_leave_warning') : null)
                 ->handle(fn (Staff $row, ?string $reason) => app(RestoreStaff::class)->handle($row, $reason)),
         ];
     }

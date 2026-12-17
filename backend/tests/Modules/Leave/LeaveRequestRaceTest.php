@@ -23,7 +23,9 @@ use App\Modules\School\Models\AcademicYear;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
+use App\Platform\Identity\Models\SchoolLogin;
 use App\Platform\Identity\Models\User;
+use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
@@ -74,7 +76,10 @@ function leaveRequestRace(Closure $race): void
         Auth::guard('web')->setUser($user);
         AcademicYear::factory()->current()->create(['name' => '2027', 'starts_on' => '2027-02-15', 'ends_on' => '2027-12-15']);
         $karma = Staff::factory()->create(['name' => 'Karma Dorji']);
-        StaffRole::factory()->create(['staff_id' => Staff::factory()->create(['name' => 'Pema Choden'])->id, 'role' => Role::Principal]);
+        $pema = Staff::factory()->create(['name' => 'Pema Choden']);
+        StaffRole::factory()->create(['staff_id' => $pema->id, 'role' => Role::Principal]);
+        // Pema decides, so she can sign in (D29, review M7).
+        SchoolLogin::factory()->create(['user_id' => $decider->id, 'subject_kind' => SubjectKind::Staff, 'guardian_id' => null, 'staff_id' => $pema->id]);
 
         app()->instance(AccessContext::class, new AccessContext($user->id, [Role::SchoolAdmin], null, [], null, app(PermissionRegistry::class)));
         app(GrantLeaveYear::class)->handle();
@@ -89,7 +94,7 @@ function leaveRequestRace(Closure $race): void
         RaceConnection::close(null, fn () => null);
         if ($school instanceof School) {
             ActsInSchool::purgeAudit($school);
-            ActsInSchool::purgeFacts($school, ['notifications', 'leave_ledger', 'leave_year_openings', 'leave_requests', 'leave_policy_versions', 'leave_types', 'staff_attendance_days', 'staff', 'academic_years', 'school_settings']);
+            ActsInSchool::purgeFacts($school, ['notifications', 'leave_ledger', 'leave_year_openings', 'leave_requests', 'leave_policy_versions', 'leave_types', 'staff_attendance_days', 'school_logins', 'staff', 'academic_years', 'school_settings']);
         }
         $user?->delete();
         $decider?->delete();

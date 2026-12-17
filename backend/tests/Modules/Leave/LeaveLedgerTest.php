@@ -6,6 +6,7 @@ use App\Modules\Leave\Ledger\LeaveLedgerWriter;
 use App\Modules\Leave\LedgerKind;
 use App\Modules\Leave\Models\LeaveLedgerLine;
 use App\Modules\Leave\Models\LeaveRequest;
+use App\Modules\Leave\Models\LeaveReturn;
 use App\Modules\Leave\Models\LeaveType;
 use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\People\Models\Staff;
@@ -167,8 +168,9 @@ it('lets the app role neither update nor delete a ledger line', function (): voi
     ActsInSchool::setupAdmin($a);
     $line = LeaveLedgerLine::factory()->create();
     $opening = LeaveYearOpening::factory()->create();
+    LeaveReturn::factory()->create();
 
-    foreach (['leave_ledger', 'leave_year_openings'] as $table) {
+    foreach (['leave_ledger', 'leave_year_openings', 'leave_returns'] as $table) {
         foreach (["update {$table} set updated_at = now()", "delete from {$table}", "truncate {$table}"] as $sql) {
             expect(fn () => DB::transaction(fn () => DB::statement($sql)))->toThrow(QueryException::class, 'permission denied');
         }
@@ -178,7 +180,7 @@ it('lets the app role neither update nor delete a ledger line', function (): voi
 
     // The owner is refused too, by the insert-only triggers.
     $owner = DB::connection('pgsql_owner');
-    foreach (['leave_ledger', 'leave_year_openings'] as $table) {
+    foreach (['leave_ledger', 'leave_year_openings', 'leave_returns'] as $table) {
         expect(fn () => $owner->transaction(fn () => $owner->statement("update {$table} set updated_at = now()")))->toThrow(QueryException::class, "{$table}_insert_only");
     }
 

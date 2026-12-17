@@ -25,6 +25,8 @@ use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\Models\SchoolRolePermission;
 use App\Platform\Authorization\Role;
 use App\Platform\Http\FieldError;
+use App\Platform\Identity\Models\SchoolLogin;
+use App\Platform\Identity\SubjectKind;
 use App\Platform\Notifications\Models\InboxNotification;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
@@ -354,7 +356,12 @@ it('tells the principal and the school admin, never the requester', function ():
         SchoolRolePermission::factory()->create(['role_id' => $clerk->id, 'permission' => 'leave.request.decide', 'granted' => false]);
         StaffRole::factory()->forRole($clerk)->create(['staff_id' => Staff::factory()->create()->id]);
 
-        expect(app(LeaveDeciders::class)->staffIds())->toEqualCanonicalizing([$f->principalStaff->id, $f->adminStaff->id, $tshering->id]);
+        expect(app(LeaveDeciders::class)->staffIds())->toEqualCanonicalizing([$f->principalStaff->id, $f->adminStaff->id, $tshering->id])
+            // Only those who can sign in here can decide in fact (review M7): Tshering has no login yet.
+            ->and(app(LeaveDeciders::class)->whoCanSignIn())->toBe(collect([$f->principalStaff->id, $f->adminStaff->id])->sort()->values()->all());
+
+        SchoolLogin::factory()->create(['subject_kind' => SubjectKind::Staff, 'guardian_id' => null, 'staff_id' => $tshering->id]);
+        expect(app(LeaveDeciders::class)->whoCanSignIn())->toBe(collect([$f->principalStaff->id, $f->adminStaff->id, $tshering->id])->sort()->values()->all());
     });
 });
 
@@ -548,11 +555,17 @@ it('refuses a request nobody but the requester could approve, saving and telling
     });
     expect(LeaveAsks::refusal(fn () => $f->ask($f->karma, ['from_date' => '2027-03-16', 'to_date' => '2027-03-16']))[1])->toBe('leave.request.no_approver');
 
-    // A custom role that decides is an approver again, even for a staff member with no login yet (ruling L1).
-    inSchool($f->school, function (): void {
+    // A custom role that decides, held by a staff member with no login yet: nobody could open the request, so it is
+    // still refused (review M7, ruling L18, replacing L1). Once they can sign in here, they are an approver.
+    $vice = inSchool($f->school, function (): Staff {
         $vice = SchoolRole::factory()->create(['name' => 'Vice principal']);
         SchoolRolePermission::factory()->create(['role_id' => $vice->id, 'permission' => 'leave.request.decide', 'granted' => true]);
-        StaffRole::factory()->forRole($vice)->create(['staff_id' => Staff::factory()->create()->id]);
+        $staff = Staff::factory()->create();
+        StaffRole::factory()->forRole($vice)->create(['staff_id' => $staff->id]);
+
+        return $staff;
     });
+    expect(LeaveAsks::refusal(fn () => $f->ask($f->karma, ['from_date' => '2027-03-16', 'to_date' => '2027-03-16']))[1])->toBe('leave.request.no_approver');
+    inSchool($f->school, fn () => SchoolLogin::factory()->create(['subject_kind' => SubjectKind::Staff, 'guardian_id' => null, 'staff_id' => $vice->id]));
     expect($f->ask($f->karma, ['from_date' => '2027-03-16', 'to_date' => '2027-03-16'])->status)->toBe(LeaveRequestStatus::Waiting);
 });

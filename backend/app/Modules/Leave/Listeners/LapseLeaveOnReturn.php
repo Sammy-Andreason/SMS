@@ -18,9 +18,9 @@ use Carbon\CarbonImmutable;
  * a year on counts) starts from zero carried leave, plus the full grant for the year they return. So, in the restore's
  * own transaction, each leave type's last leave year opened for them, before the current one, lapses what it holds
  * beyond its waiting requests (those keep their days until decided, T19), and is recorded as a year they came back
- * from (review N1: even with nothing free, days given back later are not carried). The year they return then opens on
- * the next daily run carrying nothing, through any years they missed, with its full grant (they joined long before). Someone
- * back sooner carries as before (OpenLeaveYear).
+ * from, with every gap year after it (review N1, M9: even with nothing free, days given back or recorded later are not
+ * carried). The year they return then opens on the next daily run carrying nothing, through any years they missed,
+ * with its full grant (they joined long before). Someone back sooner carries as before (OpenLeaveYear).
  *
  * The restore holds the staff row already; LeaveLedgerWriter::lock() takes it again for the writer's own check. No
  * start month lock is taken: the start month cannot change once a year was opened (SaveLeaveYearStart), and with no
@@ -56,7 +56,11 @@ final readonly class LapseLeaveOnReturn
                 if ($year >= $current) {
                     continue;
                 }
-                $this->writer->recordReturn($event->staffId, $typeId, $year, $event->archivedAt);
+                // The year they came back from and each gap year after it, up to the one they return to (review M9):
+                // none carries, so days recorded late against a gap year are not carried either.
+                for ($away = $year; $away < $current; $away++) {
+                    $this->writer->recordReturn($event->staffId, $typeId, $away, $event->archivedAt);
+                }
                 $balance = $this->balances->one($event->staffId, $typeId, $year);
                 $free = $balance->balance - $balance->waiting;
                 if ($free > 0) {

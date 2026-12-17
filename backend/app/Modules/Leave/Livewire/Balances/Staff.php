@@ -130,6 +130,8 @@ class Staff extends Component
         $mayAdjust = $this->may(LeavePermission::BALANCE_ADJUST);
         $policies = app(LeavePolicies::class);
         $adjustYear = $this->adjustFor = $this->adjustYear();
+        // On the current year's page, the year before while it may still be adjusted (review M8), else null.
+        $lateOpen = $adjustYear === $policies->currentYear() ? $policies->lateYear() : null;
 
         return view('leave::livewire.staff-balances', [
             'staff' => $staff,
@@ -139,6 +141,8 @@ class Staff extends Component
             'adjustYear' => $adjustYear,
             // The last day the year shown may still be adjusted, when it is the year before (D27).
             'lateUntil' => $adjustYear === $policies->currentYear() ? null : LeaveYear::lateRecordUntil($adjustYear, $policies->startMonth())->translatedFormat('j M Y'),
+            'lateOpen' => $lateOpen,
+            'lateOpenUntil' => $lateOpen === null ? null : LeaveYear::lateRecordUntil($lateOpen, $policies->startMonth())->translatedFormat('j M Y'),
             'adjustTypes' => $mayAdjust ? LeaveType::query()->whereNull('archived_at')->orderBy('position')->orderBy('name')->pluck('name', 'id')->all() : [],
             'backUrl' => route('leave.balances', ['school' => $current->require(), 'year' => $year]),
         ])->title(__('leave.staff.title', ['name' => $staff->name]));

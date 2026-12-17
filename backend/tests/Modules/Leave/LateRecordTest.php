@@ -201,11 +201,17 @@ it('adjusts the year shown on the screen while it may still be recorded against,
         ->and(LeaveLedgers::balance($staff, $casual, 2028)->adjusted)->toBe(0.0);
     $page->assertSee(__('leave.ledger.kind.recount'));
 
+    // The current year's page says the window is open, so the office does not adjust 2028 by mistake (review M8).
+    $open = 'Until 30 Jan 2028, days can still be recorded against 2027: choose 2027 above.';
+    expect(__('leave.adjust.late_open', ['year' => 2027, 'date' => '30 Jan 2028']))->toBe($open);
     Livewire::test(StaffBalances::class, ['staff' => $staff])->assertSee(__('leave.adjust.title', ['year' => 2028]))
+        ->assertSee($open)
         ->assertDontSee(__('leave.adjust.late_hint', ['year' => 2027, 'date' => '30 Jan 2028']));
+    $page->assertDontSee($open);
 
-    // After the 30 days, the 2027 page adjusts 2028.
+    // After the 30 days, the 2027 page adjusts 2028, and the current year's page says nothing of 2027.
     Carbon::setTestNow('2028-02-01 04:00:00');
+    Livewire::test(StaffBalances::class, ['staff' => $staff])->assertDontSee('can still be recorded against 2027');
     Livewire::test(StaffBalances::class, ['staff' => $staff])->set('year', '2027')
         ->assertSee(__('leave.adjust.title', ['year' => 2028]))
         ->set('adjustType', $casual->id)->set('adjustDays', '1')->set('adjustNote', 'Correction')

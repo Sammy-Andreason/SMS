@@ -7,6 +7,8 @@ namespace App\Modules\Leave\Queries;
 use App\Modules\Leave\LeavePermission;
 use App\Modules\People\Models\Staff;
 use App\Platform\Authorization\Models\SchoolRolePermission;
+use App\Platform\Identity\BoundUsers;
+use App\Platform\Identity\SubjectKind;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
@@ -16,6 +18,8 @@ use Illuminate\Database\Eloquent\Builder;
  */
 final readonly class LeaveDeciders
 {
+    public function __construct(private BoundUsers $bound) {}
+
     /** @return list<string> their staff ids, in id order */
     public function staffIds(): array
     {
@@ -32,5 +36,16 @@ final readonly class LeaveDeciders
             ->all();
 
         return $ids;
+    }
+
+    /**
+     * Those of them who can sign in to this school (a login bound to their staff record), in id order: the ones who
+     * can open a request and decide it. A request nobody else of these could decide is refused (D29, review M7).
+     *
+     * @return list<string>
+     */
+    public function whoCanSignIn(): array
+    {
+        return array_values(array_filter($this->staffIds(), fn (string $id): bool => $this->bound->has(SubjectKind::Staff, $id)));
     }
 }

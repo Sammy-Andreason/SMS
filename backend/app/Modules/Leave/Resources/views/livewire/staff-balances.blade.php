@@ -1,7 +1,7 @@
 {{--
     One staff member's leave (Balances\Staff): the year picker ($years), Adjust for leave.balance.adjust holders
     ($mayAdjust: a type of $adjustTypes, days and a note, for $adjustYear; $lateUntil, the last day it may be, when that
-    is the year before), then per type ($sections) its balance's parts
+    is the year before; else $lateOpen, the year before while it may still be, until $lateOpenUntil), then per type ($sections) its balance's parts
     and the year's ledger lines (date, what, days, the note or the request's dates).
 --}}
 <div class="flex flex-col gap-5">
@@ -21,6 +21,8 @@
             <h2 id="adjust-heading" class="mt-0 text-lg">{{ __('leave.adjust.title', ['year' => $adjustYear]) }}</h2>
             @if ($lateUntil !== null)
                 <p class="ui-note mt-0">{{ __('leave.adjust.late_hint', ['year' => $adjustYear, 'date' => $lateUntil]) }}</p>
+            @elseif ($lateOpen !== null)
+                <p class="ui-note mt-0">{{ __('leave.adjust.late_open', ['year' => $lateOpen, 'date' => $lateOpenUntil]) }}</p>
             @endif
             <x-ui::form submit="saveAdjustment" :submit-label="__('leave.adjust.save')">
                 <x-ui::field.select name="adjustType" :label="__('leave.adjust.type')" :options="$adjustTypes" required />
