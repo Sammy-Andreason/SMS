@@ -18,7 +18,9 @@ use Illuminate\Database\Eloquent\Model;
  * A charge a re-issue dealt with for a return (table `fee_charge_reissues`, owner decision D1, option C; D1 review I1
  * and M1): ReissueCancelledMonths writes one for every charge whose settlement's marks it reversed, with the month the
  * student came back, whether or not it cancelled the months away again. So the Away list never offers that charge for
- * that return (Queries\LeaverCharges::awayCharges()), and no fees once paid turn into credit through it. Insert-only
+ * that return (Queries\LeaverCharges::awayCharges()): the family owes what the re-issue left (option C). That no fees
+ * once paid turn into credit is LeaverSettlement::away()'s own rule (fees F1: money released to advance and still held
+ * counts as paid), not this record's. Insert-only
  * (a Fact), so not Auditable: the re-issue's `fees.leaver.reissued` audit event is its record.
  *
  * @property string $id

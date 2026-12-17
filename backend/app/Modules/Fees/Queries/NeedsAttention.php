@@ -160,7 +160,7 @@ final class NeedsAttention
                 $charges = LeaverCharges::awayCharges($fe->enrolment, $months['from'], $months['back'])->get();
                 foreach (ChargeFactsReader::factsOf($charges) as $id => $facts) {
                     if (LeaverSettlement::away($id, $facts, $months['from'], $months['back']) !== null) {
-                        $listed[] = [...$months, 'reissue_first' => LeaverCharges::reissueFirst($fe->enrolment_id, $months['back'])];
+                        $listed[] = [...$months, 'reissue_first' => LeaverCharges::reissueFirst($fe->enrolment, $months['back'])];
 
                         break;
                     }

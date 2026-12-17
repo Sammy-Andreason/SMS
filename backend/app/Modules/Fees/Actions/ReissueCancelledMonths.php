@@ -43,9 +43,9 @@ use Carbon\CarbonImmutable;
  * than it and releasing nothing paid, so design 6.3's "part paid or past its issue month" is the approved request's,
  * already met. Each such charge is recorded as dealt with for $back (FeeChargeReissue, owner decision D1, D1 review
  * I1), whatever was cancelled again, even nothing (the settlement began at or after the return, or nothing was left to
- * cancel): the Away list never offers it for that return. So is every other charge covering the months away of that
- * return with nothing to settle at that moment (re-review N2: a month paid then, released later); one with something
- * to settle stays on the Away list. `fees.leaver.reissued` (subject the fee enrolment). Returns
+ * cancel): the Away list never offers it for that return. Its other charges in the months away are not recorded: money
+ * paid on them and released to advance later still counts as paid there (fees F1, ChargeFactsReader), and a payment
+ * voided later leaves them owed and offered. `fees.leaver.reissued` (subject the fee enrolment). Returns
  * how many cancellations were reversed.
  *
  * Refused: a blank reason (`reason`, `fees.reissue.reason_required`); $back not a first of month
@@ -115,18 +115,6 @@ final readonly class ReissueCancelledMonths
                 // Whatever it cancelled, even nothing (D1 review I1), the re-issue dealt with this charge for this return.
                 FeeChargeReissue::query()->firstOrCreate(['fee_charge_id' => $charge->id, 'back_month' => $back->toDateString()]);
                 $away += $awayFrom === null ? 0 : 1;
-            }
-            // The other charges of the gap with nothing to settle now (paid, or all cancelled) are dealt with too
-            // (re-review N2): a payment released on one later is not offered on the Away list. One with something to
-            // settle now stays offered, as does a charge made later.
-            foreach (LeaverCharges::aways($enrolment->placements()->get()) as $months) {
-                if ($months['back']->equalTo($back)) {
-                    foreach (ChargeFactsReader::factsOf(LeaverCharges::awayCharges($enrolment, $months['from'], $back)->get()) as $id => $facts) {
-                        if (LeaverSettlement::away((string) $id, $facts, $months['from'], $back) === null) {
-                            FeeChargeReissue::query()->create(['fee_charge_id' => (string) $id, 'back_month' => $back->toDateString()]);
-                        }
-                    }
-                }
             }
 
             $this->audit->record(self::AUDIT, $fe, after: ['from_month' => $back->toDateString(), 'reversed' => $marks->count(), 'away' => $away], reason: $reason);

@@ -27,7 +27,7 @@ use Carbon\CarbonImmutable;
  * @param  list<InForceAllocation>  $allocations
  * @param  list<FeeConcessionFacts>  $concessions
  */
-function lsCharge(int $ngultrum = 84_000, int $months = 6, string $from = '2026-03-01', array $adjustments = [], array $allocations = [], array $concessions = [], FeeBasis $basis = FeeBasis::Plan, bool $counted = true, bool $covered = true): ChargeFacts
+function lsCharge(int $ngultrum = 84_000, int $months = 6, string $from = '2026-03-01', array $adjustments = [], array $allocations = [], array $concessions = [], FeeBasis $basis = FeeBasis::Plan, bool $counted = true, bool $covered = true, ?int $releasedHeld = null): ChargeFacts
 {
     $start = CarbonImmutable::parse($from);
     $byId = [];
@@ -37,7 +37,8 @@ function lsCharge(int $ngultrum = 84_000, int $months = 6, string $from = '2026-
 
     return new ChargeFacts('tuition', $basis, Money::ngultrum($ngultrum), $counted ? $months : null,
         $covered ? $start : null, $covered ? $start->addMonths($months - 1)->endOfMonth()->startOfDay() : null,
-        CarbonImmutable::parse('2026-03-01'), CarbonImmutable::parse('2026-03-10'), $adjustments, $allocations, $byId, RoundingMode::HalfUpNgultrum);
+        CarbonImmutable::parse('2026-03-01'), CarbonImmutable::parse('2026-03-10'), $adjustments, $allocations, $byId, RoundingMode::HalfUpNgultrum,
+        $releasedHeld === null ? null : Money::ngultrum($releasedHeld));
 }
 
 function lsPaid(int $ngultrum, string $id = 'p-1'): InForceAllocation
@@ -293,6 +294,16 @@ it('cancels a returned student\'s months away when they were never settled (C11 
         ->and(lsAway(lsCharge(14_000, 1, '2026-04-01')))->toBeNull()
         ->and(lsAway(lsCharge(covered: false)))->toBeNull()
         ->and(lsAway(lsCharge(basis: FeeBasis::OncePerYear, counted: false)))->toBeNull();
+});
+
+it('counts money paid and released to advance, still held, as paid: never cancelled into credit (fees F1)', function (): void {
+    // Nu. 70,000 paid on the half-year and released to advance, still held: away May and June, only Nu. 14,000 fits,
+    // as if it were still on the charge. Nu. 84,000 held: nothing. Nothing held: the whole Nu. 28,000.
+    expect(lsAway(lsCharge(releasedHeld: 70_000)))->toBe(['Nu. 14,000.00', '2026-05-01', '2026-06-01'])
+        ->and(lsAway(lsCharge(releasedHeld: 84_000)))->toBeNull()
+        ->and(lsAway(lsCharge(allocations: [lsPaid(35_000)], releasedHeld: 35_000)))->toBe(['Nu. 14,000.00', '2026-05-01', '2026-06-01'])
+        ->and(lsAway(lsCharge()))->toBe(['Nu. 28,000.00', '2026-05-01', '2026-06-01'])
+        ->and(lsCharge()->releasedHeld->isZero())->toBeTrue();
 });
 
 it('settles the months away within what is owed once concessions are written again on the part kept (C12 review I1)', function (): void {

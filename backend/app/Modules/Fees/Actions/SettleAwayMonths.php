@@ -70,7 +70,7 @@ final readonly class SettleAwayMonths
             $requested = 0;
             foreach ($aways as $months) {
                 // Its return still has a settlement's marks to re-issue: nothing until the re-issue (phase review I1).
-                if (LeaverCharges::reissueFirst($enrolment->id, $months['back'])) {
+                if (LeaverCharges::reissueFirst($enrolment, $months['back'])) {
                     continue;
                 }
                 $done = $this->cancel->settleEach(LeaverCharges::awayCharges($enrolment, $months['from'], $months['back'])->get(),
