@@ -54,7 +54,7 @@ final class ClaimsController
     #[Response(409, 'The journal number was already used: only the day it was first used.', type: 'array{type: string, title: string, status: int, code: string, detail: string, first_used_on: string}')]
     #[BodyParameter('id', 'The phone\'s id for the claim (UUIDv7).', type: 'string')]
     #[BodyParameter('amount', 'Ngultrum, up to two decimals: what was paid.', required: true, type: 'string')]
-    #[BodyParameter('method', 'mbob or mpay.', required: true, type: 'string')]
+    #[BodyParameter('method', 'mbob or mpay.', required: true, type: "'mbob'|'mpay'")]
     #[BodyParameter('journal_number', 'The bank\'s journal number: 5 to 12 digits, spaces and dashes allowed.', required: true, type: 'string')]
     #[BodyParameter('paid_on', 'Y-m-d: not after today, at most 120 days back.', required: true, type: 'string')]
     #[BodyParameter('screenshot', 'The payment screenshot: a JPEG, PNG or WebP picture.', required: true, type: 'string', format: 'binary')]

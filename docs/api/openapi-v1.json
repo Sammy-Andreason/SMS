@@ -6080,6 +6080,10 @@
                                     },
                                     "method": {
                                         "description": "mbob or mpay.",
+                                        "enum": [
+                                            "mbob",
+                                            "mpay"
+                                        ],
                                         "type": "string"
                                     },
                                     "note": {
