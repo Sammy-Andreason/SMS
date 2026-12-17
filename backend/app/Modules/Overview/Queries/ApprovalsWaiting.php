@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Overview\Queries;
 
 use App\Platform\Approvals\ApprovalQueues;
+use App\Platform\Approvals\Contracts\ApprovalQueue;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Tenancy\Models\School;
 
@@ -47,14 +48,9 @@ final readonly class ApprovalsWaiting
     public function leaveWaiting(AccessContext $access): int
     {
         $leaveKey = $this->leave->queueKey();
+        $queue = collect($this->queues->for($access))->first(fn (ApprovalQueue $queue): bool => $queue->key() === $leaveKey);
 
-        foreach ($this->queues->for($access) as $queue) {
-            if ($queue->key() === $leaveKey) {
-                return $this->queues->count($access, $queue) ?? $this->leave->waitingCount();
-            }
-        }
-
-        return $this->leave->waitingCount();
+        return ($queue === null ? null : $this->queues->count($access, $queue)) ?? $this->leave->waitingCount();
     }
 
     /** Everything waiting for $access: every queue's count and the waiting leave requests. */

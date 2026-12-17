@@ -66,9 +66,8 @@ final class LeaveRequestsController
     {
         // The request's id.
         $http->validate(['id' => ['required', 'string']]);
-        $id = $http->query('id');
 
-        return new LeaveRequestResource((is_string($id) ? $feed->find($id) : null) ?? throw new Problem(404, ProblemCodes::RESOURCE_NOT_FOUND));
+        return new LeaveRequestResource($feed->find($http->string('id')->value()) ?? throw new Problem(404, ProblemCodes::RESOURCE_NOT_FOUND));
     }
 
     /**
@@ -94,7 +93,7 @@ final class LeaveRequestsController
             ['note.max' => (string) __('overview.leave.note_too_long')],
         );
 
-        return new LeaveRequestResource($decide->handle(self::requestId($http), true, self::note($http)));
+        return new LeaveRequestResource($decide->handle($http->string('request_id')->value(), true, self::note($http)));
     }
 
     /**
@@ -118,15 +117,7 @@ final class LeaveRequestsController
             ['note.*' => (string) __('overview.leave.reject_reason')],
         );
 
-        return new LeaveRequestResource($decide->handle(self::requestId($http), false, self::note($http)));
-    }
-
-    /** The validated `request_id`; a text that is no request here finds none (404). */
-    private static function requestId(Request $http): string
-    {
-        $id = $http->input('request_id');
-
-        return is_string($id) ? $id : '';
+        return new LeaveRequestResource($decide->handle($http->string('request_id')->value(), false, self::note($http)));
     }
 
     private static function note(Request $http): ?string

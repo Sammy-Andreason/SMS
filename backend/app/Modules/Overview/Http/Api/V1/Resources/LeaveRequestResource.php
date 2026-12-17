@@ -4,14 +4,16 @@ declare(strict_types=1);
 
 namespace App\Modules\Overview\Http\Api\V1\Resources;
 
-use Carbon\CarbonImmutable;
+use App\Modules\Overview\Queries\LeaveRequestFeed;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
  * A staff member's leave request as the one who decides it reads it in the app (G3), from LeaveRequestFeed's row.
  *
- * @property array{id: string, staff_id: string, staff_name: string, position: ?string, leave_type: string, first_day: CarbonImmutable, last_day: CarbonImmutable, half_day: bool, days: string, reason: string, asked_at: CarbonImmutable, status: string, decided_by: ?string, decided_at: ?CarbonImmutable, decision_note: ?string, balance: array{entitled: string, used: string, waiting: string, left_if_approved: string}, also_on_leave: list<string>} $resource
+ * @phpstan-import-type LeaveRow from LeaveRequestFeed
+ *
+ * @property LeaveRow $resource
  */
 final class LeaveRequestResource extends JsonResource
 {
