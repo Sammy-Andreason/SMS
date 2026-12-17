@@ -92,7 +92,7 @@ final class ChargeFactsReader
                 $charge->covers_to,
                 $charge->issued_on,
                 $charge->due_on,
-                array_map(fn (FeeChargeAdjustment $row): InForceAdjustment => new InForceAdjustment($row->id, $row->kind, $row->amount, $row->fee_concession_id, $row->leaving_to, $row->months_from ?? $spread[$row->id] ?? null, $row->leaving_from), $own),
+                array_map(fn (FeeChargeAdjustment $row): InForceAdjustment => new InForceAdjustment($row->id, $row->kind, $row->amount, $row->fee_concession_id, $row->leaving_to, $row->months_from ?? $spread[$row->id] ?? null, $row->leaving_from, $row->leaving_to !== null && $row->left_on === null), $own),
                 $allocations[$id] ?? [],
                 $mine,
                 $rounding,

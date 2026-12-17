@@ -35,8 +35,8 @@ use Carbon\CarbonImmutable;
  * through CancelCharge::rework()): when the settlement began before $back, the months away (from its first month to
  * the month before $back) are cancelled again by amount, marked as months away (`leaving_to`), so they are not owed
  * again (ruling I4: the review's, made for the owner: no overbilling by default) within what the settlement's marks
- * took (seed 252, ruling M1: when money paid then was voided or released since, part of them stays owed, and the Away
- * list offers it to Settle the months away), and each concession is written again
+ * took (seed 252, ruling M1: when money paid then was voided or released since, part of them stays owed; the Away
+ * list offers none of it, owner decision D1, and accounts may cancel more by hand), and each concession is written again
  * as it was issued on the charge, by share of what is kept (D13, review M9). That cancellation of the months away
  * needs no request of its own: it is part of the cancellation the principal approved (when one was asked), never more
  * than it and releasing nothing paid, so design 6.3's "part paid or past its issue month" is the approved request's,

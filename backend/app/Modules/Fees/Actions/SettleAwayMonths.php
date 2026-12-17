@@ -27,7 +27,8 @@ use App\Platform\Tenancy\CurrentSchool;
  * the month before the one they came back in; C12 review M4: a student who came back and left again is settled for
  * the earlier gap too) are still charged. Each charge covering any of them (LeaverCharges::awayCharges(),
  * none with a request waiting) has those months' share cancelled by amount, less what is already cancelled of them,
- * within what is owed (LeaverSettlement::away(): nothing paid moves), at once or as a request for the principal where
+ * within what is owed (LeaverSettlement::away(): nothing paid moves; nothing for a gap a re-issue dealt with, owner
+ * decision D1), at once or as a request for the principal where
  * design 6.3 says so, each marked as a settlement of the months away (`leaving_from` to `leaving_to`, the day left
  * kept), so the re-admitted list never offers them for re-issue and the worklist no longer lists them.
  * fees.charge.adjust, with a reason.

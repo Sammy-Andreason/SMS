@@ -31,17 +31,19 @@ use Carbon\CarbonImmutable;
  * the months from the first away (a cancellation of unknown months counts against the later months, as in
  * forCharge()), and within what the settlement's marks reversed took of the charge ($reversed: money paid when it
  * was settled and voided or released since does not widen it, seed 252), so never more than the settlement took
- * (review I4: not owed again, as far as that allows; when it does not, ruling M1, part of them stays owed and
- * NeedsAttention::away() offers it to Settle the months away, priced by away() below); and each
+ * (review I4: not owed again, as far as that allows; when it does not, ruling M1, part of them stays owed, and
+ * owner decision D1 (option C) has away() below offer none of it: the family owes what it owed before the return,
+ * and accounts may cancel more by hand); and each
  * concession as it was issued on the charge (review M9: not as the concession is now) written again on the part
  * kept, its share by gross, within what is owed (D13). The concessions in force are reversed first. Nothing when the
  * charge is already as that would make it.
  *
  * away(): a student who left and came back before being settled (C11 M6: re-admitted, so no leaving day is left on
- * the enrolment), or settled and re-issued with part of the months away still owed (seed 252, ruling M1): the months away (from $awayFrom to the month before $back)
- * cancelled by amount, their share of the gross, less what cancellations whose months are known already took of them
- * (by month, a settlement's or a re-issue's mark, a price correction's), within what is owed (nothing paid moves, D22),
- * marked from the first month away to the last.
+ * the enrolment): the months away (from $awayFrom to the month before $back) cancelled by amount, their share of the
+ * gross, less what cancellations whose months are known already took of them (by month, a settlement's or Settle the
+ * months away's mark, a price correction's), within what is owed (nothing paid moves, D22), marked from the first
+ * month away to the last. Nothing for a charge a re-issue's mark of any of those months is on (owner decision D1,
+ * option C): the re-issue dealt with that gap, even where part of it stays owed (ruling M1).
  */
 final class LeaverSettlement
 {
@@ -194,6 +196,11 @@ final class LeaverSettlement
             }
             $took = MonthRange::taken($months, $from, $adjustment->leavingTo);
             $inside = count(array_filter($took, $isAway));
+            // A re-issue dealt with this gap (owner decision D1, option C): nothing more is offered for it on this
+            // charge, though part of the months away may still be owed (ruling M1); accounts may cancel more by hand.
+            if ($adjustment->reissue && $inside > 0) {
+                return null;
+            }
             $taken = $inside === 0 ? $taken : $taken->plus($adjustment->amount->allocate([$inside, count($took) - $inside])[0]);
         }
         $cancel = self::fitting($charge, $share->minusAllowingNegative($taken)->min(CancellationPlan::open($charge)));

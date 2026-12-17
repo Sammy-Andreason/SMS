@@ -38,10 +38,10 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  * - defaultPlans(): enrolments of the current year, active, still on the defaults (no fee enrolment yet, or one no
  *   one has confirmed: confirmed_by_user_id null);
  * - away(): fee enrolments (active, or left again: C12 review M4) with a gap in their placements (C11 M6: re-admitted
- *   before being settled, or settled and re-issued with part of the months away still owed, seed 252 ruling M1; a
- *   settlement's mark is not looked for), whose months away (LeaverCharges::aways(), every gap) are still charged and unpaid in part at least
- *   (LeaverSettlement::away()), with the day they left, the first month away and the month they came back (Settle
- *   the months away, SettleAwayMonths);
+ *   before being settled; a settlement's mark is not looked for, but a gap a re-issue dealt with offers nothing,
+ *   owner decision D1), whose months away (LeaverCharges::aways(), every gap) are still charged and unpaid in part at
+ *   least (LeaverSettlement::away()), with the day they left, the first month away and the month they came back
+ *   (Settle the months away, SettleAwayMonths);
  * - advance(): students holding advance (refunds asked for not counted, C10b) with a charge issued by today still
  *   owed, with what they hold: ApplyAdvance would use it.
  *
@@ -135,8 +135,9 @@ final class NeedsAttention
 
     /**
      * The fee enrolments of students with a gap in their placements and months away still to cancel (picked by the gap,
-     * not by the absence of a settlement's mark: a re-issue that left part of the months away owed lists them too, seed
-     * 252); with $studentIds, only theirs.
+     * not by the absence of a settlement's mark; a re-issue that left part of the months away owed, seed 252, does not
+     * list them: LeaverSettlement::away() offers nothing for a gap a re-issue dealt with, owner decision D1); with
+     * $studentIds, only theirs.
      *
      * @param  list<string>|null  $studentIds
      * @return array<string, list<array{left: CarbonImmutable, from: CarbonImmutable, back: CarbonImmutable}>> fee enrolment id => each gap with months to settle
