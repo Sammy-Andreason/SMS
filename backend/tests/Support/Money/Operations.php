@@ -171,7 +171,7 @@ final class Operations
     private const string SWITCH_OVER = '2027-01-01';
 
     /** The warnings of the close checklist the run's accountant closes over with a reason (G4). */
-    private const array CLOSE_WARNINGS = ['ledger.cash_counted', 'fees.approvals_waiting', 'payables.bills_waiting', 'payables.petty_cash_counted', 'banking.reconciled'];
+    private const array CLOSE_WARNINGS = ['ledger.cash_counted', 'fees.approvals_waiting', 'fees.claims_waiting', 'payables.bills_waiting', 'payables.petty_cash_counted', 'banking.reconciled'];
 
     /** A posting dated in a closed month: a valid refusal of every posting operation. */
     public const string PERIOD_CLOSED = 'entry_date|ledger.period_closed';

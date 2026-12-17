@@ -96,6 +96,18 @@ class FeePaymentClaim extends Model
         return $this->belongsTo(FeePayment::class, 'recorded_payment_id');
     }
 
+    /**
+     * The payment this claim was found already recorded as, while it stands (P123, P125): a rejected claim's
+     * recorded payment, not voided. Null otherwise, and once that payment is voided (the claim reads as a plain
+     * rejection). The app's status and the accounts screen read it alike (owner decision D5a).
+     */
+    public function alreadyRecordedAs(): ?FeePayment
+    {
+        $recorded = $this->status === ClaimStatus::Rejected ? $this->recordedPayment : null;
+
+        return $recorded?->voided_at === null ? $recorded : null;
+    }
+
     /** @return array<string, string> */
     protected function auditStatusVerbs(): array
     {

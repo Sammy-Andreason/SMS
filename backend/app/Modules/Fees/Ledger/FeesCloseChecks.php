@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Ledger;
 
 use App\Modules\Fees\AdjustmentRequestStatus;
+use App\Modules\Fees\ClaimStatus;
 use App\Modules\Fees\ConcessionStatus;
 use App\Modules\Fees\Jobs\GenerateDuesJob;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeConcession;
+use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Queries\DuesContext;
 use App\Modules\Fees\Queries\DuesInputs;
@@ -28,6 +30,9 @@ use Illuminate\Database\Eloquent\Collection;
  * - `fees.approvals_waiting` (a warning): no concession, request to cancel or write off a charge, or refund dated in
  *   the month (submitted that day, in the school's time) is still waiting for a decision. Each posts when decided, on
  *   that day, so the month may be short of it. Counted whoever asks: not FeeApprovals (the current user's own queue).
+ * - `fees.claims_waiting` (a warning, never a block; owner decision D6, P108): no parent's payment proof paid on a day
+ *   of the month is still waiting to be checked. Proof confirmed after the close is posted in a later month (D19), so
+ *   the month's receipts may be short of it.
  * - `fees.away_waiting` (blocks; Phase L ruling): no returned student's months away are waiting to be settled
  *   (NeedsAttention::away()) for a student who left on or before the month's last day. Until settled their months away
  *   stay charged (a re-issue after a second leaving charges the gap again), so the income from the month they left on
@@ -46,13 +51,27 @@ final readonly class FeesCloseChecks implements CloseChecks
 
     public const string AWAY_WAITING = 'fees.away_waiting';
 
+    public const string CLAIMS_WAITING = 'fees.claims_waiting';
+
     private const int CHUNK = 200;
 
     public function __construct(private SchoolClock $clock, private CurrentSchool $school) {}
 
     public function forMonth(CarbonImmutable $month): array
     {
-        return [$this->duesGenerated($month), $this->approvalsWaiting($month), $this->awayWaiting($month)];
+        return [$this->duesGenerated($month), $this->approvalsWaiting($month), $this->claimsWaiting($month), $this->awayWaiting($month)];
+    }
+
+    /**
+     * It does not require a school itself (D6 review M3): with none, SchoolScope reads no rows and this would pass, but
+     * forMonth() runs approvalsWaiting() before it, which requires one and throws.
+     */
+    private function claimsWaiting(CarbonImmutable $month): CloseCheckResult
+    {
+        $waiting = FeePaymentClaim::query()->where('status', ClaimStatus::Waiting)
+            ->whereBetween('paid_on', [$month->startOfMonth()->toDateString(), $month->endOfMonth()->toDateString()])->count();
+
+        return new CloseCheckResult(self::CLAIMS_WAITING, $waiting === 0, false, $waiting === 0 ? null : trans_choice('fees.close.claims_waiting', $waiting));
     }
 
     private function approvalsWaiting(CarbonImmutable $month): CloseCheckResult
@@ -102,9 +121,10 @@ final readonly class FeesCloseChecks implements CloseChecks
             self::NAME,
             $waiting === 0,
             true,
+            // trans_choice() fills :count from the number itself.
             match (true) {
                 $waiting === 0 => null,
-                $later > 0 => trans_choice('fees.close.dues_waiting_later', $waiting, ['count' => $waiting, 'later' => $later]),
+                $later > 0 => trans_choice('fees.close.dues_waiting_later', $waiting, ['later' => $later]),
                 default => trans_choice('fees.close.dues_waiting', $waiting, ['count' => $waiting]),
             },
         );

@@ -42,6 +42,8 @@ it('two runs at once send nothing twice', function (): void {
         GuardianStudent::factory()->create(['guardian_id' => $mother->id, 'student_id' => $pema->student_id, 'role' => GuardianRole::Mother, 'is_primary' => true]);
         $r->school->forceFill(['sms_monthly_cap' => 100])->save();
         SchoolSetting::query()->create(['key' => 'fees.reminders.channel', 'value' => 'sms']);
+        // Reminders start off (owner decision D2): accounts switched them on.
+        SchoolSetting::query()->create(['key' => 'fees.reminders.enabled', 'value' => true]);
         app()->forgetInstance(SmsUsage::class);
         $today = app(SchoolClock::class)->today();
 

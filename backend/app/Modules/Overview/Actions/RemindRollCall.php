@@ -21,8 +21,9 @@ use App\Platform\Tenancy\SchoolClock;
 
 /**
  * The principal's "remind" on today's roll calls (G1, P29; `overview.roll_call.remind`): each section with no morning
- * roll call yet, not reminded today, whose taker is not the caller (TodayBoard::toRemind) gets a reminder row, once
- * per section and day; each of their takers is told once (`overview.roll_call_reminder`), naming their sections and
+ * roll call yet, whose taker is not the caller and was not reminded for it today (TodayBoard::toRemind) gets a
+ * reminder row, once per section, day and taker (a stand-in after the taker reminded went on leave too, owner
+ * decision D51); each of their takers is told once (`overview.roll_call_reminder`), naming their sections and
  * the caller. Refused on a day that is not a school day (409 overview.not_a_school_day) and when no section is left to
  * remind (409 overview.nothing_to_remind). A row another tap wrote first is left alone and told no one again.
  */
@@ -53,8 +54,8 @@ final readonly class RemindRollCall
             foreach ($this->board->toRemind($today, $access->staffId) as $due) {
                 // On the day's unique key: a row another tap wrote first is found, not written again.
                 $reminder = RollCallReminder::query()->createOrFirst(
-                    ['reminder_date' => $today->toDateString(), 'section_id' => $due['section_id']],
-                    ['taker_staff_id' => $due['taker_staff_id'], 'reminded_by_user_id' => $access->userId, 'reminded_at' => $now],
+                    ['reminder_date' => $today->toDateString(), 'section_id' => $due['section_id'], 'taker_staff_id' => $due['taker_staff_id']],
+                    ['reminded_by_user_id' => $access->userId, 'reminded_at' => $now],
                 );
                 if ($reminder->wasRecentlyCreated) {
                     $byTaker[$due['taker_staff_id']][] = $due['section_id'];

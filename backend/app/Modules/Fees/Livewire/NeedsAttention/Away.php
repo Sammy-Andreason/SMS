@@ -22,7 +22,8 @@ use Livewire\Component;
  * `/fees/attention/away` (design 4.3, O14; C12, C11 M6): Needs attention, the students re-admitted before they were
  * settled (Queries\NeedsAttention::away()), whose months away are still charged: the day each left, the months away
  * and the month they came back. Settle the months away, with a reason (SettleAwayMonths: their unpaid share cancelled,
- * at once or for the principal).
+ * at once or for the principal). A gap whose return still waits for its re-issue says so and is not offered (phase
+ * review I1: re-issue first, on the Re-admitted tab).
  */
 #[Layout('ui::layouts.school')]
 class Away extends Component
@@ -51,6 +52,7 @@ class Away extends Component
     {
         return [
             RowAction::make('settle_away', 'fees.attention.settle_away')->permission(FeesPermission::CHARGE_ADJUST)
+                ->offeredWhen(fn (FeeEnrolment $row): bool => array_any($this->awayMonths()[$row->id] ?? [], fn (array $months): bool => ! $months['reissue_first']))
                 ->confirm('fees.attention.settle_away_confirm', reason: true)
                 ->warning(fn (FeeEnrolment $row): string => isset($this->awayMonths()[$row->id]) ? (string) __('fees.attention.settle_away_warning', ['away' => self::months($this->awayMonths()[$row->id])]) : '')
                 ->handle(function (FeeEnrolment $row, ?string $reason): void {
@@ -59,10 +61,11 @@ class Away extends Component
         ];
     }
 
-    /** @param  list<array{left: CarbonImmutable, from: CarbonImmutable, back: CarbonImmutable}>|null  $aways */
+    /** @param  list<array{left: CarbonImmutable, from: CarbonImmutable, back: CarbonImmutable, reissue_first: bool}>|null  $aways */
     private static function months(?array $aways): string
     {
-        return implode(', ', array_map(fn (array $months): string => MonthLabels::range($months['from'], $months['back']->subMonth()), $aways ?? []));
+        return implode(', ', array_map(fn (array $months): string => MonthLabels::range($months['from'], $months['back']->subMonth())
+            .($months['reissue_first'] ? ' ('.__('fees.attention.reissue_first').')' : ''), $aways ?? []));
     }
 
     public function render(): View

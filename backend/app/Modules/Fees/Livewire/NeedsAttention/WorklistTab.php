@@ -21,7 +21,7 @@ use Illuminate\Database\Eloquent\Model;
  */
 trait WorklistTab
 {
-    /** @var array{leavers?: list<string>, away?: array<string, list<array{left: CarbonImmutable, from: CarbonImmutable, back: CarbonImmutable}>>, readmitted?: array<string, array{back: CarbonImmutable, away: CarbonImmutable|null}>, advance?: array<string, Money>} this request's lists */
+    /** @var array{leavers?: list<string>, away?: array<string, list<array{left: CarbonImmutable, from: CarbonImmutable, back: CarbonImmutable, reissue_first: bool}>>, readmitted?: array<string, array{back: CarbonImmutable, away: CarbonImmutable|null}>, advance?: array<string, Money>} this request's lists */
     private array $lists = [];
 
     /** @return list<string> */
@@ -30,7 +30,7 @@ trait WorklistTab
         return $this->lists['leavers'] ??= Worklist::leavers();
     }
 
-    /** @return array<string, list<array{left: CarbonImmutable, from: CarbonImmutable, back: CarbonImmutable}>> */
+    /** @return array<string, list<array{left: CarbonImmutable, from: CarbonImmutable, back: CarbonImmutable, reissue_first: bool}>> */
     protected function awayMonths(): array
     {
         return $this->lists['away'] ??= Worklist::away();

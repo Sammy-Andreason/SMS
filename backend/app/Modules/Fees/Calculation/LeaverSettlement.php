@@ -31,17 +31,22 @@ use Carbon\CarbonImmutable;
  * the months from the first away (a cancellation of unknown months counts against the later months, as in
  * forCharge()), and within what the settlement's marks reversed took of the charge ($reversed: money paid when it
  * was settled and voided or released since does not widen it, seed 252), so never more than the settlement took
- * (review I4: not owed again, as far as that allows; when it does not, ruling M1, part of them stays owed and
- * NeedsAttention::away() offers it to Settle the months away, priced by away() below); and each
+ * (review I4: not owed again, as far as that allows; when it does not, ruling M1, part of them stays owed, and
+ * owner decision D1 (option C) has the Away list offer none of it: Queries\LeaverCharges::awayCharges() leaves out a
+ * charge a re-issue dealt with for that return; the family owes what it owed before the return, and accounts may
+ * cancel more by hand); and each
  * concession as it was issued on the charge (review M9: not as the concession is now) written again on the part
  * kept, its share by gross, within what is owed (D13). The concessions in force are reversed first. Nothing when the
  * charge is already as that would make it.
  *
  * away(): a student who left and came back before being settled (C11 M6: re-admitted, so no leaving day is left on
- * the enrolment), or settled and re-issued with part of the months away still owed (seed 252, ruling M1): the months away (from $awayFrom to the month before $back)
- * cancelled by amount, their share of the gross, less what cancellations whose months are known already took of them
- * (by month, a settlement's or a re-issue's mark, a price correction's), within what is owed (nothing paid moves, D22),
- * marked from the first month away to the last.
+ * the enrolment): the months away (from $awayFrom to the month before $back) cancelled by amount, their share of the
+ * gross, less what cancellations whose months are known already took of them (by month, a settlement's or Settle the
+ * months away's mark, a price correction's), within what is owed (nothing paid moves, D22), counting as paid the money
+ * paid on it and released to advance that the student still holds (fees F1, ChargeFacts::$releasedHeld: never
+ * cancelled into credit, whatever the order of the release, the return and the re-issue), marked from the first
+ * month away to the last. A charge a re-issue dealt with for that return is never asked (owner decision D1, option C:
+ * Queries\LeaverCharges::awayCharges() leaves it out, by the re-issue's own record, FeeChargeReissue).
  */
 final class LeaverSettlement
 {
@@ -196,7 +201,9 @@ final class LeaverSettlement
             $inside = count(array_filter($took, $isAway));
             $taken = $inside === 0 ? $taken : $taken->plus($adjustment->amount->allocate([$inside, count($took) - $inside])[0]);
         }
-        $cancel = self::fitting($charge, $share->minusAllowingNegative($taken)->min(CancellationPlan::open($charge)));
+        // Money paid on it and released to advance, still held, counts as paid (fees F1): cancelling months it paid for
+        // would leave it as credit, whatever the order of the release, the return and the re-issue.
+        $cancel = self::fitting($charge, $share->minusAllowingNegative($taken)->min(CancellationPlan::open($charge)), self::paid($charge)->plus($charge->releasedHeld));
 
         return $cancel === null ? null : new LeaverCancellation($id, $cancel, null, $away[0], $away[count($away) - 1]);
     }
@@ -207,14 +214,13 @@ final class LeaverSettlement
      * what is paid; so the whole, even when nothing is owed (a full scholarship's months away: they are cancelled, and
      * the concession with them, C16 fix round 2). When the whole does not fit, the share of it whose net is what is owed
      * now (one Money::allocate, as the month paid in part of review I5); null when nothing is owed then, or that does not
-     * fit either (rounding).
+     * fit either (rounding). $paid is what counts as paid (away(): with what was released and is still held, fees F1).
      */
-    private static function fitting(ChargeFacts $charge, Money $cancel): ?Money
+    private static function fitting(ChargeFacts $charge, Money $cancel, Money $paid): ?Money
     {
         if (! $cancel->isPositive()) {
             return null;
         }
-        $paid = self::paid($charge);
         if (self::leftAfter($charge, $cancel)->compare($paid) >= 0) {
             return $cancel;
         }
