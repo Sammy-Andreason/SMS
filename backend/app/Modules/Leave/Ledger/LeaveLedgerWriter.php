@@ -7,12 +7,14 @@ namespace App\Modules\Leave\Ledger;
 use App\Modules\Leave\LedgerKind;
 use App\Modules\Leave\Models\LeaveLedgerLine;
 use App\Modules\Leave\Models\LeaveRequest;
+use App\Modules\Leave\Models\LeaveReturn;
 use App\Modules\Leave\Models\LeaveType;
 use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\People\Models\Staff;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Tenancy\SchoolClock;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Connection;
 use InvalidArgumentException;
 use LogicException;
@@ -96,6 +98,18 @@ final class LeaveLedgerWriter
         return $this->write($staffId, $typeId, $year, LedgerKind::Lapse, -self::positive($days), note: $note);
     }
 
+    /**
+     * $staffId came back after a year or more away (archived at $archivedAt) from leave year $year of $typeId (D30,
+     * review N1): that year carries nothing when it closes, whatever lapsed at the return. Once per staff member, type
+     * and year: a second return from the same year records nothing more.
+     */
+    public function recordReturn(string $staffId, string $typeId, int $year, CarbonImmutable $archivedAt): void
+    {
+        $this->assertLocked($staffId, 'return');
+
+        LeaveReturn::query()->firstOrCreate(['staff_id' => $staffId, 'leave_type_id' => $typeId, 'leave_year' => $year], ['archived_at' => $archivedAt]);
+    }
+
     /** $days (either sign, not 0) added by hand to $staffId's $type in leave year $year, with its note. */
     public function adjust(string $staffId, LeaveType $type, int $year, float $days, string $note): LeaveLedgerLine
     {
@@ -152,7 +166,7 @@ final class LeaveLedgerWriter
 
     private function write(string $staffId, string $typeId, int $year, LedgerKind $kind, float $days, ?string $openingId = null, ?string $requestId = null, ?string $note = null): LeaveLedgerLine
     {
-        $this->assertLocked($staffId, $kind);
+        $this->assertLocked($staffId, $kind->value);
 
         return LeaveLedgerLine::query()->create([
             'staff_id' => $staffId,
@@ -168,13 +182,13 @@ final class LeaveLedgerWriter
         ]);
     }
 
-    private function assertLocked(string $staffId, LedgerKind $kind): void
+    private function assertLocked(string $staffId, string $what): void
     {
-        Transactions::requireTransaction("LeaveLedgerWriter ({$kind->value})");
+        Transactions::requireTransaction("LeaveLedgerWriter ({$what})");
 
         $at = self::$held[$staffId] ?? null;
         if ($at === null || $at > (new Staff)->getConnection()->transactionLevel()) {
-            throw new LogicException("A leave ledger line ({$kind->value}) is written only with the staff row locked in this transaction (LeaveLedgerWriter::lock).");
+            throw new LogicException("A leave ledger line ({$what}) is written only with the staff row locked in this transaction (LeaveLedgerWriter::lock).");
         }
     }
 

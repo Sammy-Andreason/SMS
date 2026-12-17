@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Leave\Actions\AdjustLeaveBalance;
 use App\Modules\Leave\Actions\ArchiveLeaveType;
+use App\Modules\Leave\Actions\CancelLeave;
 use App\Modules\Leave\LeaveSystemKey;
 use App\Modules\Leave\Ledger\OpenLeaveYear;
 use App\Modules\Leave\LedgerKind;
@@ -14,6 +15,9 @@ use App\Modules\People\Actions\ArchiveStaff;
 use App\Modules\People\Actions\RestoreStaff;
 use App\Modules\People\Events\StaffRestored;
 use App\Modules\People\Models\Staff;
+use App\Platform\Authorization\Role;
+use App\Platform\Identity\Models\User;
+use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\MissingSchoolContext;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Event;
@@ -228,4 +232,78 @@ it('undoes the restore when the lapse fails (review M3)', function (): void {
     expect(fn () => app(RestoreStaff::class)->handle($staff->refresh()))->toThrow(RuntimeException::class, 'A later listener failed.');
     expect(Staff::query()->findOrFail($staff->id)->archived_at)->not->toBeNull()
         ->and(LeaveLedgerLine::query()->where('staff_id', $staff->id)->whereNull('opening_id')->whereNull('leave_request_id')->exists())->toBeFalse();
+});
+
+/**
+ * Pema, a facilitator who can sign in, granted 2027 with all 12 earned days waiting (nothing free), archived at $from and
+ * restored at $back: so no lapse is written at the return (review N1). Returns the waiting request and Pema's login.
+ *
+ * @return array{LeaveRequest, User}
+ */
+function awayWithNothingFree(string $from, string $back): array
+{
+    Carbon::setTestNow($from);
+    $school = app(CurrentSchool::class)->require();
+    ActsInSchool::none();
+    $user = ActsInSchool::userWithRole($school, Role::Facilitator, 'pema@example.com');
+    $staff = ActsInSchool::staffOf($school, 'pema@example.com');
+    ActsInSchool::setupAdmin($school);
+    $staff->forceFill(['joined_on' => '2020-06-01'])->save();
+    LeaveLedgers::grantNow();
+    $request = LeaveLedgers::waiting($staff, LeaveSystemKey::Earned, '2027-04-05', '2027-04-20', 12, 2027);
+    app(ArchiveStaff::class)->handle($staff->refresh());
+
+    Carbon::setTestNow($back);
+    app(RestoreStaff::class)->handle($staff->refresh());
+    expect(LeaveLedgerLine::query()->where('staff_id', $staff->id)->where('kind', LedgerKind::Lapse)->where('leave_type_id', LeaveLedgers::type(LeaveSystemKey::Earned)->id)->exists())->toBeFalse();
+
+    return [$request->refresh(), $user];
+}
+
+/**
+ * Pema's earned leave in $year: [carried in, carried out, balance].
+ *
+ * @return list<float>
+ */
+function pemaEarned(LeaveRequest $request, int $year): array
+{
+    $b = LeaveLedgers::balance(Staff::query()->findOrFail($request->staff_id), LeaveSystemKey::Earned, $year);
+
+    return [$b->carriedForward, $b->carriedOut, $b->balance];
+}
+
+it('carries nothing of days a reject gives back in the gap, when nothing was free at the return (review N1)', function (): void {
+    [$request] = awayWithNothingFree('2027-03-15 04:00:00', '2028-03-20 04:00:00');
+
+    LeaveLedgers::reject($request);
+    LeaveLedgers::runDaily();
+
+    expect(pemaEarned($request, 2027))->toBe([0.0, 0.0, 0.0])
+        ->and(pemaEarned($request, 2028))->toBe([0.0, 0.0, 12.0]);
+});
+
+it('carries nothing of days a cancel gives back in the gap, when nothing was free at the return (review N1)', function (): void {
+    [$request, $pema] = awayWithNothingFree('2027-03-15 04:00:00', '2028-03-20 04:00:00');
+
+    ActsInSchool::signedIn(app(CurrentSchool::class)->require(), $pema);
+    app(CancelLeave::class)->handle($request);
+    LeaveLedgers::runDaily();
+
+    expect(pemaEarned($request, 2027))->toBe([0.0, 0.0, 0.0])
+        ->and(pemaEarned($request, 2028))->toBe([0.0, 0.0, 12.0]);
+});
+
+it('carries nothing of days recorded late, when nothing was free at the return (review N1)', function (): void {
+    [$request] = awayWithNothingFree('2027-01-05 04:00:00', '2028-01-10 04:00:00');
+    $staff = Staff::query()->findOrFail($request->staff_id);
+    $earned = LeaveLedgers::type(LeaveSystemKey::Earned);
+
+    // Before the night run, then after it (the recount): neither is carried.
+    app(AdjustLeaveBalance::class)->handle($staff, $earned, 3, 'Days owed from December', 2027);
+    LeaveLedgers::runDaily();
+    expect(pemaEarned($request, 2028))->toBe([0.0, 0.0, 12.0]);
+
+    app(AdjustLeaveBalance::class)->handle($staff, $earned, 2, 'Two more days owed', 2027);
+    expect(pemaEarned($request, 2027)[1])->toBe(0.0)
+        ->and(pemaEarned($request, 2028))->toBe([0.0, 0.0, 12.0]);
 });

@@ -17,8 +17,9 @@ use Carbon\CarbonImmutable;
  * Owner decision D30: someone restored a year or more after they were archived (to the moment: the same date and time
  * a year on counts) starts from zero carried leave, plus the full grant for the year they return. So, in the restore's
  * own transaction, each leave type's last leave year opened for them, before the current one, lapses what it holds
- * beyond its waiting requests (those keep their days until decided, T19). The year they return then opens on the next
- * daily run carrying nothing, through any years they missed, with its full grant (they joined long before). Someone
+ * beyond its waiting requests (those keep their days until decided, T19), and is recorded as a year they came back
+ * from (review N1: even with nothing free, days given back later are not carried). The year they return then opens on
+ * the next daily run carrying nothing, through any years they missed, with its full grant (they joined long before). Someone
  * back sooner carries as before (OpenLeaveYear).
  *
  * The restore holds the staff row already; LeaveLedgerWriter::lock() takes it again for the writer's own check. No
@@ -55,6 +56,7 @@ final readonly class LapseLeaveOnReturn
                 if ($year >= $current) {
                     continue;
                 }
+                $this->writer->recordReturn($event->staffId, $typeId, $year, $event->archivedAt);
                 $balance = $this->balances->one($event->staffId, $typeId, $year);
                 $free = $balance->balance - $balance->waiting;
                 if ($free > 0) {
