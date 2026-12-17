@@ -149,7 +149,7 @@ it('adds, renames and orders the three groups, and people within them', function
 
     // Each write is audited on its row.
     expect(AuditEvent::query()->where('subject_id', $management->id)->orderBy('id')->pluck('action')->all())->toBe(['website.people_group.created', 'website.people_group.updated', 'website.people_group.updated'])
-        ->and(AuditEvent::query()->where('subject_id', $chair->id)->pluck('action')->unique()->values()->all())->toBe(['website.person.created', 'website.person.updated']);
+        ->and(AuditEvent::query()->where('subject_id', $chair->id)->orderBy('id')->pluck('action')->unique()->values()->all())->toBe(['website.person.created', 'website.person.updated']);
 });
 
 it('hides a person without a name from the public, and shows them once named', function (string $mode): void {
