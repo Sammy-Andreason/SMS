@@ -106,6 +106,9 @@ final class ProblemCodes
     /** Leave of more days than the staff member has left of that type. */
     public const string LEAVE_REQUEST_OVER_BALANCE = 'leave.request.over_balance';
 
+    /** Leave that nobody but the staff member asking could approve (owner decision D29). */
+    public const string LEAVE_REQUEST_NO_APPROVER = 'leave.request.no_approver';
+
     /** A cancel or decision on leave that is no longer waiting. */
     public const string LEAVE_REQUEST_NOT_WAITING = 'leave.request.not_waiting';
 
@@ -177,6 +180,7 @@ final class ProblemCodes
         self::LEAVE_REQUEST_HALF_DAY_SINGLE_DAY,
         self::LEAVE_REQUEST_OVERLAPS,
         self::LEAVE_REQUEST_OVER_BALANCE,
+        self::LEAVE_REQUEST_NO_APPROVER,
         self::LEAVE_REQUEST_NOT_WAITING,
         self::LEAVE_REQUEST_NOT_YOURS_TO_DECIDE,
         self::STAFF_ATTENDANCE_NOT_A_SCHOOL_DAY,

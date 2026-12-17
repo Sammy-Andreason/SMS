@@ -18,6 +18,7 @@ use App\Modules\Leave\Models\StaffAttendanceDay;
 use App\Modules\Leave\StaffDaySource;
 use App\Modules\Leave\StaffDayStatus;
 use App\Modules\People\Models\Staff;
+use App\Modules\People\Models\StaffRole;
 use App\Modules\School\Models\AcademicYear;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\PermissionRegistry;
@@ -52,8 +53,9 @@ afterEach(function (): void {
 
 /**
  * Runs $race in a committed school: the 2027 academic year, one staff member (Karma) signed in as a facilitator,
- * leave year 2027 granted, and a second user who may decide (signed in by deciderAccess()). No staff record decides
- * leave there, so asking tells nobody. Purges it all after.
+ * leave year 2027 granted, and a second user who may decide (signed in by deciderAccess()). Pema Choden, a principal
+ * with no login, is the staff record who could decide, so a request has an approver (owner decision D29) and asking
+ * tells her inbox. Purges it all after.
  *
  * @param  Closure(School, Staff, User): void  $race
  */
@@ -72,6 +74,7 @@ function leaveRequestRace(Closure $race): void
         Auth::guard('web')->setUser($user);
         AcademicYear::factory()->current()->create(['name' => '2027', 'starts_on' => '2027-02-15', 'ends_on' => '2027-12-15']);
         $karma = Staff::factory()->create(['name' => 'Karma Dorji']);
+        StaffRole::factory()->create(['staff_id' => Staff::factory()->create(['name' => 'Pema Choden'])->id, 'role' => Role::Principal]);
 
         app()->instance(AccessContext::class, new AccessContext($user->id, [Role::SchoolAdmin], null, [], null, app(PermissionRegistry::class)));
         app(GrantLeaveYear::class)->handle();
@@ -86,7 +89,7 @@ function leaveRequestRace(Closure $race): void
         RaceConnection::close(null, fn () => null);
         if ($school instanceof School) {
             ActsInSchool::purgeAudit($school);
-            ActsInSchool::purgeFacts($school, ['leave_ledger', 'leave_year_openings', 'leave_requests', 'leave_policy_versions', 'leave_types', 'staff_attendance_days', 'staff', 'academic_years', 'school_settings']);
+            ActsInSchool::purgeFacts($school, ['notifications', 'leave_ledger', 'leave_year_openings', 'leave_requests', 'leave_policy_versions', 'leave_types', 'staff_attendance_days', 'staff', 'academic_years', 'school_settings']);
         }
         $user?->delete();
         $decider?->delete();

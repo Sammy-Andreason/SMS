@@ -11230,7 +11230,7 @@
                 ]
             },
             "post": {
-                "description": "`from_date` to `to_date` (Y-m-d), or one school day with `half_day`. The request is charged to the leave year of\nits first day, which must be this leave year or the next and opened for me; it may run over the year's start, up\nto 366 days. School-day leave counts the school days between; calendar-day leave counts every day. The days may\nnot share a day with my waiting or approved requests, and may not be more than the balance left after my waiting\nrequests (the detail says how many are left). A `reason` is required (at most 500 characters). Whoever decides\nleave is told. Send a client `id` (UUIDv7): the same id again answers the stored request with 200, whatever the\nbody; 201 when made.",
+                "description": "`from_date` to `to_date` (Y-m-d), or one school day with `half_day`. The request is charged to the leave year of\nits first day, which must be this leave year or the next and opened for me; it may run over the year's start, up\nto 366 days. School-day leave counts the school days between; calendar-day leave counts every day. The days may\nnot share a day with my waiting or approved requests, and may not be more than the balance left after my waiting\nrequests (the detail says how many are left). A `reason` is required (at most 500 characters). Someone other than\nme must hold the right to decide leave here, else `leave.request.no_approver`. Whoever decides leave is told. Send a client `id` (UUIDv7): the same id again answers the stored request with 200, whatever the\nbody; 201 when made.",
                 "operationId": "myLeave.store",
                 "parameters": [
                     {
@@ -11641,7 +11641,8 @@
                                                 "resource.id_conflict",
                                                 "leave.request.year_not_open",
                                                 "leave.request.overlaps",
-                                                "leave.request.over_balance"
+                                                "leave.request.over_balance",
+                                                "leave.request.no_approver"
                                             ],
                                             "type": "string"
                                         },

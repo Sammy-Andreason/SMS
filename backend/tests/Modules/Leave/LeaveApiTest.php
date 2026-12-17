@@ -189,7 +189,7 @@ it('documents every route in the committed OpenAPI file', function (): void {
         expect($spec['paths'][$base.$path][$method] ?? null)->toBeArray("{$method} {$path} is not documented");
     }
 
-    expect($codes("{$base}/requests", 'post', 409))->toContain('leave.request.year_not_open', 'leave.request.overlaps', 'leave.request.over_balance', 'resource.id_conflict')
+    expect($codes("{$base}/requests", 'post', 409))->toContain('leave.request.year_not_open', 'leave.request.overlaps', 'leave.request.over_balance', 'leave.request.no_approver', 'resource.id_conflict')
         ->and($codes("{$base}/requests", 'post', 422))->toContain('leave.type_unavailable', 'leave.request.dates_reversed', 'leave.request.no_school_day', 'leave.request.outside_leave_year', 'leave.request.too_long', 'leave.request.half_day_single_day', 'validation.failed')
         ->and($codes("{$base}/requests", 'post', 403))->toContain('leave.not_staff')
         ->and($codes("{$base}/requests/{request}/cancel", 'post', 409))->toContain('leave.request.not_waiting')

@@ -4683,6 +4683,7 @@
     "leave.request.year_not_open.later_year": "This leave type starts in a later leave year.",
     "leave.request.too_long": "Leave can be at most 366 days at a time. Ask for a shorter time.",
     "leave.request.half_day_single_day": "A half day must be a single school day.",
+    "leave.request.no_approver": "Nobody else can approve your leave. Ask the office to add an approver.",
     "leave.request.overlaps": "You already have :status request for :range.",
     "leave.request.overlaps.waiting": "a waiting",
     "leave.request.overlaps.approved": "an approved",

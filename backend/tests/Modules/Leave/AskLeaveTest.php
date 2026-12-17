@@ -524,3 +524,35 @@ it('refuses a first day before the staff member joined (review minor 10)', funct
     // From the day he joined it is taken.
     expect($f->ask($f->karma, ['from_date' => '2027-03-01', 'to_date' => '2027-03-02'])->days)->toBe(2.0);
 });
+
+it('refuses a request nobody but the requester could approve, saving and telling nothing (owner decision D29)', function (): void {
+    $f = LeaveAsks::school();
+    $first = $f->ask($f->admin, ['from_date' => '2027-03-22', 'to_date' => '2027-03-22']);
+
+    // The principal is away for good: the school admin is the only one left who decides leave.
+    inSchool($f->school, fn () => $f->principalStaff->forceFill(['archived_at' => now()])->save());
+    $before = count(ChildLeaves::inbox($f->school, 'leave.request_submitted'));
+
+    $refused = LeaveAsks::refusal(fn () => $f->ask($f->admin, ['from_date' => '2027-03-15', 'to_date' => '2027-03-15']));
+    expect($refused)->toBe([409, 'leave.request.no_approver', 'Nobody else can approve your leave. Ask the office to add an approver.'])
+        ->and(inSchool($f->school, fn (): int => LeaveRequest::query()->where('staff_id', $f->adminStaff->id)->count()))->toBe(1)
+        ->and(ChildLeaves::inbox($f->school, 'leave.request_submitted'))->toHaveCount($before);
+
+    // A stored request's retry answers it as it is; anyone else still has the school admin to decide for them.
+    expect($f->ask($f->admin, ['id' => $first->id])->id)->toBe($first->id)
+        ->and($f->ask($f->karma, ['from_date' => '2027-03-15', 'to_date' => '2027-03-15'])->status)->toBe(LeaveRequestStatus::Waiting);
+
+    // A school whose roles took leave.request.decide away from everyone refuses every request.
+    inSchool($f->school, function (): void {
+        SchoolRolePermission::query()->where('permission', 'leave.request.decide')->update(['granted' => false]);
+    });
+    expect(LeaveAsks::refusal(fn () => $f->ask($f->karma, ['from_date' => '2027-03-16', 'to_date' => '2027-03-16']))[1])->toBe('leave.request.no_approver');
+
+    // A custom role that decides is an approver again, even for a staff member with no login yet (ruling L1).
+    inSchool($f->school, function (): void {
+        $vice = SchoolRole::factory()->create(['name' => 'Vice principal']);
+        SchoolRolePermission::factory()->create(['role_id' => $vice->id, 'permission' => 'leave.request.decide', 'granted' => true]);
+        StaffRole::factory()->forRole($vice)->create(['staff_id' => Staff::factory()->create()->id]);
+    });
+    expect($f->ask($f->karma, ['from_date' => '2027-03-16', 'to_date' => '2027-03-16'])->status)->toBe(LeaveRequestStatus::Waiting);
+});
