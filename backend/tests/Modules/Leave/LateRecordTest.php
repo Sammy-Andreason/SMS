@@ -11,6 +11,7 @@ use App\Modules\Leave\Models\LeaveLedgerLine;
 use App\Modules\Leave\Models\LeaveType;
 use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\People\Models\Staff;
+use App\Platform\Http\FieldError;
 use Illuminate\Support\Carbon;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
@@ -209,4 +210,45 @@ it('adjusts the year shown on the screen while it may still be recorded against,
         ->set('adjustType', $casual->id)->set('adjustDays', '1')->set('adjustNote', 'Correction')
         ->call('saveAdjustment')->assertHasNoErrors();
     expect(LeaveLedgers::balance($staff, $casual, 2028)->adjusted)->toBe(1.0);
+});
+
+/** The message a late adjustment is refused with, as the office reads it. */
+function lateRefusalText(Closure $act): string
+{
+    try {
+        $act();
+    } catch (FieldError $e) {
+        return (string) __($e->messageKey, $e->replace);
+    }
+
+    throw new LogicException('Nothing was refused.');
+}
+
+it('names the year and the days left in each refusal of a late record', function (): void {
+    [$staff, $casual, $earned] = closedYear();
+
+    expect(lateRefusalText(fn () => lateAdjust($staff, $casual, -1, 2026)))->toBe('2026 cannot be adjusted now. Only the current leave year can, and the year before during the first 30 days of the new one.')
+        ->and(lateRefusalText(fn () => lateAdjust($staff, $casual, -11, 2027)))->toBe('Only 10 days were left of 2027 when it closed, so no more can be taken from it.');
+    lateAdjust($staff, $earned, -24, 2028, 'Paid out');
+    expect(lateRefusalText(fn () => lateAdjust($staff, $earned, -1, 2027)))->toBe('Some of these days were carried into 2028 and are already taken or asked for there. Take away fewer days.');
+});
+
+it('takes every day left at the close, to the last half day, and lets a type that carried nothing past a new year below its waiting days', function (): void {
+    [$staff, $casual, $earned] = closedYear();
+
+    // 10 lapsed: 9.5, then the last 0.5.
+    lateAdjust($staff, $casual, -9.5, 2027);
+    lateAdjust($staff, $casual, -0.5, 2027);
+    expect(LeaveLedgers::balance($staff, $casual, 2027)->lapsed)->toBe(0.0)
+        ->and(LeaveLedgers::balance($staff, $casual, 2027)->balance)->toBe(0.0);
+
+    // Medical carries nothing, so 2028 is not asked, even with more waiting there than its balance.
+    $medical = LeaveLedgers::type(LeaveSystemKey::Medical);
+    LeaveLedgers::waiting($staff, $medical, '2028-02-01', '2028-02-15', 11, 2028);
+    lateAdjust($staff, $medical, -1, 2027);
+    expect(LeaveLedgers::balance($staff, $medical, 2027)->adjusted)->toBe(-1.0);
+
+    // One carried day already used in 2028 is refused.
+    lateAdjust($staff, $earned, -24, 2028, 'Paid out');
+    expect(refusedWith(fn () => lateAdjust($staff, $earned, -1, 2027)))->toBe('days|leave.adjust.carried_used');
 });

@@ -28,7 +28,9 @@ final readonly class RestoreStaff
 
     public function handle(Staff $staff, ?string $reason = null): Staff
     {
-        $this->current->require();
+        // Said first for the reader; without it the staff row's school scope refuses the same way (MissingSchoolContext),
+        // so that mutant is ignored.
+        $this->current->require(); // @pest-mutate-ignore: RemoveMethodCall
 
         return DB::transaction(function () use ($staff, $reason): Staff {
             WithinOwnRoles::lock($staff);

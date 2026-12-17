@@ -2,13 +2,16 @@
 
 declare(strict_types=1);
 
+use App\Modules\Leave\Actions\ArchiveLeaveType;
 use App\Modules\Leave\LeaveSystemKey;
+use App\Modules\Leave\Ledger\OpenLeaveYear;
 use App\Modules\Leave\LedgerKind;
 use App\Modules\Leave\Models\LeaveLedgerLine;
 use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\People\Actions\ArchiveStaff;
 use App\Modules\People\Actions\RestoreStaff;
 use App\Modules\People\Models\Staff;
+use App\Platform\Tenancy\MissingSchoolContext;
 use Illuminate\Support\Carbon;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LeaveLedgers;
@@ -112,4 +115,50 @@ it('lapses nothing when the school never granted leave, and nothing for someone 
     app(RestoreStaff::class)->handle($staff->refresh());
 
     expect(LeaveLedgerLine::query()->exists())->toBeFalse();
+});
+
+it('lapses only free days, to the half day', function (): void {
+    $staff = Staff::factory()->create(['joined_on' => '2020-06-01']);
+    LeaveLedgers::grantNow();
+    // Casual: all 10 waiting, nothing free. Medical: 9 of 10 waiting, 1 free. Paternity: 9.5 waiting, half a day free.
+    LeaveLedgers::waiting($staff, LeaveSystemKey::Casual, '2027-04-05', '2027-04-16', 10, 2027);
+    LeaveLedgers::waiting($staff, LeaveSystemKey::Medical, '2027-05-03', '2027-05-13', 9, 2027);
+    LeaveLedgers::waiting($staff, LeaveSystemKey::Paternity, '2027-06-01', '2027-06-14', 9.5, 2027);
+    app(ArchiveStaff::class)->handle($staff);
+
+    Carbon::setTestNow('2028-03-20 04:00:00');
+    app(RestoreStaff::class)->handle($staff->refresh());
+
+    $lapsed = fn (LeaveSystemKey $key): float => (float) LeaveLedgerLine::query()->where('staff_id', $staff->id)
+        ->where('leave_type_id', LeaveLedgers::type($key)->id)->where('leave_year', 2027)->where('kind', LedgerKind::Lapse)->sum('days') + 0.0;
+    expect($lapsed(LeaveSystemKey::Casual))->toBe(0.0)
+        ->and($lapsed(LeaveSystemKey::Medical))->toBe(-1.0)
+        ->and($lapsed(LeaveSystemKey::Paternity))->toBe(-0.5);
+});
+
+it('never lapses the leave year already opened for them when they return', function (): void {
+    $staff = Staff::factory()->create(['joined_on' => '2020-06-01']);
+    LeaveLedgers::grantNow();
+    app(ArchiveStaff::class)->handle($staff);
+    // 2028 opened for them while archived (as no run does): it is the current year when they return, and stays. Not for
+    // maternity leave, archived first (the last type made, so the last looked at): its 2027 still lapses.
+    Carbon::setTestNow('2028-01-01 00:30:00');
+    $maternity = LeaveLedgers::type(LeaveSystemKey::Maternity);
+    app(ArchiveLeaveType::class)->handle($maternity);
+    app(OpenLeaveYear::class)->handle($staff->refresh(), 2028);
+
+    Carbon::setTestNow('2028-03-20 04:00:00');
+    app(RestoreStaff::class)->handle($staff->refresh());
+
+    $returnLapses = LeaveLedgerLine::query()->where('staff_id', $staff->id)->whereNull('opening_id')->whereNull('leave_request_id')->get();
+    expect($returnLapses->map(fn (LeaveLedgerLine $line): array => [$line->leave_type_id, $line->leave_year, $line->days])->all())->toBe([[$maternity->id, 2027, -180.0]])
+        ->and(LeaveLedgers::balance($staff, LeaveSystemKey::Earned, 2028)->balance)->toBe(24.0);
+});
+
+it('restores only in a school', function (): void {
+    $staff = Staff::factory()->create();
+    app(ArchiveStaff::class)->handle($staff);
+    ActsInSchool::none();
+
+    expect(fn () => app(RestoreStaff::class)->handle($staff))->toThrow(MissingSchoolContext::class);
 });

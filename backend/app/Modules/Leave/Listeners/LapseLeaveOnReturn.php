@@ -45,9 +45,9 @@ final readonly class LapseLeaveOnReturn
             $current = $this->policies->currentYear();
             $note = (string) __('leave.ledger.return_note', ['date' => $this->clock->local($event->archivedAt)->translatedFormat('j M Y')]); // @pest-mutate-ignore: RemoveStringCast
 
-            // Each type's last year opened for them (one query; the latest per type wins).
+            // Each type's last year opened for them (one query; the latest per type wins), in a fixed order.
             $last = [];
-            foreach (LeaveYearOpening::query()->where('staff_id', $event->staffId)->orderBy('leave_year')->get(['leave_type_id', 'leave_year']) as $opening) {
+            foreach (LeaveYearOpening::query()->where('staff_id', $event->staffId)->orderBy('leave_year')->orderBy('id')->get(['leave_type_id', 'leave_year']) as $opening) {
                 $last[$opening->leave_type_id] = $opening->leave_year;
             }
 

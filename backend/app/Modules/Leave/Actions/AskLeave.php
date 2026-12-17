@@ -141,7 +141,9 @@ final readonly class AskLeave
                 $request = $this->make($staff, $asked);
 
                 // Last, once the request itself is sound: someone else must be able to decide it (owner decision D29).
-                $deciders = array_values(array_diff($this->deciders->staffIds(), [$staff->id]));
+                // array_values() renumbers the list for the type checker; the check and the loop read it the same
+                // either way, so that mutant is ignored.
+                $deciders = array_values(array_diff($this->deciders->staffIds(), [$staff->id])); // @pest-mutate-ignore: UnwrapArrayValues
                 if ($deciders === []) {
                     throw new Problem(409, ProblemCodes::LEAVE_REQUEST_NO_APPROVER);
                 }

@@ -7,6 +7,9 @@ use App\Modules\Leave\Livewire\StaffAttendance\Index;
 use App\Modules\Leave\Models\StaffAttendanceDay;
 use App\Modules\Leave\StaffDayStatus;
 use App\Modules\People\Models\Staff;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\PermissionRegistry;
+use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Ui\HomeCards;
 use App\Platform\Ui\Livewire\SchoolHome;
@@ -228,6 +231,13 @@ it('shows support who is on leave and until when, never the kind of leave (owner
     Livewire::test(Index::class)->assertOk()
         ->assertSee('On leave (1)')->assertSee('Karma Dorji')->assertSee('On leave, until 12 March')
         ->assertDontSee('Casual leave')->assertDontSee('casual');
-    $row = inSchool($school, fn () => app(StaffToday::class)->on(CarbonImmutable::parse('2027-03-10'))->onLeave[0]);
-    expect([$row->name, $row->leaveTypeName, $row->leaveUntil?->toDateString()])->toBe(['Karma Dorji', null, '2027-03-12']);
+    $row = fn () => inSchool($school, fn () => app(StaffToday::class)->on(CarbonImmutable::parse('2027-03-10'))->onLeave[0]);
+    expect([$row()->name, $row()->leaveTypeName, $row()->leaveUntil?->toDateString()])->toBe(['Karma Dorji', null, '2027-03-12']);
+
+    // Anyone else reads the type: a school role with no staff record here, and a job with nobody signed in.
+    app()->instance(AccessContext::class, new AccessContext($board->leave->admin->id, [Role::SchoolAdmin], null, [], null, app(PermissionRegistry::class)));
+    expect($row()->leaveTypeName)->toBe('Casual leave');
+    app()->forgetInstance(AccessContext::class);
+    expect(AccessContext::current())->toBeNull()
+        ->and($row()->leaveTypeName)->toBe('Casual leave');
 });

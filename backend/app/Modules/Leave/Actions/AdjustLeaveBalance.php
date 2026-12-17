@@ -122,7 +122,9 @@ final readonly class AdjustLeaveBalance
     private function recount(LeaveYearOpening $closing, LeaveType $type, float $days, string $note): void
     {
         $year = $closing->leave_year - 1;
-        $closed = fn (LedgerKind $kind): float => -(float) LeaveLedgerLine::query()
+        // The sum comes back as numeric text (or 0 with no line); negating it gives the same number with or without the
+        // cast, which is for the type checker (mutant ignored).
+        $closed = fn (LedgerKind $kind): float => -(float) LeaveLedgerLine::query() // @pest-mutate-ignore: RemoveDoubleCast
             ->where('opening_id', $closing->id)->where('leave_year', $year)->where('kind', $kind)->sum('days');
         $carried = $closed(LedgerKind::CarryForward);
         $lapsed = $closed(LedgerKind::Lapse);
