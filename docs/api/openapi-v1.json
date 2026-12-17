@@ -13231,7 +13231,7 @@
         },
         "/v1/schools/{school}/overview/today": {
             "get": {
-                "description": "Today's students by the morning roll calls taken, every section's roll call (its taker, whether, when and by whom\nit was taken, and when its taker was reminded today), whether anyone is left to remind, how many documents wait\nfor the caller's decision, and the web pages of the attendance reports and the approvals inbox. On a day that is\nnot a school day `school_day` is false, `roll_call` is empty and `can_remind` false. `staff` is null for now.",
+                "description": "Today's students by the morning roll calls taken, every section's roll call (its taker, whether, when and by whom\nit was taken, and when its taker was reminded today), whether anyone is left to remind, how many documents wait\nfor the caller's decision, and the web pages of the attendance reports and the approvals inbox. On a day that is\nnot a school day `school_day` is false, `roll_call` is empty and `can_remind` false. `staff` is today's staff:\npresent (when they checked in, null when the office marked them present), on leave (the leave type and last day,\nboth null for an office mark), not marked yet (nobody on a day that is not a school day) and marked absent by the\noffice, each list by name.",
                 "operationId": "today.show",
                 "parameters": [
                     {
@@ -13335,7 +13335,144 @@
                                             "type": "boolean"
                                         },
                                         "staff": {
-                                            "type": "null"
+                                            "properties": {
+                                                "absent": {
+                                                    "items": {
+                                                        "properties": {
+                                                            "marked_by_office": {
+                                                                "type": "boolean"
+                                                            },
+                                                            "name": {
+                                                                "type": "string"
+                                                            },
+                                                            "position": {
+                                                                "type": [
+                                                                    "string",
+                                                                    "null"
+                                                                ]
+                                                            },
+                                                            "staff_id": {
+                                                                "type": "string"
+                                                            }
+                                                        },
+                                                        "required": [
+                                                            "staff_id",
+                                                            "name",
+                                                            "position",
+                                                            "marked_by_office"
+                                                        ],
+                                                        "type": "object"
+                                                    },
+                                                    "type": "array"
+                                                },
+                                                "not_marked": {
+                                                    "items": {
+                                                        "properties": {
+                                                            "name": {
+                                                                "type": "string"
+                                                            },
+                                                            "position": {
+                                                                "type": [
+                                                                    "string",
+                                                                    "null"
+                                                                ]
+                                                            },
+                                                            "staff_id": {
+                                                                "type": "string"
+                                                            }
+                                                        },
+                                                        "required": [
+                                                            "staff_id",
+                                                            "name",
+                                                            "position"
+                                                        ],
+                                                        "type": "object"
+                                                    },
+                                                    "type": "array"
+                                                },
+                                                "on_leave": {
+                                                    "items": {
+                                                        "properties": {
+                                                            "leave_type": {
+                                                                "type": [
+                                                                    "string",
+                                                                    "null"
+                                                                ]
+                                                            },
+                                                            "name": {
+                                                                "type": "string"
+                                                            },
+                                                            "position": {
+                                                                "type": [
+                                                                    "string",
+                                                                    "null"
+                                                                ]
+                                                            },
+                                                            "staff_id": {
+                                                                "type": "string"
+                                                            },
+                                                            "until": {
+                                                                "type": [
+                                                                    "string",
+                                                                    "null"
+                                                                ]
+                                                            }
+                                                        },
+                                                        "required": [
+                                                            "staff_id",
+                                                            "name",
+                                                            "position",
+                                                            "leave_type",
+                                                            "until"
+                                                        ],
+                                                        "type": "object"
+                                                    },
+                                                    "type": "array"
+                                                },
+                                                "present": {
+                                                    "items": {
+                                                        "properties": {
+                                                            "checked_in_at": {
+                                                                "type": [
+                                                                    "string",
+                                                                    "null"
+                                                                ]
+                                                            },
+                                                            "marked_by_office": {
+                                                                "type": "boolean"
+                                                            },
+                                                            "name": {
+                                                                "type": "string"
+                                                            },
+                                                            "position": {
+                                                                "type": [
+                                                                    "string",
+                                                                    "null"
+                                                                ]
+                                                            },
+                                                            "staff_id": {
+                                                                "type": "string"
+                                                            }
+                                                        },
+                                                        "required": [
+                                                            "staff_id",
+                                                            "name",
+                                                            "position",
+                                                            "checked_in_at",
+                                                            "marked_by_office"
+                                                        ],
+                                                        "type": "object"
+                                                    },
+                                                    "type": "array"
+                                                }
+                                            },
+                                            "required": [
+                                                "present",
+                                                "on_leave",
+                                                "not_marked",
+                                                "absent"
+                                            ],
+                                            "type": "object"
                                         },
                                         "students": {
                                             "properties": {

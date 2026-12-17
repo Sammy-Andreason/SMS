@@ -16,7 +16,7 @@ it('registers the overview module as a feature module with no switch, depending 
     expect($manifest)->toBeInstanceOf(ModuleManifest::class)
         ->and($manifest?->tier)->toBe(ModuleManifest::TIER_FEATURE)
         ->and($manifest?->isSwitchable())->toBeFalse()
-        ->and($manifest?->dependsOn)->toBe(['school', 'people', 'attendance'])
+        ->and($manifest?->dependsOn)->toBe(['school', 'people', 'attendance', 'leave'])
         ->and($manifest?->nav)->toBe([])
         ->and(array_keys($manifest->permissions ?? []))->toBe([OverviewPermission::TODAY_VIEW, OverviewPermission::ROLL_CALL_REMIND])
         ->and([OverviewPermission::TODAY_VIEW, OverviewPermission::ROLL_CALL_REMIND])->toBe(['overview.today.view', 'overview.roll_call.remind']);

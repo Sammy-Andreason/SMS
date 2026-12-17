@@ -39,7 +39,9 @@ it('counts today\'s students present, absent and on leave from the roll calls ta
     expect($json->json('date'))->toBe(S::TODAY)
         ->and($json->json('school_day'))->toBeTrue()
         ->and($json->json('students'))->toBe(['present' => 1, 'absent' => 1, 'leave' => 1, 'sections_without_roll_call' => 1])
-        ->and($json->json('staff'))->toBeNull()
+        // Today's staff, all not marked yet (G2's StaffTodayTest covers the lists).
+        ->and($json->collect('staff')->keys()->all())->toBe(['present', 'on_leave', 'not_marked', 'absent'])
+        ->and($json->collect('staff.not_marked')->pluck('name')->all())->toBe(['Deki Yangzom', 'Karma Dorji', 'Pema Choden'])
         // No fee figure of any kind.
         ->and($json->collect()->keys()->all())->toBe(['date', 'school_day', 'students', 'roll_call', 'can_remind', 'staff', 'approvals_waiting', 'links']);
 });
