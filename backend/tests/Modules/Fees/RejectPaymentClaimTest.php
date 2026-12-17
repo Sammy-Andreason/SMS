@@ -6,6 +6,7 @@ use App\Modules\Fees\Actions\ConfirmPaymentClaim;
 use App\Modules\Fees\Actions\RejectPaymentClaim;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\ClaimStatus;
+use App\Modules\Fees\Http\Api\V1\Resources\ClaimResource;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\Queries\ClaimJournal;
@@ -225,6 +226,25 @@ it('names the amount recorded for the child, not the amount claimed, with the cl
         ->and(FeePayment::query()->count())->toBe(1)
         ->and(InboxNotification::query()->where('type', 'fees.claim_rejected')->where('recipient_id', $deki->id)->sole()->body)
         ->toBe("Your payment for Pema (journal 7729 0415) is already recorded: Nu. 1,400.00 on receipt {$web->receipt_no}. Accounts said: The bank shows Nu. 1,400, not 14,000.");
+});
+
+it('keeps the recorded payment on the claim when that payment is voided just after, and the app reads a plain rejection (Phase G review M9, P125)', function (): void {
+    // recordedFor reads the payment without a lock, so a void may commit just after the rejection: the claim keeps the
+    // payment (its freeze trigger), the notice already said "already recorded", and nothing is posted by the claim.
+    ['pema' => $pema, 'deki' => $deki] = rpcSchool();
+    $web = FeePayments::record([[$pema->id, 14_000]], on: '2026-11-14', ref: '77290415');
+    $claim = rpcClaim($pema, $deki);
+
+    rpcReject($claim, 'Already recorded');
+    app(VoidPayment::class)->handle($web, 'Entered against the wrong number');
+
+    $claim->refresh();
+    expect($claim->recorded_payment_id)->toBe($web->id)
+        ->and($claim->fee_payment_id)->toBeNull()
+        ->and($web->fresh()?->voided_at)->not->toBeNull()
+        ->and(FeePayment::query()->count())->toBe(1)
+        ->and((new ClaimResource($claim))->toArray(request()))->toMatchArray(['status' => 'rejected', 'receipt_no' => null, 'payment_voided' => false, 'reject_reason' => 'Already recorded'])
+        ->and(InboxNotification::query()->where('type', 'fees.claim_rejected')->where('recipient_id', $deki->id)->sole()->title)->toBe('Payment already recorded');
 });
 
 it('keeps the not-matched notice when the number stands only on a voided payment or on another child\'s payment', function (): void {

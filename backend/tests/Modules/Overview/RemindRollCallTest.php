@@ -2,11 +2,17 @@
 
 declare(strict_types=1);
 
+use App\Modules\Leave\LeaveRequestStatus;
+use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\Overview\Models\RollCallReminder;
 use App\Modules\People\Models\Staff;
+use App\Modules\People\Support\Audiences as PeopleAudiences;
 use App\Modules\School\Models\Section;
+use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Identity\Models\User;
+use App\Platform\Notifications\Contracts\Audiences;
 use App\Platform\Notifications\Models\DeviceToken;
+use App\Platform\Notifications\Recipient;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
@@ -29,7 +35,7 @@ afterEach(function (): void {
 /**
  * O::school() with a third section V C with no class facilitator, so the principal takes it.
  *
- * @return array{school: School, a: Section, b: Section, c: Section, karma: User, pema: User, deki: User, karmaStaff: Staff, pemaStaff: Staff}
+ * @return array{school: School, a: Section, b: Section, c: Section, karma: User, pema: User, deki: User, karmaStaff: Staff, pemaStaff: Staff, dekiStaff: Staff}
  */
 function ovrSchool(): array
 {
@@ -134,4 +140,57 @@ it('puts no section or name in the push', function (): void {
     expect($all)->not->toContain('V · A')
         ->and($all)->not->toContain('Deki')
         ->and($all)->not->toContain('Karma');
+});
+
+it('counts only the takers told: one archived since the list was read has a row but no notice (Phase G review M5)', function (): void {
+    $f = ovrSchool();
+    // Pema is archived between the list and the notice: People's audience no longer finds her (as Audiences::staff
+    // answers for an archived staff member). Faked, as the list already leaves archived takers out.
+    $pemaId = $f['pemaStaff']->id;
+    app()->bind(Audiences::class, fn (): Audiences => new readonly class(app(PeopleAudiences::class), $pemaId) implements Audiences
+    {
+        public function __construct(private Audiences $people, private string $gone) {}
+
+        public function familyOf(string $studentId): array
+        {
+            return $this->people->familyOf($studentId);
+        }
+
+        public function staff(string $staffId): ?Recipient
+        {
+            return $staffId === $this->gone ? null : $this->people->staff($staffId);
+        }
+
+        public function principals(): array
+        {
+            return $this->people->principals();
+        }
+    });
+
+    // Both sections are reminded (their rows stand, so they are not reminded again today); only Karma was told.
+    expect(O::remind($f['school'], $f['deki'])->assertOk()->json())->toBe(['sections' => [$f['a']->id, $f['b']->id], 'takers' => 1])
+        ->and(array_column(O::notices($f['school']), 0))->toBe([$f['karmaStaff']->id])
+        ->and(ovrRows($f['school']))->toBe([[S::TODAY, $f['a']->id], [S::TODAY, $f['b']->id]]);
+});
+
+it('reminds whoever stands in for a taker on approved leave, never the one away (Phase G review M4)', function (): void {
+    $f = ovrSchool();
+    // Karma's full-day leave today, approved by Deki: the principal takes V A's roll call today.
+    inSchool($f['school'], function () use ($f): void {
+        $leave = LeaveRequest::factory()->create(['staff_id' => $f['karmaStaff']->id, 'from_date' => S::TODAY, 'to_date' => S::TODAY, 'days' => 1, 'leave_year' => 2026, 'submitted_by_user_id' => $f['karma']->id]);
+        $leave->forceFill(['status' => LeaveRequestStatus::Approved, 'decision' => ApprovalDecision::Approved, 'decided_at' => now(), 'decided_by_user_id' => $f['deki']->id])->save();
+    });
+    // Someone other than the principal may remind (a custom role), so the stand-in is not the caller.
+    $sonam = O::customRole($f['school'], 'sonam@example.com', 'Sonam Tobgay', ['overview.roll_call.remind']);
+
+    expect(O::remind($f['school'], $sonam)->assertOk()->json())->toBe(['sections' => [$f['a']->id, $f['b']->id, $f['c']->id], 'takers' => 2])
+        // Deki for V A (standing in) and her own V C; Pema for V B; Karma, away, is not told.
+        ->and(array_map(fn (array $n): array => [$n[0], $n[2]], O::notices($f['school'])))->toEqualCanonicalizing([
+            [$f['dekiStaff']->id, 'V · A, V · C has no roll call for Wed 6 May. Please take it now. Reminder from Sonam Tobgay.'],
+            [$f['pemaStaff']->id, 'V · B has no roll call for Wed 6 May. Please take it now. Reminder from Sonam Tobgay.'],
+        ])
+        ->and(inSchool($f['school'], fn (): string => RollCallReminder::query()->where('section_id', $f['a']->id)->sole()->taker_staff_id))->toBe($f['dekiStaff']->id);
+
+    // The principal, the stand-in, asking herself is told there is no one left.
+    O::remind($f['school'], $f['deki'])->assertStatus(409)->assertJsonPath('code', 'overview.nothing_to_remind');
 });

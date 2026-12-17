@@ -13864,7 +13864,7 @@
         },
         "/v1/schools/{school}/overview/leave-requests/reject": {
             "post": {
-                "description": "Only while it waits, never my own. The balance is unchanged; the staff member is told, with the reason. `note`\nis required: the reason, 3 to 500 characters. `request_id` names it. Needs an `Idempotency-Key`.",
+                "description": "Only while it waits, never my own. The balance is unchanged; the staff member is told, with the reason. `note`\nis required: the reason, not blank, at most 500 characters (the web's rule). `request_id` names it. Needs an `Idempotency-Key`.",
                 "operationId": "leaveRequests.reject",
                 "parameters": [
                     {
@@ -13895,7 +13895,6 @@
                                 "properties": {
                                     "note": {
                                         "maxLength": 500,
-                                        "minLength": 3,
                                         "type": "string"
                                     },
                                     "request_id": {

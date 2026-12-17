@@ -42,15 +42,19 @@ final readonly class ApprovalsWaiting
 
     /**
      * How many leave requests wait for $access's decision: Part 2's leave queue's one count query (the same requests
-     * LeaveRequestFeed::waiting() lists), or, when that queue is not theirs to open or its count failed, the feed's
-     * own count (G3 review Minor 1).
+     * LeaveRequestFeed::waiting() lists), or the feed's own count when that queue is not theirs to open (G3 review
+     * Minor 1). A count that failed answers 0: ApprovalQueues reported it, and the same query is not run again
+     * another way (Phase G review M1).
      */
     public function leaveWaiting(AccessContext $access): int
     {
         $leaveKey = $this->leave->queueKey();
         $queue = collect($this->queues->for($access))->first(fn (ApprovalQueue $queue): bool => $queue->key() === $leaveKey);
+        if ($queue === null) {
+            return $this->leave->waitingCount();
+        }
 
-        return ($queue === null ? null : $this->queues->count($access, $queue)) ?? $this->leave->waitingCount();
+        return $this->queues->count($access, $queue) ?? 0;
     }
 
     /** Everything waiting for $access: every queue's count and the waiting leave requests. */

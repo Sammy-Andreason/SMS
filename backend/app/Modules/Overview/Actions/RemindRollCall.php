@@ -33,7 +33,7 @@ final readonly class RemindRollCall
 
     public function __construct(private TodayBoard $board, private SchoolClock $clock, private Notifier $notifier, private Audiences $audiences) {}
 
-    /** @return array{sections: list<string>, takers: int} the sections reminded, and how many takers were told */
+    /** @return array{sections: list<string>, takers: int} the sections reminded, and how many of their takers were told */
     public function handle(): array
     {
         $access = AccessContext::require(OverviewPermission::ROLL_CALL_REMIND);
@@ -66,28 +66,35 @@ final readonly class RemindRollCall
                 throw new Problem(409, ProblemCodes::OVERVIEW_NOTHING_TO_REMIND);
             }
 
-            $this->tell($byTaker, $reminded, $today->format('D j M'), $this->callerName($access));
+            $told = $this->tell($byTaker, $reminded, $today->format('D j M'), $this->callerName($access));
 
-            return ['sections' => $reminded, 'takers' => count($byTaker)];
+            return ['sections' => $reminded, 'takers' => $told];
         });
     }
 
     /**
+     * Tells each taker of $byTaker; how many were told.
+     *
      * @param  array<string, list<string>>  $byTaker
      * @param  list<string>  $sectionIds  every section of $byTaker
      */
-    private function tell(array $byTaker, array $sectionIds, string $date, string $from): void
+    private function tell(array $byTaker, array $sectionIds, string $date, string $from): int
     {
-        $labels = Section::query()->with('schoolClass')->whereIn('id', $sectionIds)->get()->keyBy('id');
+        /** @var array<string, string> $labels section id => "V · A"; every id is a section here (toRemind read it) */
+        $labels = Section::query()->with('schoolClass')->whereIn('id', $sectionIds)->get()
+            ->mapWithKeys(fn (Section $section): array => [$section->id => $section->label()])->all();
+        $told = 0;
 
         foreach ($byTaker as $takerId => $theirs) {
-            // A taker archived since the list was read has no one to tell; their rows stand.
+            // A taker archived since the list was read has no one to tell, and is not counted; their rows stand
+            // (Phase G review M5).
             $to = $this->audiences->staff($takerId);
             if ($to === null) {
                 continue;
             }
 
-            $sections = implode(', ', array_map(fn (string $id): string => $labels->get($id)?->label() ?? '', $theirs));
+            $sections = implode(', ', array_map(fn (string $id): string => $labels[$id], $theirs));
+            $told++;
             $this->notifier->notify('overview.roll_call_reminder', $to, new AppNotice(
                 __('overview.notice.roll_call.title'),
                 __('overview.notice.roll_call.body', ['sections' => $sections, 'date' => $date, 'name' => $from]),
@@ -95,6 +102,8 @@ final readonly class RemindRollCall
                 $theirs[0],
             ));
         }
+
+        return $told;
     }
 
     /** The caller's staff name, or their login's display name when they are no staff member here. */

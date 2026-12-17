@@ -5,15 +5,18 @@ declare(strict_types=1);
 use App\Modules\Leave\Actions\ApproveLeave;
 use App\Modules\Leave\Actions\CancelLeave;
 use App\Modules\Leave\Actions\RejectLeave;
+use App\Modules\Leave\Approvals\LeaveRequestsQueue;
 use App\Modules\Leave\Contracts\LeaveApprovals;
 use App\Modules\Leave\LeaveSystemKey;
 use App\Modules\Leave\LedgerKind;
 use App\Modules\Leave\Models\LeaveLedgerLine;
 use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\Overview\Actions\DecideLeaveRequest;
+use App\Platform\Approvals\Contracts\ApprovalQueue;
 use App\Platform\Http\Idempotency\Idempotent;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
@@ -114,15 +117,17 @@ it('approves with an optional note and rejects only with one; the staff member i
     $notText = O::decideLeave($f->school, $f->principal, $later->id, true, ['note' => ['a']])->assertUnprocessable()->json('errors.note.0');
     expect(is_string($notText) && $notText !== '' && $notText !== 'Keep the note to 500 characters or fewer.')->toBeTrue();
 
-    // A reject needs a note of 3 to 500 characters.
+    // A reject needs a reason that is not blank, at most 500 characters: the web's own rule (Phase G review M8).
     Carbon::setTestNow('2027-03-10 05:00:00');
-    foreach ([[], ['note' => null], ['note' => ''], ['note' => 'No'], ['note' => str_repeat('a', 501)]] as $body) {
+    foreach ([[], ['note' => null], ['note' => ''], ['note' => '   '], ['note' => str_repeat('a', 501)]] as $body) {
         O::decideLeave($f->school, $f->principal, $later->id, false, $body)
-            ->assertUnprocessable()->assertJsonPath('code', 'validation.failed')->assertJsonStructure(['errors' => ['note']]);
+            ->assertUnprocessable()->assertJsonPath('code', 'validation.failed')
+            ->assertJsonPath('errors.note.0', 'Please give a reason, up to 500 characters.');
     }
-    $rejected = O::decideLeave($f->school, $f->principal, $later->id, false, ['note' => 'Exams that week'])->assertOk();
+    // Two letters are enough, as on the web.
+    $rejected = O::decideLeave($f->school, $f->principal, $later->id, false, ['note' => 'No'])->assertOk();
     expect($rejected->json('data.status'))->toBe('rejected')
-        ->and($rejected->json('data.decision_note'))->toBe('Exams that week')
+        ->and($rejected->json('data.decision_note'))->toBe('No')
         ->and(lvaTaken($f, $later->id))->toBe(0)
         ->and(ChildLeaves::inbox($f->school, 'leave.request_decided'))->toHaveCount(2);
 
@@ -242,6 +247,55 @@ it('counts waiting leave in the approvals summary and today, and drops Part 2\'s
 
     expect(O::approvals($f->school, $f->principal)->assertOk()->json('leave_requests'))->toBe(['waiting' => 0])
         ->and(O::today($f->school, $f->principal)->assertOk()->json('approvals_waiting'))->toBe(0);
+});
+
+it('answers 0 waiting leave when the leave queue\'s count fails, without counting again (Phase G review M1)', function (): void {
+    $f = LeaveAsks::school();
+    $f->ask($f->karma);
+    ActsInSchool::none();
+    Exceptions::fake();
+    // Part 2's leave queue fails to count, as mid-migration (InboxTest fakes a failed queue the same way).
+    app()->bind(LeaveRequestsQueue::class, fn (): ApprovalQueue => new class implements ApprovalQueue
+    {
+        public function key(): string
+        {
+            return 'leave.requests';
+        }
+
+        public function label(): string
+        {
+            return 'Leave requests';
+        }
+
+        public function permission(): string
+        {
+            return 'leave.request.decide';
+        }
+
+        public function count(): int
+        {
+            throw new RuntimeException('relation "leave_requests" does not exist');
+        }
+
+        public function url(): string
+        {
+            return 'leave.approvals';
+        }
+    });
+
+    // One request waits, but the failed count is not run again another way: 0, and the answers still open.
+    expect(O::approvals($f->school, $f->principal)->assertOk()->json('leave_requests'))->toBe(['waiting' => 0])
+        ->and(O::today($f->school, $f->principal)->assertOk()->json('approvals_waiting'))->toBe(0);
+    Exceptions::assertReported(RuntimeException::class);
+});
+
+it('answers 0 waiting leave to a holder of approvals.view who may not decide leave (Phase G review M1)', function (): void {
+    $f = LeaveAsks::school();
+    $f->ask($f->karma);
+    ActsInSchool::none();
+    $viewer = O::customRole($f->school, 'sonam@example.com', 'Sonam Tobgay', ['approvals.view']);
+
+    expect(O::approvals($f->school, $viewer)->assertOk()->json())->toBe(['leave_requests' => ['waiting' => 0], 'queues' => []]);
 });
 
 it('keeps every leave route under the one noun leave-requests (P141)', function (): void {

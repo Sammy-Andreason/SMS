@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Leave\Models\LeaveRequest;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\Models\School;
@@ -99,4 +100,18 @@ it('lists nothing a user may not decide', function (): void {
     // The accountant decides nothing, and a facilitator neither.
     O::approvals($f['school'], $f['accountant'])->assertForbidden();
     O::approvals($f['school'], ActsInSchool::userWithRole($f['school'], Role::Facilitator))->assertForbidden();
+});
+
+it('sums the queues and the waiting leave in today, counting each once (Phase G review M2)', function (): void {
+    $f = ovaSchool();
+    // A staff member's leave request, asked by them, waits for the principal too.
+    inSchool($f['school'], fn (): LeaveRequest => LeaveRequest::factory()->create(['submitted_by_user_id' => $f['accountant']->id]));
+
+    $json = O::approvals($f['school'], $f['principal'])->assertOk();
+
+    expect($json->json('leave_requests'))->toBe(['waiting' => 1])
+        ->and(array_keys(ovaQueues($json->json())))->not->toContain('leave.requests')
+        ->and(ovaQueues($json->json())['fees.concessions']['count'])->toBe(2)
+        // Two concessions and one leave request.
+        ->and(O::today($f['school'], $f['principal'])->assertOk()->json('approvals_waiting'))->toBe(3);
 });

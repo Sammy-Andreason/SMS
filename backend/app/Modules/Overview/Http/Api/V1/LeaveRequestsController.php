@@ -100,7 +100,7 @@ final class LeaveRequestsController
      * Reject staff leave.
      *
      * Only while it waits, never my own. The balance is unchanged; the staff member is told, with the reason. `note`
-     * is required: the reason, 3 to 500 characters. `request_id` names it. Needs an `Idempotency-Key`.
+     * is required: the reason, not blank, at most 500 characters (the web's rule). `request_id` names it. Needs an `Idempotency-Key`.
      *
      * @param  School  $school  bound by the route (the tenant middleware has already made it current)
      *
@@ -113,8 +113,8 @@ final class LeaveRequestsController
     public function reject(School $school, Request $http, DecideLeaveRequest $decide): LeaveRequestResource
     {
         $http->validate(
-            ['request_id' => ['required', 'string'], 'note' => ['required', 'string', 'min:'.DecideLeaveRequest::REJECT_NOTE_MIN, 'max:'.DecideLeaveRequest::NOTE_MAX]],
-            ['note.*' => (string) __('overview.leave.reject_reason', ['min' => DecideLeaveRequest::REJECT_NOTE_MIN, 'max' => DecideLeaveRequest::NOTE_MAX])],
+            ['request_id' => ['required', 'string'], 'note' => ['required', 'string', 'max:'.DecideLeaveRequest::NOTE_MAX]],
+            ['note.*' => (string) __('overview.leave.reject_reason', ['max' => DecideLeaveRequest::NOTE_MAX])],
         );
 
         return new LeaveRequestResource($decide->handle($http->string('request_id')->value(), false, self::note($http)));
