@@ -252,10 +252,9 @@ it('writes the whole offer of Nu. 7,500 on a charge a 50% scholarship leaves Nu.
     expect(payByOffer($charge))->toBe(['Nu. 150,000.00', 'Nu. 7,500.00', '0.050000', '2026-03-31'])
         ->and(FeeConcessions::rows($pema)[0][2])->toBe(['Nu. 75,000.00']);
 
-    // Nu. 67,500 in March is the net price. Giving the discount is F2.2's (SettlePlanDiscount): until then the
-    // offer's Nu. 7,500 stays open on the charge.
+    // Nu. 67,500 in March is the net price: the discount is given (F2.2, SettlePlanDiscount) and nothing is owed.
     FeePayments::record([[$pema->student_id, 67_500]], on: '2026-03-12');
-    expect(Outstanding::ofCharge($charge)->format())->toBe($charge->plan_discount_amount?->format());
+    expect(Outstanding::ofCharge($charge)->format())->toBe('Nu. 0.00');
 });
 
 it('prices a pay-by charge afresh at the full price for a class correction: the difference is full price against full price', function (): void {
@@ -375,12 +374,12 @@ it('writes no offer on a once charge, an ad hoc charge or an opening charge', fu
     expectViolation(fn () => FeeCharge::factory()->create(['enrolment_id' => $pema->id, ...$offer]), 'fee_charges_plan_discount_on_plan_charge');
     expectViolation(fn () => FeeCharge::factory()->create(['enrolment_id' => $pema->id, 'plan_discount_rate' => '0.05']), 'fee_charges_plan_discount_offer_complete');
     $tuition = payByTuition($pema);
-    $copy = fn (array $changes): Closure => fn () => $tuition->replicate()->forceFill($changes)->save();
-    expectViolation($copy(['plan_discount_amount' => $tuition->amount]), 'fee_charges_plan_discount_on_plan_charge');
-    expectViolation($copy(['plan_discount_rate' => '1']), 'fee_charges_plan_discount_rate_range');
-    expectViolation($copy(['plan_discount_rate' => '0']), 'fee_charges_plan_discount_rate_range');
+    $copy = fn (string $column, mixed $value): Closure => fn () => $tuition->replicate()->forceFill([$column => $value])->save();
+    expectViolation($copy('plan_discount_amount', $tuition->amount), 'fee_charges_plan_discount_on_plan_charge');
+    expectViolation($copy('plan_discount_rate', '1'), 'fee_charges_plan_discount_rate_range');
+    expectViolation($copy('plan_discount_rate', '0'), 'fee_charges_plan_discount_rate_range');
     // An opening charge of a plan head (RecordOpeningArrears writes none) carries no offer either (review F3 b).
-    expectViolation($copy(['source' => 'opening']), 'fee_charges_plan_discount_on_plan_charge');
+    expectViolation($copy('source', 'opening'), 'fee_charges_plan_discount_on_plan_charge');
 });
 
 it('shows "5%, if paid within 30 days" on the schedule screen, with the full price in the totals', function (): void {

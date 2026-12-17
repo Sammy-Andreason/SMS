@@ -114,6 +114,7 @@ final class FeeDocumentChecks
         }
         foreach ($rows->whereNull('reverses_adjustment_id') as $adjustment) {
             // A reversing row posts nothing of its own: the reversal of its original's journal is keyed by the original.
+            // Every other kind posts one `applied` journal: P3 to P5, and P23 for a plan discount (pilot plan F2.2).
             $adjustments[$adjustment->id] = [$events(AdjustmentJournal::EVENT, isset($reversed[$adjustment->id]) ? ReverseAdjustment::EVENT : null)];
         }
 

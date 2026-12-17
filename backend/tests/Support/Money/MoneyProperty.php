@@ -33,6 +33,7 @@ use App\Modules\Fees\Posting\DepositKept;
 use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\Posting\DepositRefundPaid;
 use App\Modules\Fees\Posting\PaymentRecorded;
+use App\Modules\Fees\Posting\PlanDiscountGiven;
 use App\Modules\Fees\Posting\RefundPaid;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Actions\ApplyChartTemplate;
@@ -217,6 +218,7 @@ final class MoneyProperty
         'plans set' => 0,
         'plans set for two' => 0,
         'quarterly plans set' => 0,
+        'plan discounts given' => 0,
         'split instalments issued' => 0,
         'bills at the limit' => 0,
         'bills approved on submit' => 0,
@@ -354,7 +356,12 @@ final class MoneyProperty
         foreach (['ADM' => 5_000, 'DEV' => 3_000] as $code => $ngultrum) {
             $lines[] = ['head_id' => FeeHead::query()->where('code', $code)->sole()->id, 'class_id' => null, 'amount' => Money::ngultrum($ngultrum)];
         }
-        app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse('2027-02-01'), $lines, $draft->rates());
+        // Pay-by days on an even seed (pilot plan F2.2): the longer plans' discounts are then earned by paying in time,
+        // not taken at issue. By the seed's parity, so the setup draws nothing from the generator.
+        [$rates, $payBy] = $this->seed % 2 === 0
+            ? [[...$draft->rates(), 'quarterly' => '0.02', 'half_yearly' => '0.05', 'annual' => '0.05'], ['quarterly' => 15, 'half_yearly' => 30, 'annual' => 30]]
+            : [$draft->rates(), []];
+        app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse('2027-02-01'), $lines, $rates, $payBy);
 
         foreach (['Pema', 'Karma', 'Dawa'] as $first) {
             $student = Student::factory()->create(['first_name' => $first, 'last_name' => 'Dorji']);
@@ -367,6 +374,12 @@ final class MoneyProperty
         $dawa = $this->enrolments[2] ?? throw new LogicException('No third enrolment.');
         app(SetFeePlan::class)->handle($dawa, FeePlan::HalfYearly, CarbonImmutable::parse('2027-02-01'));
         $this->generated($dawa);
+        // On an even seed Pema pays the year at once (pilot plan F2.2): a second offer to earn, the year's tuition.
+        if ($this->seed % 2 === 0) {
+            $pema = $this->enrolments[0] ?? throw new LogicException('No first enrolment.');
+            app(SetFeePlan::class)->handle($pema, FeePlan::Annual, CarbonImmutable::parse('2027-02-01'));
+            $this->generated($pema);
+        }
         $this->duesDate = CarbonImmutable::parse('2027-02-01');
     }
 
@@ -623,8 +636,9 @@ final class MoneyProperty
                 $this->counts['split instalments issued'] += count($lines) === 1 && ! isset($lines[$charge->fee_schedule_line_id]) ? 1 : 0;
                 $this->instalmentLines[$pair][$charge->fee_schedule_line_id] = true;
             }
-            // The concessions written with it (C6), each its P3 journal, off what the student owes.
-            foreach (FeeChargeAdjustment::query()->where('fee_charge_id', $charge->id)->get() as $adjustment) {
+            // The concessions written with it (C6), each its P3 journal, off what the student owes (a plan discount the
+            // dues run's advance earned is discounts()'s).
+            foreach (FeeChargeAdjustment::query()->where('fee_charge_id', $charge->id)->where('kind', '!=', AdjustmentKind::PlanDiscount)->get() as $adjustment) {
                 $this->adjustments[$adjustment->id] = true;
                 $this->expectedJournals[ConcessionApplied::SOURCE_TYPE." {$adjustment->id} ".ConcessionApplied::EVENT] = 1;
                 $this->subledger->owed[$charge->student_id] -= $adjustment->amount->chhetrum;
@@ -647,6 +661,21 @@ final class MoneyProperty
             $this->expectedJournals[AdvanceApplied::SOURCE_TYPE." {$allocation->id} ".AdvanceApplied::EVENT] = 1;
             $this->subledger->owed[$allocation->line->student_id] -= $allocation->amount->chhetrum;
         }
+        $this->discounts();
+    }
+
+    /**
+     * Records the plan discounts given that the run has not seen yet (pilot plan F2.2: a payment or an advance pass
+     * earns them, SettlePlanDiscount): each its P23 journal, off what its student owes.
+     */
+    public function discounts(): void
+    {
+        foreach (FeeChargeAdjustment::query()->where('kind', AdjustmentKind::PlanDiscount)->whereNull('reverses_adjustment_id')->whereNotIn('id', array_keys($this->adjustments))->with('charge:id,student_id')->orderBy('id')->get() as $adjustment) {
+            $this->adjustments[$adjustment->id] = true;
+            $this->expectedJournals[PlanDiscountGiven::SOURCE_TYPE." {$adjustment->id} ".PlanDiscountGiven::EVENT] = 1;
+            $this->subledger->owed[$adjustment->charge->student_id] -= $adjustment->amount->chhetrum;
+            $this->counts['plan discounts given']++;
+        }
     }
 
     /**
@@ -668,6 +697,7 @@ final class MoneyProperty
         $this->counts['sibling payments'] += $payment->lines()->count() > 1 ? 1 : 0;
         $this->counts['payments with advance'] += $allocated < $payment->amount->chhetrum ? 1 : 0;
         $this->counts['payments posted on today'] += $payment->entry_date->equalTo($payment->received_on) ? 0 : 1;
+        $this->discounts();
     }
 
     /**
@@ -827,7 +857,7 @@ final class MoneyProperty
     public function adjusted(string $chargeId, array $inForceBefore): void
     {
         $charge = FeeCharge::query()->findOrFail($chargeId);
-        foreach (FeeChargeAdjustment::query()->where('fee_charge_id', $chargeId)->whereNotIn('id', array_keys($this->adjustments))->orderBy('id')->get() as $adjustment) {
+        foreach (FeeChargeAdjustment::query()->where('fee_charge_id', $chargeId)->where('kind', '!=', AdjustmentKind::PlanDiscount)->whereNotIn('id', array_keys($this->adjustments))->orderBy('id')->get() as $adjustment) {
             $this->adjustments[$adjustment->id] = true;
             if ($adjustment->reverses_adjustment_id !== null) {
                 $this->expectedJournals[ConcessionApplied::SOURCE_TYPE." {$adjustment->reverses_adjustment_id} ".ReverseAdjustment::EVENT] = 1;

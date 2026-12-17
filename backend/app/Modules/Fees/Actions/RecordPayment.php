@@ -59,7 +59,9 @@ use Illuminate\Database\QueryException;
  * to the line before the transaction ends (live re-test N9). For a number that is not a cheque's, the number's lock
  * next (FeeEnrolmentLocks::bankReference(), step 6a: a deposit of another student with the same number waits here,
  * B2.2a review F1). Then the month locked open, then the receipt number, before the journal's (Counter order).
- * The new payment's own row is locked by the allocations' line check (its own, seen by nobody else).
+ * The new payment's own row is locked by the allocations' line check (its own, seen by nobody else). A plan discount
+ * the payment earns (SettlePlanDiscount, pilot plan F2.2) is given after its journal, on the entry date, and takes no
+ * lock of its own: its P23 posts in the month already held, numbered after the payment's journal.
  *
  * The duplicate index is the real check of a reference: one saved at the same moment by another clerk makes the
  * insert fail, answered after the rollback as DuplicateBankReference with that receipt. That answer needs the
@@ -90,6 +92,7 @@ final readonly class RecordPayment
         private Poster $poster,
         private AuditWriter $audit,
         private BankLines $bankLines,
+        private SettlePlanDiscount $discounts,
     ) {}
 
     /** $fromLine: the bank statement line the form was opened from, held and matched here (live re-test N9). */
@@ -146,7 +149,7 @@ final readonly class RecordPayment
         $allocations = [];
         $open = Outstanding::openCharges($studentIds);
         foreach ($payment->lines as $line) {
-            $allocations[$line->studentId] = Allocator::allocate($line->amount, $open[$line->studentId] ?? [], $line->manualSplit, $payment->field($line->studentId, 'allocation'));
+            $allocations[$line->studentId] = Allocator::allocate($line->amount, $open[$line->studentId] ?? [], $payment->receivedOn, $line->manualSplit, $payment->field($line->studentId, 'allocation'));
         }
 
         // The bank's date, or today's when its month is closed and the clerk asked (D19), its month locked open (step 7);
@@ -178,6 +181,12 @@ final readonly class RecordPayment
         ConstraintMode::check('fee_payment_lines_sum');
 
         $this->poster->post(PaymentRecorded::request($record->id, $payment->depositAccountId, $record->amount, $entryDate, (string) __('fees.payment.journal', ['receipt' => $receiptNo]), $allocations));
+        // A plan discount earned by this money (pilot plan F2.2: P23 on the entry date, under the locks held here).
+        $settled = [];
+        foreach ($allocations as $result) {
+            array_push($settled, ...array_column($result->allocations, 'chargeId'));
+        }
+        $this->discounts->handle($settled, $entryDate, $userId);
         $this->audit->record(self::AUDIT, $record, after: [
             'receipt_no' => $receiptNo, 'amount' => $record->amount->chhetrum, 'method' => $payment->method->value, 'received_on' => $payment->receivedOn->toDateString(), 'entry_date' => $entryDate->toDateString(),
             'students' => count($payment->lines), 'advance' => Money::sum(array_map(fn (AllocationResult $result): Money => $result->advance, $allocations))->chhetrum,

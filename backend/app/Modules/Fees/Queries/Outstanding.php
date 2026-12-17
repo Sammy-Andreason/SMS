@@ -6,6 +6,7 @@ namespace App\Modules\Fees\Queries;
 
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\Calculation\HeldAdvance;
+use App\Modules\Fees\Calculation\Input\PlanDiscountFacts;
 use App\Modules\Fees\Calculation\OpenCharge;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
@@ -91,7 +92,7 @@ final class Outstanding
 
     /**
      * What is cancelled and what is written off of each of $charges, by charge id, in force, in one read (only those
-     * with either): what the student page needs to know what is left to cancel, and whether a charge is part
+     * with either; a concession or a plan discount is neither): what the student page needs to know what is left to cancel, and whether a charge is part
      * cancelled already (CancellationPlan::open(), partCancelled()).
      *
      * @param  iterable<FeeCharge>  $charges
@@ -103,7 +104,7 @@ final class Outstanding
         foreach ($charges as $charge) {
             $ids[] = $charge->id;
         }
-        $rows = $ids === [] ? [] : self::inForce()->whereIn('fee_charge_adjustments.fee_charge_id', $ids)->where('fee_charge_adjustments.kind', '!=', AdjustmentKind::Concession)
+        $rows = $ids === [] ? [] : self::inForce()->whereIn('fee_charge_adjustments.fee_charge_id', $ids)->whereIn('fee_charge_adjustments.kind', [AdjustmentKind::Cancellation->value, AdjustmentKind::WriteOff->value])
             ->selectRaw('fee_charge_adjustments.fee_charge_id, sum(case when fee_charge_adjustments.kind = ? then fee_charge_adjustments.amount else 0 end)::bigint as cancelled, sum(case when fee_charge_adjustments.kind = ? then fee_charge_adjustments.amount else 0 end)::bigint as written_off', [AdjustmentKind::Cancellation->value, AdjustmentKind::WriteOff->value])
             ->groupBy('fee_charge_adjustments.fee_charge_id')->toBase()->get();
 
@@ -120,7 +121,9 @@ final class Outstanding
      * Each of $studentIds' charges with something still owed, by student id, as the Allocator takes them: due day,
      * head position and outstanding; only the open ones are read. Read under the caller's fee enrolment locks, it is
      * what is owed now. With $issuedBy, only the charges issued on or before that day (advance applied as of a day
-     * settles nothing the books do not yet hold).
+     * settles nothing the books do not yet hold). A charge whose plan discount offer is live (pilot plan F2.2) carries
+     * the offer, its amount, its concessions in force and the in-time money on it (planDiscountFacts()), so the
+     * Allocator caps money received in time at its net price (OpenCharge::openFor()).
      *
      * @param  list<string>  $studentIds
      * @return array<string, list<OpenCharge>>
@@ -130,29 +133,96 @@ final class Outstanding
         $rows = DB::query()->fromSub(
             self::owed($studentIds)->whereIn('fee_charges.student_id', $studentIds)->join('fee_heads', 'fee_heads.id', '=', 'fee_charges.fee_head_id')
                 ->when($issuedBy, fn (Builder $charges, CarbonImmutable $day) => $charges->where('fee_charges.issued_on', '<=', $day->toDateString()))
-                ->addSelect('fee_charges.id', 'fee_charges.student_id', 'fee_charges.due_on', 'fee_charges.description', 'fee_heads.position'),
+                ->addSelect('fee_charges.id', 'fee_charges.student_id', 'fee_charges.due_on', 'fee_charges.description', 'fee_heads.position', 'fee_charges.plan_discount_amount'),
             'o',
         )->where('owed', '>', 0)->orderBy('id')->get();
+
+        $offered = [];
+        foreach ($rows as $row) {
+            /** @var object{id: string, plan_discount_amount: int|string|null} $row */
+            if ($row->plan_discount_amount !== null) {
+                $offered[] = $row->id;
+            }
+        }
+        $offers = array_filter(self::planDiscountFacts($offered), fn (PlanDiscountFacts $facts): bool => $facts->live());
 
         $open = [];
         foreach ($rows as $row) {
             /** @var object{id: string, student_id: string, due_on: string, description: string, position: int|string, owed: int|string} $row */
-            $open[$row->student_id][] = new OpenCharge($row->id, CarbonImmutable::parse($row->due_on), (int) $row->position, Money::chhetrum((int) $row->owed), $row->description);
+            $offer = $offers[$row->id] ?? null;
+            $open[$row->student_id][] = new OpenCharge($row->id, CarbonImmutable::parse($row->due_on), (int) $row->position, Money::chhetrum((int) $row->owed), $row->description,
+                $offer?->offer, $offer?->offerBy, $offer?->inTimePaid, $offer?->amount, $offer?->concessions);
         }
 
         return $open;
     }
 
     /**
+     * Each of $chargeIds with a plan discount offer, as its discount reads it (pilot plan F2.2), by charge id, in
+     * three reads however many: its amount and offer, its adjustments in force by kind, and its allocations in force,
+     * those of payments received on or before the offer's last day apart (in-time money). The one statement of in-time
+     * money: openCharges() (what the Allocator may place) and SettlePlanDiscount (whether the discount should be in
+     * force) both read it. Read under the caller's fee enrolment locks, it is what holds now.
+     *
+     * @param  list<string>  $chargeIds
+     * @return array<string, PlanDiscountFacts>
+     */
+    public static function planDiscountFacts(array $chargeIds): array
+    {
+        if ($chargeIds === []) {
+            return [];
+        }
+        $charges = FeeCharge::query()->whereIn('id', $chargeIds)->whereNotNull('plan_discount_amount')->get(['id', 'student_id', 'fee_head_id', 'description', 'amount', 'plan_discount_amount', 'plan_discount_by']);
+        if ($charges->isEmpty()) {
+            return [];
+        }
+        $ids = $charges->modelKeys();
+
+        $adjusted = [];
+        foreach (self::inForce()->whereIn('fee_charge_adjustments.fee_charge_id', $ids)
+            ->selectRaw('fee_charge_adjustments.fee_charge_id, sum(case when fee_charge_adjustments.kind = ? then fee_charge_adjustments.amount else 0 end)::bigint as conceded, sum(case when fee_charge_adjustments.kind <> ? then fee_charge_adjustments.amount else 0 end)::bigint as other, bool_or(fee_charge_adjustments.kind = ?) as discounted, bool_or(fee_charge_adjustments.kind in (?, ?)) as ended',
+                [AdjustmentKind::Concession->value, AdjustmentKind::PlanDiscount->value, AdjustmentKind::PlanDiscount->value, AdjustmentKind::Cancellation->value, AdjustmentKind::WriteOff->value])
+            ->groupBy('fee_charge_adjustments.fee_charge_id')->toBase()->get() as $row) {
+            /** @var object{fee_charge_id: string, conceded: int|string, other: int|string, discounted: bool, ended: bool} $row */
+            $adjusted[$row->fee_charge_id] = $row;
+        }
+
+        $paid = [];
+        foreach (self::allocationsInForce()->whereIn('fee_allocations.fee_charge_id', $ids)
+            ->join('fee_payment_lines as pdl', 'pdl.id', '=', 'fee_allocations.fee_payment_line_id')
+            ->join('fee_payments as pdp', 'pdp.id', '=', 'pdl.fee_payment_id')
+            ->join('fee_charges as pdc', 'pdc.id', '=', 'fee_allocations.fee_charge_id')
+            ->selectRaw('fee_allocations.fee_charge_id, sum(fee_allocations.amount)::bigint as allocated, sum(case when pdp.received_on <= pdc.plan_discount_by then fee_allocations.amount else 0 end)::bigint as in_time')
+            ->groupBy('fee_allocations.fee_charge_id')->toBase()->get() as $row) {
+            /** @var object{fee_charge_id: string, allocated: int|string, in_time: int|string} $row */
+            $paid[$row->fee_charge_id] = $row;
+        }
+
+        $facts = [];
+        foreach ($charges as $charge) {
+            $adjustments = $adjusted[$charge->id] ?? null;
+            $payments = $paid[$charge->id] ?? null;
+            $facts[$charge->id] = new PlanDiscountFacts($charge->id, $charge->student_id, $charge->fee_head_id, $charge->description, $charge->amount,
+                $charge->plan_discount_amount, $charge->plan_discount_by,
+                Money::chhetrum((int) ($adjustments->conceded ?? 0)), Money::chhetrum((int) ($adjustments->other ?? 0)),
+                (bool) ($adjustments->discounted ?? false), (bool) ($adjustments->ended ?? false),
+                Money::chhetrum((int) ($payments->allocated ?? 0)), Money::chhetrum((int) ($payments->in_time ?? 0)));
+        }
+
+        return $facts;
+    }
+
+    /**
      * What each student of $open (openCharges()) owes over those charges, by student id: the one sum the payment form
-     * and the receipt show.
+     * and the receipt show. With $receivedOn, what money received that day would settle (OpenCharge::openFor(): the
+     * net price on a live plan discount offer in time, pilot plan F2.2): the payment form's default amount.
      *
      * @param  array<string, list<OpenCharge>>  $open
      * @return array<string, Money>
      */
-    public static function totals(array $open): array
+    public static function totals(array $open, ?CarbonImmutable $receivedOn = null): array
     {
-        return array_map(fn (array $charges): Money => Money::sum(array_map(fn (OpenCharge $charge): Money => $charge->outstanding, $charges)), $open);
+        return array_map(fn (array $charges): Money => Money::sum(array_map(fn (OpenCharge $charge): Money => $receivedOn === null ? $charge->outstanding : $charge->openFor($receivedOn), $charges)), $open);
     }
 
     /**
@@ -361,7 +431,7 @@ final class Outstanding
 
     /**
      * The charges $charges selects (a FeeCharge builder of `fee_charges.id`), each with what is in force on it by kind
-     * (`conceded`, `cancelled`, `written_off`), what is paid (`allocated`) and what is owed (`owed`): owed()'s statement
+     * (`conceded`, a plan discount with the concessions, `cancelled`, `written_off`), what is paid (`allocated`) and what is owed (`owed`): owed()'s statement
      * with the kinds apart (simplify C12 #1: fee status reads it, the in-force rule stays written once). The sums are
      * over those charges only. The caller adds its columns.
      *
@@ -370,9 +440,10 @@ final class Outstanding
      */
     public static function chargeFigures(Builder $charges): Builder
     {
-        $kinds = [AdjustmentKind::Concession->value, AdjustmentKind::Cancellation->value, AdjustmentKind::WriteOff->value];
+        // A plan discount counts with the concessions (pilot plan F2.2, R33).
+        $kinds = [AdjustmentKind::Concession->value, AdjustmentKind::PlanDiscount->value, AdjustmentKind::Cancellation->value, AdjustmentKind::WriteOff->value];
         $adjusted = self::inForce()->whereIn('fee_charge_adjustments.fee_charge_id', (clone $charges))
-            ->selectRaw('fee_charge_adjustments.fee_charge_id, sum(case when fee_charge_adjustments.kind = ? then fee_charge_adjustments.amount else 0 end) as conceded, sum(case when fee_charge_adjustments.kind = ? then fee_charge_adjustments.amount else 0 end) as cancelled, sum(case when fee_charge_adjustments.kind = ? then fee_charge_adjustments.amount else 0 end) as written_off', $kinds)
+            ->selectRaw('fee_charge_adjustments.fee_charge_id, sum(case when fee_charge_adjustments.kind in (?, ?) then fee_charge_adjustments.amount else 0 end) as conceded, sum(case when fee_charge_adjustments.kind = ? then fee_charge_adjustments.amount else 0 end) as cancelled, sum(case when fee_charge_adjustments.kind = ? then fee_charge_adjustments.amount else 0 end) as written_off', $kinds)
             ->groupBy('fee_charge_adjustments.fee_charge_id');
         $allocated = self::allocationsInForce()->whereIn('fee_allocations.fee_charge_id', (clone $charges))
             ->selectRaw('fee_allocations.fee_charge_id, sum(fee_allocations.amount) as allocated')

@@ -17,8 +17,8 @@ final readonly class StatementEntry
 {
     /** The order of rows posted on one day. */
     private const array ORDER = [
-        'charge' => 0, 'concession' => 1, 'cancellation' => 2, 'write_off' => 3, 'adjustment_reversed' => 4,
-        'payment' => 5, 'payment_voided' => 6, 'refund_paid' => 7, 'refund_voided' => 8, 'refund_held' => 9,
+        'charge' => 0, 'concession' => 1, 'plan_discount' => 2, 'cancellation' => 3, 'write_off' => 4, 'adjustment_reversed' => 5,
+        'payment' => 6, 'payment_voided' => 7, 'refund_paid' => 8, 'refund_voided' => 9, 'refund_held' => 10,
     ];
 
     public CarbonImmutable $on;

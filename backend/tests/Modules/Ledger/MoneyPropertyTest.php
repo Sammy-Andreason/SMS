@@ -122,6 +122,8 @@ const MONEY_REQUIRED_COUNTS = [
     'bank adjustments posted on today' => 'bank adjustment posted on today\'s date',
     'manual journals reversed' => 'manual journal reversed',
     'months closed' => 'month closed through the checklist',
+    // Pilot plan F2.2: a plan discount earned by money received in time, and posted (P23).
+    'plan discounts given' => 'plan discount given for paying in time',
 ];
 
 /**
@@ -214,7 +216,13 @@ function moneySeeds(): array
     // keep the books right (107 makes too few charges). A bill payment void reversed on today is reached by 4, a bill
     // payment posted on today by 4, a paid release voided by 6; 8, 13, 16, 89 and 101 between them do every operation
     // and count (exact cover search).
-    return ['seed 8' => [8, 160], 'seed 13' => [13, 160], 'seed 16' => [16, 160], 'seed 89' => [89, 160], 'seed 101' => [101, 160]];
+    // Pilot plan F2.2 added "pay a pay-by charge in time" and the count "plan discounts given", and on even seeds the
+    // school publishes pay-by days and puts Pema on annual (ruling R169), which moved every seed again (8, 13, 16, 89
+    // and 101 no longer do every operation). Seeds 1 to 180 at 160 steps, each its own test, all keep the books right
+    // (52, 173 and 180 make too few charges); a split instalment is reached by 1 (88), a bill payment posted on today
+    // by 2, a petty cash voucher posted on today by 3; 4, 5, 16, 23, 24, 88 and 97 between them do every operation and
+    // count (exact cover search).
+    return ['seed 4' => [4, 160], 'seed 5' => [5, 160], 'seed 16' => [16, 160], 'seed 23' => [23, 160], 'seed 24' => [24, 160], 'seed 88' => [88, 160], 'seed 97' => [97, 160]];
 }
 
 /**

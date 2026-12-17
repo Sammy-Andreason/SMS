@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Fee income over a range from the subledger (design 8.1, C14), by head or by class, each row dated as its journal
  * is: a charge on its issue day (P1 credits the head's income account), a cancellation on its `effective_on` (P4
- * debits it), a concession on its `effective_on` (P3 debits the head's concession account, a contra income), and a
+ * debits it), a concession on its `effective_on` (P3 debits the head's concession account, a contra income; a plan
+ * discount, P23, the same account, counts with them: pilot plan F2.2, R33), and a
  * reversal of either on its own `effective_on`, the other way. Write-offs are not here: P5 debits bad debts, and the
  * income stays. An opening balance's charge (C15: P2 credits opening equity, not income) is not income either, nor
  * is its cancellation (P4 of an opening charge debits opening equity: ruling C14 M2). A charge belongs to its
@@ -37,7 +38,7 @@ final class FeeIncome
         $signed = '(case when a.reverses_adjustment_id is null then a.amount else -a.amount end)';
         $adjustments = DB::table('fee_charge_adjustments as a')->join('fee_charges as c', 'c.id', '=', 'a.fee_charge_id')->join('enrolments as e', 'e.id', '=', 'c.enrolment_id')
             ->whereBetween('a.effective_on', $range)->where(self::income(...))
-            ->selectRaw("c.fee_head_id, e.class_id, 0 as charged, case when a.kind = ? then {$signed} else 0 end as cancelled, case when a.kind = ? then {$signed} else 0 end as conceded", [AdjustmentKind::Cancellation->value, AdjustmentKind::Concession->value]);
+            ->selectRaw("c.fee_head_id, e.class_id, 0 as charged, case when a.kind = ? then {$signed} else 0 end as cancelled, case when a.kind in (?, ?) then {$signed} else 0 end as conceded", [AdjustmentKind::Cancellation->value, AdjustmentKind::Concession->value, AdjustmentKind::PlanDiscount->value]);
 
         $query = DB::query()->fromSub($charges->unionAll($adjustments), 'x');
         $query = $by === 'class'

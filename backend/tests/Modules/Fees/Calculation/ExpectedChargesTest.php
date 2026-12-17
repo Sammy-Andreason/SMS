@@ -780,13 +780,13 @@ it('says an offer stands only above nothing and below what the concessions leave
 
 it('issues a pay-by charge whose discount rounds to nothing as without days, and nothing where its net rounds to nothing (F2.1 review F2)', function (): void {
     // 0.0001% of Nu. 1,50,000 is Nu. 0.15, which rounds to nothing: the full price, no offer, as with no days.
-    $tiny = fn (array $payBy): array => ecOnly('tuition', ecCharges('2026-03-01', plans: [['annual', '2026-03-01']], prices: new PriceBook([ecPilot(rates: ['annual' => '0.000001'], payBy: $payBy)])));
-    expect(ecRows($tiny(['annual' => 30])))->toBe(ecRows($tiny([])))
-        ->and(ecRows($tiny(['annual' => 30]))[0][4])->toBe('Nu. 150,000.00')
-        ->and(ecOffers($tiny(['annual' => 30])))->toBe([null]);
+    $tiny = fn (?int $days): array => ecOnly('tuition', ecCharges('2026-03-01', plans: [['annual', '2026-03-01']], prices: new PriceBook([ecPilot(rates: ['annual' => '0.000001'], payBy: $days === null ? [] : ['annual' => $days])])));
+    expect(ecRows($tiny(30)))->toBe(ecRows($tiny(null)))
+        ->and(ecRows($tiny(30))[0][4])->toBe('Nu. 150,000.00')
+        ->and(ecOffers($tiny(30)))->toBe([null]);
 
     // 99.9999% leaves Nu. 0.15 of the year, which rounds to nothing: nothing is issued, days or none.
-    $most = fn (array $payBy): array => ecOnly('tuition', ecCharges('2026-03-01', plans: [['annual', '2026-03-01']], prices: new PriceBook([ecPilot(rates: ['annual' => '0.999999'], payBy: $payBy)])));
-    expect($most(['annual' => 30]))->toBe([])
-        ->and($most([]))->toBe([]);
+    $most = fn (?int $days): array => ecOnly('tuition', ecCharges('2026-03-01', plans: [['annual', '2026-03-01']], prices: new PriceBook([ecPilot(rates: ['annual' => '0.999999'], payBy: $days === null ? [] : ['annual' => $days])])));
+    expect($most(30))->toBe([])
+        ->and($most(null))->toBe([]);
 });

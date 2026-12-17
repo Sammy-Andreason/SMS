@@ -44,6 +44,7 @@ use App\Modules\Fees\Actions\SetFeePlan;
 use App\Modules\Fees\Actions\SetPlanForMany;
 use App\Modules\Fees\Actions\SettleAwayMonths;
 use App\Modules\Fees\Actions\SettleLeaver;
+use App\Modules\Fees\Actions\SettlePlanDiscount;
 use App\Modules\Fees\Actions\StartScheduleDraft;
 use App\Modules\Fees\Actions\VoidDeposit;
 use App\Modules\Fees\Actions\VoidDepositRelease;
@@ -54,7 +55,9 @@ use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\Calculation\CancellationPlan;
+use App\Modules\Fees\Calculation\Input\PlanDiscountFacts;
 use App\Modules\Fees\Calculation\MonthRange;
+use App\Modules\Fees\Calculation\PlanDiscountRule;
 use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\ConcessionMethod;
 use App\Modules\Fees\ConcessionStatus;
@@ -243,6 +246,7 @@ final class Operations
                 new Operation('record a payment', RecordPayment::class, 3, self::payment(...)),
                 new Operation('record a payment for a closed month on today\'s date', RecordPayment::class, 2, self::paymentOnToday(...)),
                 new Operation('apply advance', ApplyAdvance::class, 2, self::applyAdvance(...)),
+                new Operation('pay a pay-by charge in time', SettlePlanDiscount::class, 2, self::payInTime(...)),
                 new Operation('void a payment', VoidPayment::class, 2, self::voidPayment(...)),
                 new Operation('release an allocation', ReleaseAllocation::class, 1, self::release(...)),
                 new Operation('add an ad hoc charge', AddAdHocCharge::class, 2, self::adHoc(...)),
@@ -417,7 +421,7 @@ final class Operations
             $draft->load(['lines', 'terms']);
             $tui = FeeHead::query()->where('code', 'TUI')->sole()->id;
             $lines = array_map(fn (array $line): array => ['head_id' => $line['head_id'], 'class_id' => $line['class_id'], 'amount' => $line['head_id'] === $tui ? $tuition : $line['amount']], $draft->priceLines());
-            app(PublishSchedule::class)->handle($draft, $from, $lines, $draft->rates());
+            app(PublishSchedule::class)->handle($draft, $from, $lines, $draft->rates(), $draft->payBy());
             $run->counts['schedules published']++;
         }, ['effective_from|fees.schedule.month_taken', 'form|fees.schedule.not_draft'], null);
     }
@@ -567,6 +571,37 @@ final class Operations
             // is checked.
             $postOnToday ? [self::PERIOD_CLOSED] : [self::PAYMENT_PERIOD_CLOSED],
             $postOnToday ? null : $run->monthOf($on));
+    }
+
+    /**
+     * What one of the run's charges with a live plan discount offer still needs to earn it, paid by the accountant
+     * for its student on a day up to a fortnight before its last day (never after today), split to that charge alone
+     * (pilot plan F2.2): its in-time room, capped at what is owed, so the payment's P6 is followed by P23 when nothing
+     * late stands in the way (recorded by paid()). None while no offer is live (an odd seed publishes no pay-by days).
+     * Its day in a closed month is a valid refusal; a replay sends the same form again and changes nothing.
+     */
+    private static function payInTime(MoneyProperty $run): ?Step
+    {
+        $live = array_values(array_filter(Outstanding::planDiscountFacts(array_keys($run->charges)), fn (PlanDiscountFacts $facts): bool => $facts->live()));
+        if ($live === []) {
+            return null;
+        }
+        $facts = $run->pick($live);
+        $by = $facts->offerBy ?? throw new LogicException('A live offer has its last day.');
+        $on = min($by->subDays($run->rng->getInt(0, 14)), CalendarDay::of(app(SchoolClock::class)->today()));
+        $owed = Outstanding::of(FeeCharge::query()->whereKey($facts->chargeId)->get())[$facts->chargeId] ?? Money::zero();
+        $pay = PlanDiscountRule::inTimeRoom($facts->amount, $facts->concessions, $facts->offer ?? Money::zero(), $facts->inTimePaid)->min($owed);
+        if (! $pay->isPositive()) {
+            return null;
+        }
+        $id = (string) Str::uuid7();
+        $in = new RecordPaymentInput($id, $on, PaymentMethod::Mbob, $run->bankAccountId, 'MB-'.strtoupper(substr(str_replace('-', '', $id), -12)), null, null,
+            [new PaymentLineInput($facts->studentId, $pay, [['chargeId' => $facts->chargeId, 'amount' => $pay]])], false);
+
+        return new Step('pay a pay-by charge in time', "pay {$pay->format()} on charge {$facts->chargeId} on {$on->toDateString()}, its offer by {$by->toDateString()}", function () use ($run, $in): void {
+            $run->signInAccountant();
+            $run->paid(app(RecordPayment::class)->handle($in));
+        }, [self::PAYMENT_PERIOD_CLOSED], $run->monthOf($on));
     }
 
     /**
@@ -880,7 +915,7 @@ final class Operations
      */
     private static function cancel(MoneyProperty $run): ?Step
     {
-        $open = self::chargesWith($run, 'open');
+        $open = array_diff_key(self::chargesWith($run, 'open'), self::discounted());
         if ($open === []) {
             return null;
         }
@@ -933,8 +968,8 @@ final class Operations
     /** One of the charges carrying a concession in force, cancelled whole as cancel() does: the concession is reversed first (design 4.4). */
     private static function cancelConceded(MoneyProperty $run): ?Step
     {
-        $conceded = array_values(array_unique(Outstanding::inForce()->where('fee_charge_adjustments.kind', AdjustmentKind::Concession)->whereIn('fee_charge_adjustments.fee_charge_id', array_keys($run->charges))
-            ->orderBy('fee_charge_adjustments.fee_charge_id')->get()->map(fn (FeeChargeAdjustment $adjustment): string => $adjustment->fee_charge_id)->all()));
+        $conceded = array_values(array_diff(array_unique(Outstanding::inForce()->where('fee_charge_adjustments.kind', AdjustmentKind::Concession)->whereIn('fee_charge_adjustments.fee_charge_id', array_keys($run->charges))
+            ->orderBy('fee_charge_adjustments.fee_charge_id')->get()->map(fn (FeeChargeAdjustment $adjustment): string => $adjustment->fee_charge_id)->all()), array_keys(self::discounted())));
         if ($conceded === []) {
             return null;
         }
@@ -1125,7 +1160,7 @@ final class Operations
     {
         $settled = array_values(array_filter($run->enrolments, fn (Enrolment $e): bool => $e->id !== $run->awayStudent->id));
         $left = array_values(array_filter(array_map(fn (Enrolment $e): Enrolment => Enrolment::query()->findOrFail($e->id), $settled), fn (Enrolment $e): bool => $e->status === EnrolmentStatus::Left
-            && FeeEnrolment::query()->where('enrolment_id', $e->id)->exists()));
+            && FeeEnrolment::query()->where('enrolment_id', $e->id)->exists() && ! self::hasDiscount($e->id)));
         if ($left === []) {
             return null;
         }
@@ -1214,7 +1249,7 @@ final class Operations
      */
     private static function reissue(MoneyProperty $run): ?Step
     {
-        $listed = NeedsAttention::readmitted();
+        $listed = array_filter(NeedsAttention::readmitted(), fn (string $feId): bool => ! self::hasDiscount(FeeEnrolment::query()->findOrFail($feId)->enrolment_id), ARRAY_FILTER_USE_KEY);
         if ($listed === []) {
             return null;
         }
@@ -1243,7 +1278,7 @@ final class Operations
      */
     private static function settleAway(MoneyProperty $run): ?Step
     {
-        $listed = NeedsAttention::away();
+        $listed = array_filter(NeedsAttention::away(), fn (string $feId): bool => ! self::hasDiscount(FeeEnrolment::query()->findOrFail($feId)->enrolment_id), ARRAY_FILTER_USE_KEY);
         if ($listed === []) {
             return null;
         }
@@ -1303,6 +1338,26 @@ final class Operations
         }
 
         return array_filter($left, fn (Money $amount): bool => $amount->isPositive());
+    }
+
+    /**
+     * The charges with a plan discount in force, by id (pilot plan F2.2). Cancelling one, or settling or re-issuing a
+     * student with one, waits for F2.3, which takes the discount back first (CancellationPlan knows concessions only):
+     * until then the run leaves them be (ruling R168).
+     *
+     * @return array<string, true>
+     */
+    private static function discounted(): array
+    {
+        return array_fill_keys(array_values(array_unique(Outstanding::inForce()->where('fee_charge_adjustments.kind', AdjustmentKind::PlanDiscount)->orderBy('fee_charge_adjustments.fee_charge_id')
+            ->get()->map(fn (FeeChargeAdjustment $adjustment): string => $adjustment->fee_charge_id)->all())), true);
+    }
+
+    /** Whether one of $enrolmentId's charges has a plan discount in force (discounted()). */
+    private static function hasDiscount(string $enrolmentId): bool
+    {
+        return Outstanding::inForce()->where('fee_charge_adjustments.kind', AdjustmentKind::PlanDiscount)
+            ->whereIn('fee_charge_adjustments.fee_charge_id', FeeCharge::query()->where('enrolment_id', $enrolmentId)->select('id'))->exists();
     }
 
     /**

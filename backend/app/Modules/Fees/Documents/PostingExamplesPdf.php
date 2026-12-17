@@ -21,6 +21,7 @@ use App\Modules\Fees\Posting\OpeningArrears;
 use App\Modules\Fees\Posting\OpeningCredit;
 use App\Modules\Fees\Posting\OpeningDeposit;
 use App\Modules\Fees\Posting\PaymentRecorded;
+use App\Modules\Fees\Posting\PlanDiscountGiven;
 use App\Modules\Fees\Posting\RefundPaid;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\ModulePostingExamples;
@@ -103,6 +104,8 @@ final readonly class PostingExamplesPdf extends ModulePostingExamples
             $this->example('P1', 'p1', ChargeIssued::request('charge', self::STUDENT, $head->income_account_id, $month, $on, $this->description('p1'))),
             $this->example('P2', 'p2', OpeningArrears::request('opening-charge', self::STUDENT, $month->times(2), $switchOver, $this->description('p2'))),
             $this->example('P3', 'p3', ConcessionApplied::request('concession', self::STUDENT, $head->concession_account_id, $tenth, $on, $this->description('p3'))),
+            // Pilot plan F2.2: the year's tuition paid in time, its 5% plan discount (of Nu. 1,68,000) given.
+            $this->example('P23', 'p23', PlanDiscountGiven::request('plan-discount', self::STUDENT, $head->concession_account_id, Money::ngultrum(8_400), $on->addDays(30), $this->description('p23'))),
             $this->example('P4', 'p4', ChargeCancelled::request('cancellation', self::STUDENT, $head->income_account_id, $month, $on->addDays(19), $this->description('p4'))),
             $this->example('P4', 'p4_opening', ChargeCancelled::opening('opening-cancellation', self::STUDENT, $month, $on->addDays(19), $this->description('p4_opening'))),
             $this->example('P5', 'p5', ChargeWrittenOff::request('write-off', self::STUDENT, $month, $on->addDays(19), $this->description('p5'))),

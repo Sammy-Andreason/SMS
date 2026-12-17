@@ -343,6 +343,16 @@ class Record extends Component
     public function updatedReceivedOn(): void
     {
         $this->clearPostOnToday();
+        // What is open depends on the day received (a plan discount's net price in time, pilot plan F2.2).
+        if ($this->studentId !== null) {
+            $this->recompute(fromDues: ! $this->amountTyped);
+        }
+    }
+
+    /** The day typed as received, or today while it does not read as a day: what the open amounts are worked for. */
+    private function receivedDay(): CarbonImmutable
+    {
+        return FieldInput::isDate($this->receivedOn) ? CarbonImmutable::parse($this->receivedOn) : app(SchoolClock::class)->today();
     }
 
     /**
@@ -631,7 +641,7 @@ class Record extends Component
     {
         $ids = $this->studentIds();
         $open = Outstanding::openCharges($ids);
-        $totals = Outstanding::totals($open);
+        $totals = Outstanding::totals($open, $this->receivedDay());
         $owed = [];
         foreach ($ids as $id) {
             $owed[$id] = $totals[$id] ?? Money::zero();
@@ -663,7 +673,7 @@ class Record extends Component
     {
         $part = self::parsed($this->shares[$studentId] ?? '') ?? Money::zero();
         $allocated = [];
-        foreach (Allocator::allocate($part, $open)->allocations as $allocation) {
+        foreach (Allocator::allocate($part, $open, $this->receivedDay())->allocations as $allocation) {
             $allocated[$allocation['chargeId']] = $allocation['amount'];
         }
         $split = [];
@@ -755,7 +765,8 @@ class Record extends Component
             return [];
         }
         $open = Outstanding::openCharges($ids);
-        $totals = Outstanding::totals($open);
+        $day = $this->receivedDay();
+        $totals = Outstanding::totals($open, $day);
         $held = Outstanding::usableAdvance($ids);
         $students = [];
         foreach ([Student::query()->find($this->studentId), ...$this->siblings()] as $student) {
@@ -782,7 +793,7 @@ class Record extends Component
                     'id' => $charge->chargeId,
                     'description' => $charge->description,
                     'due' => $charge->dueOn->translatedFormat(Column::DATE_FORMAT),
-                    'owed' => $charge->outstanding->format(),
+                    'owed' => $charge->openFor($day)->format(),
                 ], $charges),
                 'advance' => $this->advanceOf($id),
             ];
