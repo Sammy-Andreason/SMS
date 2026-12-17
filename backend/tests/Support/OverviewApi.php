@@ -23,8 +23,8 @@ use Symfony\Component\HttpFoundation\Response;
 use Tests\TestCase;
 
 /**
- * The principal's app tests' calls (TodayTest, RemindRollCallTest, ApprovalsSummaryTest), on AttendanceSync::school():
- * the clock is Wednesday 6 May 2026; V A is Karma's, V B is Pema's, Deki is the principal.
+ * The principal's app tests' calls (TodayTest, RemindRollCallTest, ApprovalsSummaryTest, and the leave
+ * approvals of LeaveApprovalsApiTest on LeaveAsks::school()), on AttendanceSync::school(): the clock is Wednesday 6 May 2026; V A is Karma's, V B is Pema's, Deki is the principal.
  */
 final class OverviewApi
 {
@@ -61,6 +61,34 @@ final class OverviewApi
     public static function approvals(School $school, User $user): TestResponse
     {
         return self::as($user)->getJson("/api/v1/schools/{$school->id}/overview/approvals");
+    }
+
+    /** @return TestResponse<Response> */
+    public static function leaveRequests(School $school, User $user, ?string $status = null): TestResponse
+    {
+        $query = $status === null ? '' : "?status={$status}";
+
+        return self::as($user)->getJson("/api/v1/schools/{$school->id}/overview/leave-requests{$query}");
+    }
+
+    /** @return TestResponse<Response> */
+    public static function leaveRequest(School $school, User $user, string $requestId): TestResponse
+    {
+        return self::as($user)->getJson("/api/v1/schools/{$school->id}/overview/leave-request?id=".urlencode($requestId));
+    }
+
+    /**
+     * $user approves ($approve) or rejects $requestId (sent as `request_id`) with $body, under $key (a new one when null).
+     *
+     * @param  array<string, mixed>  $body
+     * @return TestResponse<Response>
+     */
+    public static function decideLeave(School $school, User $user, string $requestId, bool $approve, array $body = [], ?string $key = null): TestResponse
+    {
+        $verb = $approve ? 'approve' : 'reject';
+
+        return self::as($user)->withHeader('Idempotency-Key', $key ?? (string) Str::uuid7())
+            ->postJson("/api/v1/schools/{$school->id}/overview/leave-requests/{$verb}", ['request_id' => $requestId, ...$body]);
     }
 
     /** A new section of $like's year and class named $name, with $facilitator (or none) as its class facilitator. */

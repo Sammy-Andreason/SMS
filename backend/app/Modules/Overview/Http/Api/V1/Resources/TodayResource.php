@@ -57,7 +57,7 @@ final class TodayResource extends JsonResource
                 /** Marked absent by the office. */
                 'absent' => $today['staff']['absent'],
             ],
-            /** How many documents wait for the caller's decision, over every approvals queue. */
+            /** How many documents wait for the caller's decision: the waiting staff leave and every other approvals queue. */
             'approvals_waiting' => $today['approvals_waiting'],
             /** The web pages of the attendance reports and the approvals inbox. */
             'links' => $today['links'],

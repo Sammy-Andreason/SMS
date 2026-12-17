@@ -4988,6 +4988,8 @@
     "fees.receipt_not_ready": "The receipt is still being prepared. Try again in a minute.",
     "overview.not_a_school_day": "This is not a school day.",
     "overview.nothing_to_remind": "Every roll call is taken, or no one is set to take one, so there is no one to remind.",
+    "overview.leave.note_too_long": "Keep the note to 500 characters or fewer.",
+    "overview.leave.reject_reason": "Please give a reason of 3 to 500 characters.",
     "settings.fees.label.fees.claims.mbob_account": "Bank account that parents' mBoB payments are paid into",
     "settings.fees.label.fees.claims.mpay_account": "Bank account that parents' MPay payments are paid into",
     "settings.fees.label.fees.reminders.channel": "How overdue reminders are sent",

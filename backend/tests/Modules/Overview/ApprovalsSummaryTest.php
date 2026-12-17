@@ -14,7 +14,8 @@ use Tests\Support\OverviewApi as O;
 
 /*
  * What waits for the principal's decision, in the app (G1): the approvals inbox's queues they may decide, each with how
- * many wait (never their own) and the web page that decides them. Leave requests join in G3.
+ * many wait (never their own) and the web page that decides them. Leave requests are counted apart (G3,
+ * LeaveApprovalsApiTest).
  */
 
 beforeEach(function (): void {
@@ -72,11 +73,11 @@ it('lists the queues waiting for the principal with their counts and web links',
     $json = O::approvals($f['school'], $f['principal'])->assertOk();
     $queues = ovaQueues($json->json());
 
-    expect($json->json('leave_requests'))->toBeNull()
+    expect($json->json('leave_requests'))->toBe(['waiting' => 0])
         ->and($json->collect()->keys()->all())->toBe(['leave_requests', 'queues'])
-        // Payables is off here, so its bills queue is not listed. Part 2's leave queue is listed like any other until
-        // G3 moves it into leave_requests (P30).
-        ->and(array_keys($queues))->toBe(['fees.concessions', 'fees.adjustments', 'fees.refunds', 'leave.requests', 'ledger.journals', 'ledger.budgets'])
+        // Payables is off here, so its bills queue is not listed. Part 2's leave queue is not listed either: the app
+        // decides leave itself and counts it in leave_requests (G3, P30, P127).
+        ->and(array_keys($queues))->toBe(['fees.concessions', 'fees.adjustments', 'fees.refunds', 'ledger.journals', 'ledger.budgets'])
         ->and($queues['fees.concessions'])->toBe([
             'key' => 'fees.concessions',
             'label' => 'Concessions',

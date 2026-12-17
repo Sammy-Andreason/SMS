@@ -8,9 +8,9 @@ use App\Modules\Overview\Actions\RemindRollCall;
 use App\Modules\Overview\Http\Api\V1\Resources\RemindResultResource;
 use App\Modules\Overview\Http\Api\V1\Resources\TodayResource;
 use App\Modules\Overview\OverviewPermission;
+use App\Modules\Overview\Queries\ApprovalsWaiting;
 use App\Modules\Overview\Queries\StaffTodayFeed;
 use App\Modules\Overview\Queries\TodayBoard;
-use App\Platform\Approvals\ApprovalQueues;
 use App\Platform\Approvals\Livewire\Inbox;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Http\Problem;
@@ -30,15 +30,16 @@ final class TodayController
      *
      * Today's students by the morning roll calls taken, every section's roll call (its taker, whether, when and by whom
      * it was taken, and when its taker was reminded today), whether anyone is left to remind, how many documents wait
-     * for the caller's decision, and the web pages of the attendance reports and the approvals inbox. On a day that is
-     * not a school day `school_day` is false, `roll_call` is empty and `can_remind` false. `staff` is today's staff:
-     * present (when they checked in, null when the office marked them present), on leave (the leave type and last day,
-     * both null for an office mark), not marked yet (nobody on a day that is not a school day) and marked absent by the
-     * office, each list by name.
+     * for the caller's decision (the waiting staff leave requests and every other approvals queue's count, as
+     * `/overview/approvals` lists them), and the web pages of the attendance reports and the approvals inbox. On a day
+     * that is not a school day `school_day` is false, `roll_call` is empty and `can_remind` false. `staff` is today's
+     * staff: present (when they checked in, null when the office marked them present), on leave (the leave type and
+     * last day, both null for an office mark), not marked yet (nobody on a day that is not a school day) and marked
+     * absent by the office, each list by name.
      *
      * @response array{date: string, school_day: bool, students: array{present: int, absent: int, leave: int, sections_without_roll_call: int}, roll_call: list<array{section_id: string, label: string, taker_staff_id: string|null, taker_name: string|null, taken: bool, taken_at: string|null, taken_by_name: string|null, reminded_at: string|null}>, can_remind: bool, staff: array{present: list<array{staff_id: string, name: string, position: string|null, checked_in_at: string|null, marked_by_office: bool}>, on_leave: list<array{staff_id: string, name: string, position: string|null, leave_type: string|null, until: string|null}>, not_marked: list<array{staff_id: string, name: string, position: string|null}>, absent: list<array{staff_id: string, name: string, position: string|null, marked_by_office: bool}>}, approvals_waiting: int, links: array{attendance_reports: string, approvals: string}}
      */
-    public function show(School $school, TodayBoard $board, StaffTodayFeed $staff, SchoolClock $clock, ApprovalQueues $queues): TodayResource
+    public function show(School $school, TodayBoard $board, StaffTodayFeed $staff, SchoolClock $clock, ApprovalsWaiting $waiting): TodayResource
     {
         $access = AccessContext::require(OverviewPermission::TODAY_VIEW);
         $today = $clock->today();
@@ -51,7 +52,7 @@ final class TodayController
             'roll_call' => $schoolDay ? $board->rollCall($today) : [],
             'can_remind' => $schoolDay && $access->can(OverviewPermission::ROLL_CALL_REMIND) && $board->toRemind($today, $access->staffId) !== [],
             'staff' => $staff->on($today),
-            'approvals_waiting' => $queues->total($access),
+            'approvals_waiting' => $waiting->total($access, $school),
             'links' => [
                 'attendance_reports' => route('attendance.reports', ['school' => $school]),
                 'approvals' => route(Inbox::ROUTE, ['school' => $school]),

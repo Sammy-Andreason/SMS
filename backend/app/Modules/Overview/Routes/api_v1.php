@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Overview\Http\Api\V1\ApprovalsController;
+use App\Modules\Overview\Http\Api\V1\LeaveRequestsController;
 use App\Modules\Overview\Http\Api\V1\TodayController;
 use App\Modules\Overview\OverviewPermission as P;
 use App\Platform\Authorization\PermissionRegistry;
@@ -16,7 +17,19 @@ Route::middleware(['auth:sanctum', 'school'])->prefix('schools/{school}')->group
         Route::get('today', [TodayController::class, 'show'])->can(P::TODAY_VIEW);
         Route::post('roll-call/remind', [TodayController::class, 'remind'])->can(P::ROLL_CALL_REMIND)->middleware('idempotent');
 
-        // What waits for the caller's decision (G1; G3 adds leave requests).
+        // What waits for the caller's decision (G1; G3 counts the leave requests apart).
         Route::get('approvals', [ApprovalsController::class, 'index'])->can(PermissionRegistry::APPROVALS_VIEW);
+
+        // Staff leave approvals (G3), under Part 2's own permission, named as text: Overview imports only Leave's
+        // contracts (P38). The request's id is in the query or the body, not the path: a path parameter must bind a
+        // typed model (RouteWalker) and Overview may not name Leave's (P140). The decides take an Idempotency-Key and
+        // share Part 2's allowance of leave writes a person (throttle:leave.writes, P132).
+        $decide = 'leave.request.decide';
+        Route::get('leave-requests', [LeaveRequestsController::class, 'index'])->can($decide);
+        Route::get('leave-request', [LeaveRequestsController::class, 'show'])->can($decide);
+        Route::post('leave-requests/approve', [LeaveRequestsController::class, 'approve'])
+            ->can($decide)->middleware(['throttle:leave.writes', 'idempotent']);
+        Route::post('leave-requests/reject', [LeaveRequestsController::class, 'reject'])
+            ->can($decide)->middleware(['throttle:leave.writes', 'idempotent']);
     });
 });
