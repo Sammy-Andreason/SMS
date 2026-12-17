@@ -4802,6 +4802,7 @@
     "leave.ledger.kind.taken_out": "Leave taken",
     "leave.ledger.kind.lapse_out": "Lapsed",
     "leave.ledger.kind.recount": "Year end counted again",
+    "leave.ledger.return_note": "Back after a year or more away (archived on :date): leave left from before lapses.",
     "leave.ledger.request_dates": ":from to :to",
     "leave.adjust.title": "Adjust a balance for :year",
     "leave.adjust.type": "Leave type",

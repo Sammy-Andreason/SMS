@@ -87,6 +87,15 @@ final class LeaveLedgerWriter
         return $this->write($r->staff_id, $r->leave_type_id, $r->leave_year, LedgerKind::Lapse, -self::positive($r->days), requestId: $r->id);
     }
 
+    /**
+     * $days (> 0) of $staffId's $typeId left in leave year $year that lapse when they come back after a year or more
+     * away (D30), with $note: a lapse tied to neither an opening nor a request.
+     */
+    public function lapseOnReturn(string $staffId, string $typeId, int $year, float $days, string $note): LeaveLedgerLine
+    {
+        return $this->write($staffId, $typeId, $year, LedgerKind::Lapse, -self::positive($days), note: $note);
+    }
+
     /** $days (either sign, not 0) added by hand to $staffId's $type in leave year $year, with its note. */
     public function adjust(string $staffId, LeaveType $type, int $year, float $days, string $note): LeaveLedgerLine
     {

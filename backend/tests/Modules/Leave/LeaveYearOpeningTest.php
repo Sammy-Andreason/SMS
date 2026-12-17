@@ -537,7 +537,7 @@ it('closes the last opened year through the years a type was archived, so its ba
         ->and(LeaveLedgers::ledgerSum($staff, $earned, 2027))->toBe(0.0);
 });
 
-it('opens the gap years for a staff member archived and restored, over two years, carrying or lapsing each type (review minor 6)', function (): void {
+it('opens the gap years for a staff member archived and restored, over two years, carrying nothing (review minor 6, owner decision D30)', function (): void {
     $staff = Staff::factory()->create();
     LeaveLedgers::grantNow();
     // Archived through all of 2028 and 2029; restored on 2 January 2030.
@@ -552,17 +552,18 @@ it('opens the gap years for a staff member archived and restored, over two years
     app(RestoreStaff::class)->handle($staff->refresh());
     LeaveLedgers::runDaily();
 
-    // Two gap years, each opened with nothing granted: earned carries 12 through them (under its cap of 90); casual,
-    // which does not carry, lapses whole when 2027 closes, and the gap years hold nothing to lapse.
+    // Back after more than a year: what 2027 held lapsed when they were restored (D30), so the two gap years, each
+    // opened with nothing granted, carry nothing, and 2030 starts from its full grant alone.
     $openings = fn (LeaveSystemKey $key): array => LeaveYearOpening::query()->where('staff_id', $staff->id)
         ->where('leave_type_id', LeaveLedgers::type($key)->id)->orderBy('leave_year')->get()
         ->map(fn (LeaveYearOpening $o): array => [$o->leave_year, $o->granted_days, $o->carried_days])->all();
-    expect($openings(LeaveSystemKey::Earned))->toBe([[2027, 12.0, 0.0], [2028, 0.0, 12.0], [2029, 0.0, 12.0], [2030, 12.0, 12.0]])
+    expect($openings(LeaveSystemKey::Earned))->toBe([[2027, 12.0, 0.0], [2028, 0.0, 0.0], [2029, 0.0, 0.0], [2030, 12.0, 0.0]])
         ->and($openings(LeaveSystemKey::Casual))->toBe([[2027, 10.0, 0.0], [2028, 0.0, 0.0], [2029, 0.0, 0.0], [2030, 10.0, 0.0]])
         ->and(openedDays($staff, 2027)['casual'])->toBe([10.0, 0.0, 0.0, 10.0, 0.0])
-        ->and(openedDays($staff, 2028)['earned'])->toBe([0.0, 12.0, 12.0, 0.0, 0.0])
+        ->and(openedDays($staff, 2027)['earned'])->toBe([12.0, 0.0, 0.0, 12.0, 0.0])
+        ->and(openedDays($staff, 2028)['earned'])->toBe([0.0, 0.0, 0.0, 0.0, 0.0])
         ->and(openedDays($staff, 2029)['casual'])->toBe([0.0, 0.0, 0.0, 0.0, 0.0])
-        ->and(openedDays($staff, 2030)['earned'])->toBe([12.0, 12.0, 0.0, 0.0, 24.0])
+        ->and(openedDays($staff, 2030)['earned'])->toBe([12.0, 0.0, 0.0, 0.0, 12.0])
         ->and(openedDays($staff, 2030)['casual'])->toBe([10.0, 0.0, 0.0, 0.0, 10.0]);
     foreach ([2027, 2028, 2029] as $year) {
         expect(LeaveLedgers::ledgerSum($staff, LeaveSystemKey::Earned, $year))->toBe(0.0);

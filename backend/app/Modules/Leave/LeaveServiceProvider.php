@@ -8,6 +8,7 @@ use App\Modules\Leave\Contracts\LeaveApprovals;
 use App\Modules\Leave\Contracts\StaffAway;
 use App\Modules\Leave\Contracts\StaffToday;
 use App\Modules\Leave\Ledger\LeaveLedgerWriter;
+use App\Modules\Leave\Listeners\LapseLeaveOnReturn;
 use App\Modules\Leave\Models\LeavePolicyVersion;
 use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\Leave\Models\LeaveType;
@@ -16,6 +17,7 @@ use App\Modules\Leave\Support\DeciderNames;
 use App\Modules\Leave\Support\LeaveApprovalsService;
 use App\Modules\Leave\Support\StaffAwayFromLeave;
 use App\Modules\Leave\Support\StaffTodayFromDays;
+use App\Modules\People\Events\StaffRestored;
 use App\Platform\Identity\Models\User;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -62,6 +64,8 @@ class LeaveServiceProvider extends ServiceProvider
         ]);
 
         // The ledger writer's remembered staff row locks follow the transactions that hold them (LeaveLedgerWriter).
+        // Back after a year or more away: the leave left from before lapses (owner decision D30).
+        Event::listen(StaffRestored::class, LapseLeaveOnReturn::class);
         Event::listen(TransactionCommitted::class, fn (TransactionCommitted $event) => LeaveLedgerWriter::transactionEnded($event->connection, committed: true));
         Event::listen(TransactionRolledBack::class, fn (TransactionRolledBack $event) => LeaveLedgerWriter::transactionEnded($event->connection, committed: false));
 
