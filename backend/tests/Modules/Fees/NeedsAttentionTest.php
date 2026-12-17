@@ -30,12 +30,14 @@ use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
+use App\Modules\Fees\Models\FeeChargeReissue;
 use App\Modules\Fees\Models\FeeClassAcceptance;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\Queries\ChargeFactsReader;
+use App\Modules\Fees\Queries\LeaverCharges;
 use App\Modules\Fees\Queries\NeedsAttention as Worklist;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\Support\MonthLabels;
@@ -478,11 +480,11 @@ it('offers nothing on the Away list for the months the seed 252 re-issue dealt w
 
     // The re-issue counted the Nu. 30,000 hand cancellation against the later months (L3) and left Nu. 7,000 of May
     // and June owed (ruling M1). The owner chose C: the Away list offers nothing for months a re-issue dealt with, so
-    // she is not listed, her overdue reminders are not held, and no fees once paid can turn into credit.
-    $offer = LeaverSettlement::away($half->id, ChargeFactsReader::facts($half), CarbonImmutable::parse('2026-05-01'), CarbonImmutable::parse('2026-07-01'));
+    // she is not listed, her overdue reminders are not held, the close of April (she left that month) is not held for
+    // her (D1 review M2), and no fees once paid can turn into credit.
     expect(naAway())->toBe([])
-        ->and($offer)->toBeNull()
-        ->and(Worklist::awaitingSettlement())->toBe([]);
+        ->and(Worklist::awaitingSettlement())->toBe([])
+        ->and(naAwayCheckPasses('2026-04-01'))->toBeTrue();
 
     // Settle the months away (asked anyway) cancels nothing and asks no one.
     expect(app(SettleAwayMonths::class)->handle($fe, 'Away May and June'))->toBe(0)
@@ -497,6 +499,96 @@ it('offers nothing on the Away list for the months the seed 252 re-issue dealt w
     expect(Outstanding::ofCharge($half)->format())->toBe('Nu. 28,000.00');
 })->with(['void', 'release']);
 
+/**
+ * The D1 review's worked example (I1), through the real Actions: a half-year March to August (Nu. 84,000), Nu. 70,000
+ * paid (March to July), left on 30 April; the settlement takes August only (Nu. 14,000, marked from August), approved
+ * by the principal. Then $between runs (the student away), and she comes back on 6 July and is re-issued from July.
+ *
+ * @return array{fe: FeeEnrolment, half: FeeCharge}
+ */
+function naPaidToJuly(Closure $between): array
+{
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
+    app(SetFeePlan::class)->handle($pema, FeePlan::HalfYearly, CarbonImmutable::parse('2026-03-01'));
+    $half = FeeCancellations::chargeFor($pema, '2026-03-01');
+    $payment = FeePayments::record([[$pema->student_id, 70_000]]);
+    $fe = FeeEnrolment::query()->where('enrolment_id', $pema->id)->sole();
+    $student = Student::query()->findOrFail($pema->student_id);
+    app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-04-30'], $student);
+    app(SettleLeaver::class)->handle($fe, 'Left');
+    foreach (FeeAdjustmentRequest::query()->where('status', 'submitted')->get() as $request) {
+        FeeCancellations::approve($school, $request, $principal, $accountant);
+    }
+    $mark = FeeChargeAdjustment::query()->where('fee_charge_id', $half->id)->whereNotNull('leaving_from')->sole();
+    expect([$mark->amount->format(), $mark->leaving_from?->toDateString()])->toBe(['Nu. 14,000.00', '2026-08-01']);
+    $between($half, $payment, $accountant);
+    app(ReadmitStudent::class)->handle($student->refresh(), naSection($pema), CarbonImmutable::parse('2026-07-06'));
+    app(ReissueCancelledMonths::class)->handle($fe, CarbonImmutable::parse('2026-07-01'), 'Back from 6 July');
+
+    return ['fe' => $fe, 'half' => $half];
+}
+
+/** Whether the fees.away_waiting close check passes for $month. */
+function naAwayCheckPasses(string $month): bool
+{
+    $checks = array_values(array_filter(app(FeesCloseChecks::class)->forMonth(CarbonImmutable::parse($month)), fn (CloseCheckResult $r): bool => $r->name === FeesCloseChecks::AWAY_WAITING));
+
+    return $checks[0]->passed;
+}
+
+it('offers nothing on the Away list after a re-issue that cancelled no months away, the settlement having begun after the return (D1 review I1)', function (string $how): void {
+    ['fe' => $fe, 'half' => $half] = naPaidToJuly(naTakeBack($how));
+    $enrolment = Enrolment::query()->findOrFail($fe->enrolment_id);
+    $awayCharges = fn (string $back): array => LeaverCharges::awayCharges($enrolment, CarbonImmutable::parse('2026-05-01'), CarbonImmutable::parse($back))->pluck('id')->all();
+
+    // The settlement began in August, after the return in July: the re-issue reversed it and wrote no months away.
+    // May and June were paid when she left; that payment is gone from the charge now, but the re-issue dealt with the
+    // gap: the Away list offers nothing, so the Nu. 70,000 moved to advance (release) never turns into credit.
+    expect(FeeChargeAdjustment::query()->where('fee_charge_id', $half->id)->whereNotNull('leaving_to')->exists())->toBeFalse()
+        ->and(Outstanding::ofCharge($half)->format())->toBe('Nu. 84,000.00')
+        ->and(naAway())->toBe([])
+        ->and(Worklist::awaitingSettlement())->toBe([])
+        ->and(naAwayCheckPasses('2026-04-01'))->toBeTrue()
+        ->and(app(SettleAwayMonths::class)->handle($fe, 'Away May and June'))->toBe(0)
+        ->and(Outstanding::ofCharge($half)->format())->toBe('Nu. 84,000.00')
+        // The re-issue's own record says so (D1 review M1), for that return only: not for one in August.
+        ->and(FeeChargeReissue::query()->where('fee_charge_id', $half->id)->sole()->back_month->toDateString())->toBe('2026-07-01')
+        ->and($awayCharges('2026-07-01'))->toBe([])
+        ->and($awayCharges('2026-08-01'))->toBe([$half->id]);
+})->with(['void', 'release']);
+
+it('offers nothing on the Away list after a re-issue whose cancel of the months away came to nothing (D1 review I1)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
+    $approve = function () use ($school, $principal, $accountant): void {
+        foreach (FeeAdjustmentRequest::query()->where('status', 'submitted')->get() as $request) {
+            FeeCancellations::approve($school, $request, $principal, $accountant);
+        }
+    };
+    app(SetFeePlan::class)->handle($pema, FeePlan::HalfYearly, CarbonImmutable::parse('2026-03-01'));
+    $half = FeeCancellations::chargeFor($pema, '2026-03-01');
+    // Nu. 30,000 cancelled by hand (no months); left on 30 April, the settlement takes Nu. 26,000 from May; then Nu.
+    // 26,000 more by hand. Back in July: the hand cancellations, Nu. 56,000, count against the months from May, so
+    // the re-issue has nothing left to cancel again for May and June.
+    app(CancelCharge::class)->handle($half, Money::ngultrum(30_000), null, 'Overcharged');
+    $approve();
+    $fe = FeeEnrolment::query()->where('enrolment_id', $pema->id)->sole();
+    $student = Student::query()->findOrFail($pema->student_id);
+    app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-04-30'], $student);
+    app(SettleLeaver::class)->handle($fe, 'Left');
+    $approve();
+    expect(FeeChargeAdjustment::query()->where('fee_charge_id', $half->id)->whereNotNull('leaving_from')->sole()->amount->format())->toBe('Nu. 26,000.00');
+    app(CancelCharge::class)->handle($half, Money::ngultrum(26_000), null, 'Agreed with the family');
+    $approve();
+    app(ReadmitStudent::class)->handle($student->refresh(), naSection($pema), CarbonImmutable::parse('2026-07-06'));
+    expect(app(ReissueCancelledMonths::class)->handle($fe, CarbonImmutable::parse('2026-07-01'), 'Back from 6 July'))->toBe(2);
+
+    expect(FeeChargeAdjustment::query()->where('fee_charge_id', $half->id)->whereNotNull('leaving_to')->exists())->toBeFalse()
+        ->and(Outstanding::ofCharge($half)->format())->toBe('Nu. 28,000.00')
+        ->and(naAway())->toBe([])
+        ->and(app(SettleAwayMonths::class)->handle($fe, 'Away May and June'))->toBe(0)
+        ->and(Outstanding::ofCharge($half)->format())->toBe('Nu. 28,000.00');
+});
+
 it('offers the rest of the months away again once the payment that held them is voided, after Settle the months away (owner decision D1: only a re-issue\'s mark stops the offer)', function (): void {
     ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
     app(SetFeePlan::class)->handle($pema, FeePlan::HalfYearly, CarbonImmutable::parse('2026-03-01'));
@@ -504,11 +596,14 @@ it('offers the rest of the months away again once the payment that held them is 
     // March to August, Nu. 84,000, Nu. 70,000 paid: away May and June, only Nu. 14,000 fits what is owed.
     $payment = FeePayments::record([[$pema->student_id, 70_000]]);
     $fe = naBackUnsettled($pema, '2026-04-30', '2026-07-01');
-    app(SettleAwayMonths::class)->handle($fe, 'Away May and June');
-    foreach (FeeAdjustmentRequest::query()->where('status', 'submitted')->get() as $request) {
-        FeeCancellations::approve($school, $request, $principal, $accountant);
-    }
-    expect(naAway())->toBe([]);
+    expect(app(SettleAwayMonths::class)->handle($fe, 'Away May and June'))->toBe(1);
+    // Part paid: the cancellation waits for the principal, who approves it (D1 review M5: the approved mark keeps the
+    // day she left, as the request asked).
+    $request = FeeAdjustmentRequest::query()->where('status', 'submitted')->sole();
+    FeeCancellations::approve($school, $request, $principal, $accountant);
+    expect($request->refresh()->status->value)->toBe('approved')
+        ->and(FeeChargeAdjustment::query()->where('fee_charge_id', $half->id)->whereNotNull('leaving_to')->sole()->left_on?->toDateString())->toBe('2026-04-30')
+        ->and(naAway())->toBe([]);
 
     // The payment is voided: the rest of May and June's share is owed again and offered, since that mark is Settle the
     // months away's (it keeps the day she left), not a re-issue's.

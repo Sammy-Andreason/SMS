@@ -62,6 +62,10 @@ final readonly class FeesCloseChecks implements CloseChecks
         return [$this->duesGenerated($month), $this->approvalsWaiting($month), $this->claimsWaiting($month), $this->awayWaiting($month)];
     }
 
+    /**
+     * It does not require a school itself (D6 review M3): with none, SchoolScope reads no rows and this would pass, but
+     * forMonth() runs approvalsWaiting() before it, which requires one and throws.
+     */
     private function claimsWaiting(CarbonImmutable $month): CloseCheckResult
     {
         $waiting = FeePaymentClaim::query()->where('status', ClaimStatus::Waiting)

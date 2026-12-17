@@ -8,6 +8,7 @@ use App\Modules\Banking\Actions\VoidMatch;
 use App\Modules\Banking\AdjustmentDirection;
 use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Fees\Ledger\FeesCloseChecks;
+use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Ledger\Actions\ApproveJournalDraft;
 use App\Modules\Ledger\Actions\ClosePeriod;
@@ -532,6 +533,11 @@ it('payment proof dated in the month and still waiting warns at the close, never
     FeePaymentClaim::factory()->create(['paid_on' => '2026-03-31']);
     FeePaymentClaim::factory()->create(['paid_on' => '2026-04-01']);
     FeePaymentClaim::factory()->rejected()->create(['paid_on' => '2026-03-10']);
+    // One confirmed in March, and one waiting in March at another school (D1 review M3, M4): neither counts.
+    FeePaymentClaim::factory()->confirmed(FeePayment::factory()->createOne())->create(['paid_on' => '2026-03-12']);
+    $other = School::factory()->createOne();
+    inSchool($other, fn () => FeePaymentClaim::factory()->create(['paid_on' => '2026-03-20']));
+    expect(inSchool($other, fn (): int => FeePaymentClaim::query()->where('status', 'waiting')->count()))->toBe(1);
     $warning = $claims($march);
     expect([$warning->passed, $warning->blocks])->toBe([false, false])
         ->and($warning->message)->toBe(trans_choice('fees.close.claims_waiting', 2, ['count' => 2]))

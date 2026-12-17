@@ -136,7 +136,8 @@ final class NeedsAttention
     /**
      * The fee enrolments of students with a gap in their placements and months away still to cancel (picked by the gap,
      * not by the absence of a settlement's mark; a re-issue that left part of the months away owed, seed 252, does not
-     * list them: LeaverSettlement::away() offers nothing for a gap a re-issue dealt with, owner decision D1); with
+     * list them: LeaverCharges::awayCharges() leaves out a charge a re-issue dealt with for that return, owner decision
+     * D1); with
      * $studentIds, only theirs.
      *
      * @param  list<string>|null  $studentIds

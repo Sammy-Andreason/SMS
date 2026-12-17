@@ -45,11 +45,11 @@ function lsPaid(int $ngultrum, string $id = 'p-1'): InForceAllocation
     return new InForceAllocation($id, Money::ngultrum($ngultrum));
 }
 
-function lsTaken(AdjustmentKind $kind, int $ngultrum, string $id = 'a-1', ?string $concession = null, ?string $leavingTo = null, ?string $monthsFrom = null, ?string $leavingFrom = null, bool $reissue = false): InForceAdjustment
+function lsTaken(AdjustmentKind $kind, int $ngultrum, string $id = 'a-1', ?string $concession = null, ?string $leavingTo = null, ?string $monthsFrom = null, ?string $leavingFrom = null): InForceAdjustment
 {
     $day = fn (?string $month): ?CarbonImmutable => $month === null ? null : CarbonImmutable::parse($month);
 
-    return new InForceAdjustment($id, $kind, Money::ngultrum($ngultrum), $concession, $day($leavingTo), $day($monthsFrom), $day($leavingFrom), $reissue);
+    return new InForceAdjustment($id, $kind, Money::ngultrum($ngultrum), $concession, $day($leavingTo), $day($monthsFrom), $day($leavingFrom));
 }
 
 function lsPercent(string $rate, string $id = 'c-1'): FeeConcessionFacts
@@ -205,7 +205,10 @@ it('cancels the months away again only as far as a cancellation of unknown month
         // Nu. 35,000 paid as well (May paid in part): what is owed, Nu. 19,000, caps it below the Nu. 26,000 (re-review m3).
         ->and(lsReissue(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 30_000)], allocations: [lsPaid(35_000)]), [], '2026-05-01'))->toBe([['cancel', null, 'Nu. 19,000.00']])
         // Nu. 14,000 by hand leaves them whole (review I3).
-        ->and(lsReissue(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 14_000)]), [], '2026-05-01'))->toBe([['cancel', null, 'Nu. 28,000.00']]);
+        ->and(lsReissue(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 14_000)]), [], '2026-05-01'))->toBe([['cancel', null, 'Nu. 28,000.00']])
+        // Nu. 56,000 by hand (D1 review I1): nothing is left from May, so nothing is cancelled again, though May and June
+        // were away (the re-issue still records the charge as dealt with: ReissueCancelledMonths).
+        ->and(lsReissue(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 56_000)]), [], '2026-05-01'))->toBe([]);
 });
 
 it('cancels the months away again no further than the settlement took, when what was paid then is paid no more (money property seed 252)', function (): void {
@@ -290,22 +293,6 @@ it('cancels a returned student\'s months away when they were never settled (C11 
         ->and(lsAway(lsCharge(14_000, 1, '2026-04-01')))->toBeNull()
         ->and(lsAway(lsCharge(covered: false)))->toBeNull()
         ->and(lsAway(lsCharge(basis: FeeBasis::OncePerYear, counted: false)))->toBeNull();
-});
-
-it('offers nothing for a gap a re-issue already dealt with, on that charge (owner decision D1, option C)', function (): void {
-    // Seed 252 after the re-issue: Nu. 30,000 cancelled by hand (no months), the re-issue's Nu. 19,000 marked May to
-    // June, nothing paid. Before D1 the Away list offered the rest of their share, Nu. 9,000; now nothing.
-    $hand = lsTaken(AdjustmentKind::Cancellation, 30_000, 'a-h');
-    expect(lsAway(lsCharge(adjustments: [$hand, lsTaken(AdjustmentKind::Cancellation, 19_000, 'a-r', leavingTo: '2026-06-01', leavingFrom: '2026-05-01', reissue: true)])))->toBeNull()
-        // The same mark left by Settle the months away (not a re-issue's) still leaves the rest of the share offered.
-        ->and(lsAway(lsCharge(adjustments: [$hand, lsTaken(AdjustmentKind::Cancellation, 19_000, 'a-s', leavingTo: '2026-06-01', leavingFrom: '2026-05-01')])))->toBe(['Nu. 9,000.00', '2026-05-01', '2026-06-01'])
-        // Whole gap, not month by month: the settlement began in June (May was paid then), so the re-issue marked June
-        // only; with the payment since taken back, May is still not offered.
-        ->and(lsAway(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 14_000, 'a-r', leavingTo: '2026-06-01', leavingFrom: '2026-06-01', reissue: true)])))->toBeNull()
-        // A re-issue of an earlier gap (April) leaves a later gap (May and June) offered as before.
-        ->and(lsAway(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 14_000, 'a-r', leavingTo: '2026-04-01', leavingFrom: '2026-04-01', reissue: true)])))->toBe(['Nu. 28,000.00', '2026-05-01', '2026-06-01'])
-        // And one of a later gap (August) leaves this one offered.
-        ->and(lsAway(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 14_000, 'a-r', leavingTo: '2026-08-01', leavingFrom: '2026-08-01', reissue: true)])))->toBe(['Nu. 28,000.00', '2026-05-01', '2026-06-01']);
 });
 
 it('settles the months away within what is owed once concessions are written again on the part kept (C12 review I1)', function (): void {
