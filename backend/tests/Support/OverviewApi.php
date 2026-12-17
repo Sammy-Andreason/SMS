@@ -6,9 +6,14 @@ namespace Tests\Support;
 
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\Staff;
+use App\Modules\People\Models\StaffRole;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
+use App\Platform\Authorization\Models\SchoolRole;
+use App\Platform\Authorization\Models\SchoolRolePermission;
+use App\Platform\Identity\Identifier;
+use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\Models\User;
 use App\Platform\Notifications\Models\InboxNotification;
 use App\Platform\Tenancy\CurrentSchool;
@@ -44,6 +49,26 @@ final class OverviewApi
         ChildLeaves::named($f['school'], $f['dekiStaff'], 'Deki Yangzom');
 
         return [...$f, 'pemaStaff' => $pemaStaff];
+    }
+
+    /**
+     * A staff member of $school named $name whose only role is a custom one ticking exactly $permissions, signed up the
+     * real way. Call outside any school and transaction.
+     *
+     * @param  list<string>  $permissions
+     */
+    public static function customRole(School $school, string $email, string $name, array $permissions): User
+    {
+        app(CurrentSchool::class)->run($school, function () use ($email, $name, $permissions): void {
+            $role = SchoolRole::factory()->create(['name' => 'Custom '.$name]);
+            foreach ($permissions as $permission) {
+                SchoolRolePermission::factory()->create(['role_id' => $role->id, 'permission' => $permission, 'granted' => true]);
+            }
+            $staff = Staff::factory()->create(['email' => $email, 'name' => $name]);
+            StaffRole::factory()->forRole($role)->create(['staff_id' => $staff->id]);
+        });
+
+        return app(IdentityBinder::class)->onVerified(Identifier::parse($email) ?? throw new LogicException("Not an email: {$email}"));
     }
 
     /** @return TestResponse<Response> */

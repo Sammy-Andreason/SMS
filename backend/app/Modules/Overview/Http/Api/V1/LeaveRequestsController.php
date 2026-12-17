@@ -39,7 +39,7 @@ final class LeaveRequestsController
      *
      * @response array{data: list<array{id: string, staff_id: string, staff_name: string, position: string|null, leave_type: string, first_day: string, last_day: string, half_day: bool, days: string, reason: string, asked_at: string, status: 'waiting'|'approved'|'rejected'|'cancelled', decided_by: string|null, decided_at: string|null, decision_note: string|null, balance: array{entitled: string, used: string, waiting: string, left_if_approved: string}, also_on_leave: list<string>}>, meta: array{next_cursor: null}}
      */
-    #[QueryParameter('status', '`waiting` (the default) or `decided`.', type: 'string')]
+    #[QueryParameter('status', '`waiting` (the default) or `decided`.', type: "'waiting'|'decided'", default: 'waiting')]
     public function index(School $school, Request $http, LeaveRequestFeed $feed): JsonResponse
     {
         $http->validate(['status' => ['sometimes', 'string', 'in:waiting,decided']]);

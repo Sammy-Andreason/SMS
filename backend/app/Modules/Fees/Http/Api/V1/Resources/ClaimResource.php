@@ -22,7 +22,7 @@ final class ClaimResource extends JsonResource
     public static $wrap = null;
 
     /**
-     * @return array{id: string, amount: string, method: string, journal_number: string, paid_on: string, note: string|null, status: string, sent_at: string, receipt_no: string|null, payment_voided: bool, reject_reason: string|null}
+     * @return array{id: string, amount: string, method: string, journal_number: string, paid_on: string, note: string|null, status: 'waiting'|'confirmed'|'rejected'|'already_recorded', sent_at: string, receipt_no: string|null, payment_voided: bool, reject_reason: string|null}
      */
     public function toArray(Request $request): array
     {

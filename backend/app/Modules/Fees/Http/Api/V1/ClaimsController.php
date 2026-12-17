@@ -49,8 +49,8 @@ final class ClaimsController
      *
      * @requestMediaType multipart/form-data
      */
-    #[Response(201, 'The claim, waiting for accounts.', type: 'array{id: string, amount: string, method: string, journal_number: string, paid_on: string, note: string|null, status: string, sent_at: string, receipt_no: string|null, payment_voided: bool, reject_reason: string|null}')]
-    #[Response(200, 'A retry with an id already used for this child\'s claim: that claim, as it stands.', type: 'array{id: string, amount: string, method: string, journal_number: string, paid_on: string, note: string|null, status: string, sent_at: string, receipt_no: string|null, payment_voided: bool, reject_reason: string|null}')]
+    #[Response(201, 'The claim, waiting for accounts.', type: "array{id: string, amount: string, method: string, journal_number: string, paid_on: string, note: string|null, status: 'waiting'|'confirmed'|'rejected'|'already_recorded', sent_at: string, receipt_no: string|null, payment_voided: bool, reject_reason: string|null}")]
+    #[Response(200, 'A retry with an id already used for this child\'s claim: that claim, as it stands.', type: "array{id: string, amount: string, method: string, journal_number: string, paid_on: string, note: string|null, status: 'waiting'|'confirmed'|'rejected'|'already_recorded', sent_at: string, receipt_no: string|null, payment_voided: bool, reject_reason: string|null}")]
     #[Response(409, 'The journal number was already used: only the day it was first used.', type: 'array{type: string, title: string, status: int, code: string, detail: string, first_used_on: string}')]
     #[BodyParameter('id', 'The phone\'s id for the claim (UUIDv7).', type: 'string')]
     #[BodyParameter('amount', 'Ngultrum, up to two decimals: what was paid.', required: true, type: 'string')]
@@ -99,7 +99,7 @@ final class ClaimsController
      *
      * @throws Problem 404 resource.not_found
      *
-     * @response array{data: list<array{id: string, amount: string, method: string, journal_number: string, paid_on: string, note: string|null, status: string, sent_at: string, receipt_no: string|null, payment_voided: bool, reject_reason: string|null}>, meta: array{next_cursor: string|null}}
+     * @response array{data: list<array{id: string, amount: string, method: string, journal_number: string, paid_on: string, note: string|null, status: 'waiting'|'confirmed'|'rejected'|'already_recorded', sent_at: string, receipt_no: string|null, payment_voided: bool, reject_reason: string|null}>, meta: array{next_cursor: string|null}}
      */
     #[QueryParameter('limit', 'How many to return: 50 unless given, at most 100.', type: 'int')]
     #[QueryParameter('cursor', 'The `meta.next_cursor` of the page before; none for the first page.', type: 'string')]

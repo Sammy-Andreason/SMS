@@ -443,24 +443,6 @@
                 "title": "NoteResource",
                 "type": "object"
             },
-            "RemindResultResource": {
-                "properties": {
-                    "sections": {
-                        "description": "The ids of the sections whose takers were reminded.",
-                        "type": "string"
-                    },
-                    "takers": {
-                        "description": "How many takers were told.",
-                        "type": "string"
-                    }
-                },
-                "required": [
-                    "sections",
-                    "takers"
-                ],
-                "title": "RemindResultResource",
-                "type": "object"
-            },
             "RosterSection": {
                 "properties": {
                     "id": {
@@ -5805,6 +5787,12 @@
                                                         "type": "string"
                                                     },
                                                     "status": {
+                                                        "enum": [
+                                                            "waiting",
+                                                            "confirmed",
+                                                            "rejected",
+                                                            "already_recorded"
+                                                        ],
                                                         "type": "string"
                                                     }
                                                 },
@@ -6167,6 +6155,12 @@
                                             "type": "string"
                                         },
                                         "status": {
+                                            "enum": [
+                                                "waiting",
+                                                "confirmed",
+                                                "rejected",
+                                                "already_recorded"
+                                            ],
                                             "type": "string"
                                         }
                                     },
@@ -6234,6 +6228,12 @@
                                             "type": "string"
                                         },
                                         "status": {
+                                            "enum": [
+                                                "waiting",
+                                                "confirmed",
+                                                "rejected",
+                                                "already_recorded"
+                                            ],
                                             "type": "string"
                                         }
                                     },
@@ -12980,6 +12980,11 @@
                         "in": "query",
                         "name": "status",
                         "schema": {
+                            "default": "waiting",
+                            "enum": [
+                                "waiting",
+                                "decided"
+                            ],
                             "type": "string"
                         }
                     }
@@ -14767,11 +14772,26 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/RemindResultResource"
+                                    "properties": {
+                                        "sections": {
+                                            "items": {
+                                                "type": "string"
+                                            },
+                                            "type": "array"
+                                        },
+                                        "takers": {
+                                            "type": "integer"
+                                        }
+                                    },
+                                    "required": [
+                                        "sections",
+                                        "takers"
+                                    ],
+                                    "type": "object"
                                 }
                             }
                         },
-                        "description": "`RemindResultResource`"
+                        "description": ""
                     },
                     "400": {
                         "content": {
@@ -15014,7 +15034,7 @@
         },
         "/v1/schools/{school}/overview/today": {
             "get": {
-                "description": "Today's students by the morning roll calls taken, every section's roll call (its taker, whether, when and by whom\nit was taken, and when its taker was reminded today), whether anyone is left to remind, how many documents wait\nfor the caller's decision (the waiting staff leave requests and every other approvals queue's count, as\n`/overview/approvals` lists them), and the web pages of the attendance reports and the approvals inbox. On a day\nthat is not a school day `school_day` is false, `roll_call` is empty and `can_remind` false. `staff` is today's\nstaff: present (when they checked in, null when the office marked them present), on leave (the leave type and\nlast day, both null for an office mark), not marked yet (nobody on a day that is not a school day) and marked\nabsent by the office, each list by name.",
+                "description": "Today's students by the morning roll calls taken, every section's roll call (its taker, whether, when and by whom\nit was taken, and when its taker was reminded today), whether anyone is left to remind, how many documents wait\nfor the caller's decision (the waiting staff leave requests and every other approvals queue's count, as\n`/overview/approvals` lists them), and the web pages of the attendance reports and the approvals inbox. On a day\nthat is not a school day `school_day` is false, `roll_call` is empty and `can_remind` false. `staff` is today's\nstaff: present (when they checked in, null when the office marked them present), on leave (the leave type and\nlast day, both null for an office mark), not marked yet (nobody on a day that is not a school day) and marked\nabsent by the office, each list by name; null unless the caller may also see staff attendance.",
                 "operationId": "today.show",
                 "parameters": [
                     {
@@ -15255,7 +15275,10 @@
                                                 "not_marked",
                                                 "absent"
                                             ],
-                                            "type": "object"
+                                            "type": [
+                                                "object",
+                                                "null"
+                                            ]
                                         },
                                         "students": {
                                             "properties": {

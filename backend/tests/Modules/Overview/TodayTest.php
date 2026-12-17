@@ -69,6 +69,21 @@ it('lists every section with its taker, who took it and when, or not taken', fun
         ->and($json->json('can_remind'))->toBeFalse();
 });
 
+it('shows today\'s staff only to a holder of staff.attendance.view as well (Phase G review I1)', function (): void {
+    $f = O::school();
+    // Custom roles: one ticks only "see today", the other also "see staff attendance".
+    $todayOnly = O::customRole($f['school'], 'sonam@example.com', 'Sonam Tobgay', ['overview.today.view']);
+    $both = O::customRole($f['school'], 'tandin@example.com', 'Tandin Wangmo', ['overview.today.view', 'staff.attendance.view']);
+
+    $json = O::today($f['school'], $todayOnly)->assertOk();
+    expect($json->json('staff'))->toBeNull()
+        ->and($json->collect()->keys()->all())->toBe(['date', 'school_day', 'students', 'roll_call', 'can_remind', 'staff', 'approvals_waiting', 'links'])
+        ->and($json->json('students.sections_without_roll_call'))->toBe(2);
+
+    expect(O::today($f['school'], $both)->assertOk()->collect('staff.not_marked')->pluck('name')->all())
+        ->toBe(['Deki Yangzom', 'Karma Dorji', 'Pema Choden', 'Sonam Tobgay', 'Tandin Wangmo']);
+});
+
 it('answers school_day false on a holiday with nothing to remind', function (): void {
     $f = O::school();
     ChildLeaves::holiday($f['school'], S::TODAY);
