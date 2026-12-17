@@ -64,6 +64,13 @@ final readonly class ExpectedCharge
     /** The offer's days to pay within, from the issue day, or null. */
     public ?int $payByDays;
 
+    /**
+     * What the charge would be with its plan discount taken at issue: its amount less the discount it was offered,
+     * even one R43 left off for its concessions; its amount when none was offered (F2.1 review F1: a class correction
+     * prices afresh on the stored charge's footing).
+     */
+    public Money $atIssueAmount;
+
     // Not promoted: the assignments are statements the coverage sees (PricedLine says why).
     /** @param  list<ExpectedConcession>  $concessions */
     public function __construct(
@@ -100,6 +107,7 @@ final readonly class ExpectedCharge
         $this->planDiscount = $stands ? $planDiscount : null;
         $this->planDiscountRate = $stands ? $planDiscountRate : null;
         $this->payByDays = $stands ? $payByDays : null;
+        $this->atIssueAmount = $planDiscount === null ? $amount : $amount->minusAllowingNegative($planDiscount);
     }
 
     /**

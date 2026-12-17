@@ -763,3 +763,30 @@ it('gives each quarterly instalment its own offer, and writes none where the con
         ->and($annual('0.95')->amount->format())->toBe('Nu. 150,000.00')
         ->and($annual('0.95')->concessions[0]->amount->format())->toBe('Nu. 142,500.00');
 });
+
+it('says an offer stands only above nothing and below what the concessions leave of the charge (R43, R156)', function (): void {
+    $stands = fn (int $amount, int $conceded, int $discountChhetrum): bool => ExpectedCharge::offerStands(Money::ngultrum($amount),
+        $conceded === 0 ? [] : [new ExpectedConcession('c-1', Money::ngultrum($conceded))], Money::chhetrum($discountChhetrum));
+
+    expect($stands(150_000, 0, 750_000))->toBeTrue()
+        // A discount of nothing, or of the whole charge, or of more: none.
+        ->and($stands(150_000, 0, 0))->toBeFalse()
+        ->and($stands(150_000, 0, 15_000_000))->toBeFalse()
+        ->and($stands(150_000, 0, 14_999_999))->toBeTrue()
+        // With concessions: below what they leave, one chhetrum under it stands, at it does not.
+        ->and($stands(150_000, 142_500, 749_999))->toBeTrue()
+        ->and($stands(150_000, 142_500, 750_000))->toBeFalse();
+});
+
+it('issues a pay-by charge whose discount rounds to nothing as without days, and nothing where its net rounds to nothing (F2.1 review F2)', function (): void {
+    // 0.0001% of Nu. 1,50,000 is Nu. 0.15, which rounds to nothing: the full price, no offer, as with no days.
+    $tiny = fn (array $payBy): array => ecOnly('tuition', ecCharges('2026-03-01', plans: [['annual', '2026-03-01']], prices: new PriceBook([ecPilot(rates: ['annual' => '0.000001'], payBy: $payBy)])));
+    expect(ecRows($tiny(['annual' => 30])))->toBe(ecRows($tiny([])))
+        ->and(ecRows($tiny(['annual' => 30]))[0][4])->toBe('Nu. 150,000.00')
+        ->and(ecOffers($tiny(['annual' => 30])))->toBe([null]);
+
+    // 99.9999% leaves Nu. 0.15 of the year, which rounds to nothing: nothing is issued, days or none.
+    $most = fn (array $payBy): array => ecOnly('tuition', ecCharges('2026-03-01', plans: [['annual', '2026-03-01']], prices: new PriceBook([ecPilot(rates: ['annual' => '0.999999'], payBy: $payBy)])));
+    expect($most(['annual' => 30]))->toBe([])
+        ->and($most([]))->toBe([]);
+});

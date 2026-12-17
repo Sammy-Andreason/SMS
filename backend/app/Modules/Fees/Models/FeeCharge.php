@@ -34,9 +34,11 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  * (Queries\Outstanding), never stored. Written by GenerateDues (C5b).
  *
  * A plan charge whose plan term asks for payment in time (pilot plan F2.1, R29) is issued at the full price and carries
- * the offer it was issued with, never changed: `plan_discount_amount`, `plan_discount_rate` and `plan_discount_by`
- * (its issue day plus the term's days). All three null when there is none: the discount was taken at issue, nothing
- * is left to earn (R43), or the charge is no plan charge.
+ * the offer it was issued with: `plan_discount_amount`, `plan_discount_rate` and `plan_discount_by` (its issue day plus
+ * the term's days). The columns are written once, like the rest of the row; whether the offer can still be earned,
+ * and the net price it is earned at, follow the charge's adjustments in force (a concession lowers the net price, a
+ * cancellation or a write-off ends the offer: R31). All three null when there is none: the discount was taken at
+ * issue, nothing is left to earn (R43), or the charge is no plan charge from the schedule.
  *
  * @property string $id
  * @property string $school_id

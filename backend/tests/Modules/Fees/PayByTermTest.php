@@ -27,9 +27,7 @@ use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeConcessions;
@@ -147,8 +145,8 @@ it('saves 30 days on the annual term of a draft, copies it into the next draft, 
 
     // Published, the term is frozen, days and all (fee_schedule_plan_terms_published).
     $term = FeeSchedulePlanTerm::query()->where('fee_schedule_version_id', $draft->id)->where('plan', FeePlan::Annual)->sole();
-    expect(fn () => DB::transaction(fn () => $term->forceFill(['pay_by_days' => 15])->save()))->toThrow(QueryException::class)
-        ->and(FeeScheduleVersion::query()->whereKey($draft->id)->sole()->status)->toBe(ScheduleStatus::Published);
+    expectViolation(fn () => $term->forceFill(['pay_by_days' => 15])->save(), 'fee_schedule_plan_terms_published');
+    expect(FeeScheduleVersion::query()->whereKey($draft->id)->sole()->status)->toBe(ScheduleStatus::Published);
 });
 
 it('refuses pay-by days without a discount, below 0 or above 366', function (): void {
@@ -287,6 +285,73 @@ it('prices a pay-by charge afresh at the full price for a class correction: the 
     expect(payByOffer($difference))->toBe(['Nu. 6,000.00', null, null, null]);
 });
 
+/**
+ * F2.1 review F1: V at Nu. 12,500 and VI at Nu. 14,000 a month from March, annual 5% off with $firstDays (null: at
+ * issue); Pema annual from March in V, her one charge issued today (15 November); then a second version from December
+ * with the same prices and $secondDays; Pema moved to VI and her charge corrected. The difference charge's amount.
+ */
+function payByCorrectedAcrossVersions(?int $firstDays, ?int $secondDays): string
+{
+    ['year' => $year, 'section' => $fiveA] = FeeDues::school(publish: false);
+    $five = SchoolClass::query()->where('name', 'V')->sole();
+    $six = SchoolClass::factory()->create(['name' => 'VI', 'position' => 8]);
+    $sixA = sectionIn($year, $six, 'A');
+    $draft = FeeScheduleVersion::query()->where('academic_year_id', $year->id)->with('terms')->sole();
+    $tui = FeeDues::head('TUI');
+    $lines = [
+        ['head_id' => $tui->id, 'class_id' => $five->id, 'amount' => Money::ngultrum(12_500)],
+        ['head_id' => $tui->id, 'class_id' => $six->id, 'amount' => Money::ngultrum(14_000)],
+    ];
+    app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse('2026-03-01'), $lines, [...$draft->rates(), 'annual' => '0.05'], ['annual' => $firstDays]);
+
+    $pema = FeeEnrolments::enrol($fiveA);
+    app(SetFeePlan::class)->handle($pema, FeePlan::Annual, CarbonImmutable::parse('2026-03-01'));
+    $charge = payByTuition($pema);
+
+    $next = app(StartScheduleDraft::class)->handle($year)->load('terms');
+    app(PublishSchedule::class)->handle($next, CarbonImmutable::parse('2026-12-01'), $lines, $next->rates(), ['annual' => $secondDays]);
+
+    app(ChangeClass::class)->handle(Enrolment::query()->findOrFail($pema->id), $sixA);
+    app(CorrectClassPrice::class)->handle($charge, 'Was in VI all along');
+
+    return FeeCharge::query()->where('source', 'ad_hoc')->sole()->amount->format();
+}
+
+it('prices a class correction afresh on the stored charge\'s footing across versions: at issue against at issue, full against full', function (): void {
+    // A charge issued at Nu. 1,42,500 with the discount taken (no offer), corrected after a version with pay-by days
+    // from December: November to February in VI, like for like, is November at Nu. 13,300 and December to February
+    // at Nu. 39,900 (their full Nu. 42,000 less their Nu. 2,100 to earn), Nu. 53,200, against the charge's share of
+    // Nu. 47,500: Nu. 5,700 (not the Nu. 7,800 of a full price against a discounted one).
+    expect(payByCorrectedAcrossVersions(null, 30))->toBe('Nu. 5,700.00');
+});
+
+it('prices a class correction of a charge with an offer at the full price, though the later version takes the discount at issue', function (): void {
+    ActsInSchool::none();
+    // A charge issued at the full Nu. 1,50,000 with its offer, corrected after a version from December that takes the
+    // discount at issue: November to February in VI at the full Nu. 14,000 a month, Nu. 56,000, against the charge's
+    // share of Nu. 50,000: Nu. 6,000 (not the Nu. 3,900 of a discounted price against a full one).
+    expect(payByCorrectedAcrossVersions(30, null))->toBe('Nu. 6,000.00');
+});
+
+it('issues a charge whose discount rounds to nothing as without days, and nothing where the net price rounds to nothing, and the run is never refused', function (): void {
+    ['section' => $section, 'year' => $year] = FeeDues::school(publish: false);
+    $draft = FeeScheduleVersion::query()->where('academic_year_id', $year->id)->with('terms')->sole();
+    // A rate of 0.0001%: Nu. 0.15 off Nu. 1,50,000, which rounds to nothing.
+    app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse('2026-03-01'),
+        [['head_id' => FeeDues::head('TUI')->id, 'class_id' => null, 'amount' => Money::ngultrum(12_500)]],
+        [...$draft->rates(), 'annual' => '0.000001', 'half_yearly' => '0.999999'], ['annual' => 30, 'half_yearly' => 30]);
+
+    $pema = FeeEnrolments::enrol($section);
+    app(SetFeePlan::class)->handle($pema, FeePlan::Annual, CarbonImmutable::parse('2026-03-01'));
+    expect(payByOffer(payByTuition($pema)))->toBe(['Nu. 150,000.00', null, null, null]);
+
+    // At 99.9999% half-yearly the net of six months (Nu. 0.075) rounds to nothing: nothing is issued, as with the
+    // discount taken at issue, and the run goes through.
+    $karma = FeeEnrolments::enrol($section, 'Karma');
+    app(SetFeePlan::class)->handle($karma, FeePlan::HalfYearly, CarbonImmutable::parse('2026-03-01'));
+    expect(FeeCharge::query()->where('enrolment_id', $karma->id)->where('fee_head_id', FeeDues::head('TUI')->id)->count())->toBe(0);
+});
+
 it('writes no offer on a once charge, an ad hoc charge or an opening charge', function (): void {
     ['section' => $section] = payBySchool();
     $line = FeeDues::head('DEV');
@@ -304,11 +369,18 @@ it('writes no offer on a once charge, an ad hoc charge or an opening charge', fu
     expect($charges->mapWithKeys(fn (FeeCharge $c): array => [$c->head->code => $c->plan_discount_amount?->format()])->all())
         ->toBe(['TUI' => 'Nu. 6,875.00', 'DEV' => null, 'MIS' => null]);
 
-    // The database holds it too: an offer only on a plan charge, whole or not at all.
+    // The database holds it too: an offer only on a plan charge issued from the schedule, whole or not at all, below
+    // the charge, at a rate above nothing and below the whole.
     $offer = ['plan_discount_amount' => Money::ngultrum(10), 'plan_discount_rate' => '0.05', 'plan_discount_by' => '2026-12-15'];
-    // Each in a savepoint of its own, so the refusal leaves the test's transaction usable.
-    expect(fn () => DB::transaction(fn () => FeeCharge::factory()->create(['enrolment_id' => $pema->id, ...$offer])))->toThrow(QueryException::class)
-        ->and(fn () => DB::transaction(fn () => FeeCharge::factory()->create(['enrolment_id' => $pema->id, 'plan_discount_rate' => '0.05'])))->toThrow(QueryException::class);
+    expectViolation(fn () => FeeCharge::factory()->create(['enrolment_id' => $pema->id, ...$offer]), 'fee_charges_plan_discount_on_plan_charge');
+    expectViolation(fn () => FeeCharge::factory()->create(['enrolment_id' => $pema->id, 'plan_discount_rate' => '0.05']), 'fee_charges_plan_discount_offer_complete');
+    $tuition = payByTuition($pema);
+    $copy = fn (array $changes): Closure => fn () => $tuition->replicate()->forceFill($changes)->save();
+    expectViolation($copy(['plan_discount_amount' => $tuition->amount]), 'fee_charges_plan_discount_on_plan_charge');
+    expectViolation($copy(['plan_discount_rate' => '1']), 'fee_charges_plan_discount_rate_range');
+    expectViolation($copy(['plan_discount_rate' => '0']), 'fee_charges_plan_discount_rate_range');
+    // An opening charge of a plan head (RecordOpeningArrears writes none) carries no offer either (review F3 b).
+    expectViolation($copy(['source' => 'opening']), 'fee_charges_plan_discount_on_plan_charge');
 });
 
 it('shows "5%, if paid within 30 days" on the schedule screen, with the full price in the totals', function (): void {
@@ -329,6 +401,11 @@ it('shows "5%, if paid within 30 days" on the schedule screen, with the full pri
     $screen->set('planPayBy.annual', '')
         ->assertSee(__('fees.schedule.instalments', ['count' => 1, 'amount' => 'Nu. 159,600.00']))
         ->assertDontSee(__('fees.schedule.less_if_paid_in_time', ['amount' => 'Nu. 8,400.00']));
+    // Days typed on a blank rate: nothing to earn, so no "less Nu. 0.00" (review F3 c).
+    $screen->set('planRates.annual', '')->set('planPayBy.annual', '30')
+        ->assertSee(__('fees.schedule.instalments', ['count' => 1, 'amount' => 'Nu. 168,000.00']))
+        ->assertDontSee(__('fees.schedule.less_if_paid_in_time', ['amount' => 'Nu. 0.00']));
+    $screen->set('planRates.annual', '5');
     // Days that do not read are refused under their own field.
     $screen->set('planPayBy.annual', 'soon')->call('save')->assertHasErrors(['planPayBy.annual']);
     $screen->set('planPayBy.annual', '30')->set('planRates.monthly', '0')->set('planPayBy.monthly', '10')->call('save')->assertHasErrors(['planPayBy.monthly']);

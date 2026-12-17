@@ -9,6 +9,7 @@ use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\Calculation\CancellationPlan;
 use App\Modules\Fees\Calculation\ExpectedCharge;
+use App\Modules\Fees\Calculation\InstalmentAmount;
 use App\Modules\Fees\Calculation\MonthRange;
 use App\Modules\Fees\ConcessionMethod;
 use App\Modules\Fees\FeesPermission;
@@ -30,6 +31,8 @@ use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Money\Money;
+use App\Platform\Money\RoundingMode;
+use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
@@ -92,7 +95,7 @@ final readonly class CorrectClassPrice
                 return $dealt;
             }
 
-            $parts = self::priceNow($charge, $enrolment) ?? throw new FieldError('charge', 'fees.class_price.plan_changed');
+            $parts = self::onFooting($charge, self::priceNow($charge, $enrolment) ?? throw new FieldError('charge', 'fees.class_price.plan_changed'));
             $now = Money::sum(array_map(fn (ExpectedCharge $part): Money => $part->amount, $parts));
             $today = CalendarDay::of($this->clock->today())->startOfMonth();
             // The months not yet past (a once charge is charged in full and has none: the whole of it, D21, N2).
@@ -130,6 +133,24 @@ final readonly class CorrectClassPrice
 
             return $corrected;
         });
+    }
+
+    /**
+     * $parts priced on the stored charge's footing (F2.1 review F1): a charge issued with an offer to earn is its full
+     * price, so each part is its full price (a part whose version takes the discount at issue too); one issued with the
+     * discount taken, or with none, is its price at issue, so each part is its amount less the discount it was offered
+     * (a part whose version asks for payment in time too). Each part keeps its months; nothing else of it is read.
+     *
+     * @param  non-empty-list<ExpectedCharge>  $parts
+     * @return non-empty-list<ExpectedCharge>
+     */
+    private static function onFooting(FeeCharge $charge, array $parts): array
+    {
+        $rounding = RoundingMode::from(app(Settings::class)->string('fees.rounding'));
+
+        return array_map(fn (ExpectedCharge $part): ExpectedCharge => new ExpectedCharge($part->headId, $part->basis, $part->coversFrom, $part->coversTo, $part->months, $part->instalmentId, $part->scheduleLineId, $part->unitAmount,
+            $charge->plan_discount_amount === null || $part->months === null ? $part->atIssueAmount : InstalmentAmount::of($part->unitAmount, $part->months, '0', $rounding),
+            $part->issuedOn, $part->dueOn), $parts);
     }
 
     /**

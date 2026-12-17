@@ -457,7 +457,7 @@ class Schedule extends Component
                     [$count, $months] = $plans[$plan->value];
                     $rate = $rates[$plan->value];
                     if ($rate !== null) {
-                        $earned = ($payBy[$plan->value] ?? null) !== null && $rate !== DiscountRate::normalise('0');
+                        $earned = ($payBy[$plan->value] ?? null) !== null && DiscountRate::normalise($rate) !== DiscountRate::normalise('0');
                         $each = InstalmentAmount::of($monthly, $months, $earned ? '0' : $rate, $rounding);
                         $less = $earned ? InstalmentAmount::discount($monthly, $months, $rate, $rounding)->times($count)->format() : null;
                         $split = $splitting === null ? [] : self::split(...$splitting, months: $months, headId: $head->id, classKey: $classKey, plan: $plan, rounding: $rounding);

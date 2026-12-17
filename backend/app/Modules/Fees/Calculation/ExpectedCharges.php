@@ -228,16 +228,19 @@ final class ExpectedCharges
         foreach (MonthRange::runs($chargeable, $alike) as $run) {
             $price = $priced[$run->first->toDateString()];
             $rate = $prices->discountRate($instalment->plan, $run->first);
-            $payBy = $rate === DiscountRate::normalise('0') ? null : $prices->payByDays($instalment->plan, $run->first);
+            $payBy = DiscountRate::normalise($rate) === DiscountRate::normalise('0') ? null : $prices->payByDays($instalment->plan, $run->first);
+            $amount = InstalmentAmount::of($price->amount, $run->months, $rate, $rounding);
+            // Nothing after rounding, no charge, the discount to earn or not (F2.1 review F2).
+            if (! $amount->isPositive()) {
+                continue;
+            }
             if ($payBy === null) {
-                $amount = InstalmentAmount::of($price->amount, $run->months, $rate, $rounding);
-                if ($amount->isPositive()) {
-                    $charges[] = self::charge($head, $run, $run->months, $instalment, $price, $amount, $dates);
-                }
+                $charges[] = self::charge($head, $run, $run->months, $instalment, $price, $amount, $dates);
 
                 continue;
             }
-            // Issued in full, the discount to earn by paying within $payBy days (R29).
+            // Issued in full, the discount to earn by paying within $payBy days (R29). A discount that rounds to
+            // nothing is no offer (ExpectedCharge::offerStands), so the charge is the full price, as without days.
             $charges[] = new ExpectedCharge($head->id, $head->basis, $run->first, $run->coversTo(), $run->months, $instalment->id, $price->lineId, $price->amount,
                 InstalmentAmount::of($price->amount, $run->months, '0', $rounding), $dates->issuedOn, $dates->dueOn, [],
                 InstalmentAmount::discount($price->amount, $run->months, $rate, $rounding), $rate, $payBy);
