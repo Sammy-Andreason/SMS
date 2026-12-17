@@ -695,12 +695,166 @@ The working records are in `.superpowers/sdd/2026-12-12-stage-2-part-3/` (progre
 
 ### Rulings made during the build, for the owner
 
+Taken from the working ledger (`progress.md`) and the task and phase reports in `.superpowers/sdd/2026-12-12-stage-2-part-3-fees-principal/` (the folder named at the top of this Ledger has no `-fees-principal`; this is the real one). Every number from P45 to P150 was found once: none is missing and none is used twice. Rows marked **Owner** are the ones the owner must confirm or answer; the rest are recorded for the owner's end read. Commit hashes in the minors table are the ones on the rebased branch `stage2-fees`.
+
 | # | Ruling | Cost if wrong |
 |---|--------|---------------|
-| | (filled during the build, from P45) | |
+| P45 | Notice texts use Laravel's `:placeholder` form (`:amount`, `:name`, `:receipt`, `:journal`, `:reason`, `:first_name`, `:date`, `:sections`), not the brief's `{amount}`, since `__()` fills only `:x`. | Low: renaming placeholders in 4 strings. |
+| P46 | Setting labels are keyed `settings.fees.label.<setting key>`; the permission labels and problem details were written by the builder (the brief gave no text). | Low: a key renamed or a line reworded. |
+| P47 | The claim and overdue notices keep the brief's keys (`fees.notice.overdue.*`, `overview.notice.roll_call.*`), not Part 1's `<module>.notice.<type>` pattern. | None now; a later generic guard needs two exceptions. |
+| P48 | The new default `fees.reminders.channel = app` changed nothing until F7 read it. | None. |
+| P49 | The signed file route is left out of the API description (`#[ExcludeRouteFromDocs]`); `OpenApiCompletenessTest` skips exactly the route `platform.files.app`. | Low: the app builder finds the link's shape in ARCHITECTURE §7 and `FileStore::appUrl`. |
+| P50 | **Owner** (Phase F owner item 7). `ValidateSignature` goes ahead of `SetSignedSchool` in the middleware priority, so an unsigned link is 403 before any school is looked up; on the staff download route `signed` now also runs before binding and `can:` (stricter). | Low: a tampered link answers 403, not 404. Go-live: the proxy and `APP_URL` must be right or every signature fails. |
+| P51 | `ChildGuard` uses `GuardianStudent::current()` (link not ended), not `currentChild()` (which also needs an active student). See P60. | Low: a one-word change. |
+| P52 | Four due words only (`paid`, `due`, `part_paid`, `overdue`); not yet due counts as `due`; nothing owed counts as `paid`, a write-off or full concession included; `amount` is the charge less cancellations. | Low: the app may show "paid" for a write-off; adding words is additive. |
+| P53 | A due's `head` is the fee head's name. | None. |
+| P54 | "This year" is the charge's enrolment in `AcademicYear::current()`; with no current year only charges still owed show; a charge of any other year still owed always shows. | Low. |
+| P55 | The payments list is ordered by payment line id (when recorded), not by `received_on`. | Low: a late entry with an old bank date sorts by entry. |
+| P56 | `covers_other_children` is true for any other student on the payment, a sibling included; `receipt_available` is the receipt rule itself. | None. |
+| P57 | A receipt that cannot be stored now answers 503 `fees.receipt_not_ready` (no job queued from the app); voided while rendering is 409 `fees.receipt_voided`; `expires_at` is read from the link. | Low. |
+| P58 | The parent fees routes run `can:fees.child.view` before `module:fees` (as `RouteAuthorisationTest` requires). | None. |
+| P59 | The route walkers give a walker-made payment a line for the path's child (`RouteWalker::payForPathChild`); refusal probes untouched. | None. |
+| P60 | **Owner** (controller, on P51). Fees keep `GuardianStudent::current()`: a parent still sees and can pay a child who has left, unlike Part 1's S261 for attendance, leave and discipline. | Low: a leaver's parent sees fee history the owner wanted hidden; one word to switch. |
+| P61 | `Problem` gains an optional trailing `replace` argument so a detail can name the date (`fees.duplicate_journal_number` "was already used on :date"); Part 2's T61 made the same change. | Low: additive. |
+| P62 | The create's audit event is `fees.claim.created` (Auditable's fixed verb), not `fees.claim.sent`. | Low: a rename. |
+| P63 | Two refusals the brief did not name: a bad `paid_on` is `fees.claim.paid_on_invalid`, a note over 500 is `fees.claim.note_too_long`; with no switch-over date set, every day is `paid_before_books`. | Low. |
+| P64 | The journal number is trimmed, at most 40 characters as typed, and its `BankRefKey` must be 5 to 12 ASCII digits (a DB CHECK mirrors it), so `MB-12345` is refused. | Low: a bank format with letters (see N2 below). |
+| P65 | The create runs in one transaction, so a refusal after the upload leaves no `files` row (the stored object may stay); a race that finds the number free again lets the unique violation stand as a 500. | Very low: a retry succeeds. |
+| P66 | On another school's path a parent with no role there gets 403 from `can:` before ChildGuard runs. | None. |
+| P67 | The claims list is ordered by the phone's id (UUIDv7), not `sent_at`. | Low: a phone with a wrong clock lists out of order, within its own family's list. |
+| P68 | `SendPaymentClaim::fill` refuses on its own with 404 when the caller has no current link to the student, besides ChildGuard. | None. |
+| P69 | The note is checked after the screenshot is required but before it is stored. | None. |
+| P70 | `method` is checked against the whole `PaymentMethod` plus a CHECK `method_from_the_app` (mbob, mpay); `PaymentMethod` is untouched. | None. |
+| P71 | The race test calls `ClaimsController::store` directly on the race connection; `FeeRace::purge` also clears claims and files. | Low. |
+| P72 | The claim POST is documented as `multipart/form-data` with `screenshot` as binary. | None. |
+| P73 | Under `fees.claim.own`, a claim is the clerk's own when the sender is among the clerk's guardian ids or the clerk's login is bound to that guardian at all, so an ended link still counts. | Low: a clerk who was once that guardian is refused; another clerk checks it. |
+| P74 | The shared confirm and reject logic lives in a new `Fees/Support/ClaimCheck.php`. | None. |
+| P75 | Two tests beyond the brief: the receiving-account default cases and the lock order (the claim row first). | None. |
+| P76 | The reject reason is trimmed and checked before the transaction, 3 to 500 characters, one key for too short and too long; the own-claim check runs first. | Low: one message for a reason over 500. |
+| P77 | MutationScope gained the three F5 files, not the whole Fees Actions namespace (widened later by Phase F minors 3 and 4). | Low. |
+| P78 | The fixed money property seeds became 36, 247, 293 and 295 (a survey of seeds 1 to 320). | Low: only which seeds run by default. |
+| P79 | Seed 252 failed in `CancelCharge::rework` with plain `RecordPayment` too, so it was not an F5 bug; it was fixed on `main` as its own money task (0831114a, rulings M1 to M7 there). | Medium at the time; now fixed. |
+| P80 | Confirm sends its notices inside the transaction; push and email are queued after commit, so a rolled-back confirm tells nobody. | None. |
+| P81 | Controller: a warning shown only on screen is not enough for a spec anti-goal, so `ConfirmPaymentClaim` re-runs the school-wide journal check under its lock and refuses (no acknowledge step existed). | A clerk is refused for a genuinely reused journal number and records it on the web form. |
+| P82 | `ConfirmPaymentClaim` refuses (`fees.claim.journal_used_elsewhere`) a number standing on an mBoB, MPay or bank-transfer payment into another account, checked under the claim lock before `RecordPayment`. Corrected wording (Phase F end): a web payment into another account committing at the same moment is not serialised against it; that is the same class of race as two web payments into different accounts, caught only by the bank statement match; a hard guarantee needs an advisory lock on (school, key) in both paths. | Low: a genuine second payment with one number into another account is typed on the web form. |
+| P83 | The queue screen is a plain table with a panel (a `#[Locked]` claim id; Confirm, Reject and Save take no arguments), not a kit table with row actions. | None. |
+| P84 | The "post on today's date" offer is cleared when a claim is opened, the panel closed or the tab changed, not when only the account changes. | Low. |
+| P85 | A blank or non-uuid account is refused by the screen with `RecordPayment`'s own key. | None. |
+| P86 | Each tab lists at most 200 claims, with "Showing the first 200 of N", and no pager. | Low. |
+| P87 | The refusal and the lookup's other-account warning share one red note, so a payment in another account appears twice. | Cosmetic. |
+| P88 | `SaveClaimAccounts` refuses a bad MPay account on `mpay_account\|fees.claim.account_invalid`; blank clears the setting. | None. |
+| P89 | After a confirm, Print receipt is a button the clerk clicks, not an automatic print. | Low: one click. |
+| P90 | The receipt-after-commit test reads the query log with `DB::transactionLevel()`. | Low. |
+| P91 | The receiving-accounts form is plain markup, so the panel's refusal is not repeated above Save accounts. | None. |
+| P92 | The Print receipt button is for the last confirm only. | None. |
+| P93 | The Reminders screen shows or hides its SMS-only parts from the channel chosen on the form. | Low. |
+| P94 | `SaveReminderSettings`'s channel argument is required, with no default, so no caller silently resets a school's channel. | None. |
+| P95 | The SMS template is still checked and saved while the channel is `app`, for a school that turns to SMS later. | Low. |
+| P96 | `ReminderOutcome::told()` (`sent`, `notified`) is the one list behind the 7-day minimum gap, across a channel change too. | Low. |
+| P97 | A failed app reminder names its guardian, as a failed SMS does, so the guardian CHECK needs no new branch. | None. |
+| P98 | The defaulters report still names the guardian to phone (a phone required). | Low: no guardian shown for a family with no phone. |
+| P99 | **Owner.** A clerk who is the child's other guardian may confirm or reject a claim the spouse sent; the own-claim rule covers only the sending guardian (P73). | Low: one family member can confirm the other's proof; it still posts through `RecordPayment` and is audited. |
+| P100 | `SendPaymentClaim::handle()` stays as the rule tests' seam, documented as having no production caller. | Low. |
+| P101 | The orphan `files` row from a concurrent same-id retry goes on the go-live hardening list. | None to money: one unused screenshot per such race. |
+| P102 | Screenshot links on the queue are signed at the click (a fresh 5-minute link), not at page render. | Low: where a new tab is blocked, the screenshot opens in the queue's tab. |
+| P103 | A throttle on the parent's claim POST (the journal-number date probe) goes on the go-live hardening list. | Low: a signed-in parent can probe numbers for their first-use day until then. |
+| P104 | **Owner** (Phase F owner item 3). No fee reminder for a child whose payment proof is waiting. | Low: false proof pauses reminders until it is rejected. |
+| P105 | **Owner** (owner item 2). The payment form warns when waiting proof holds the same number; rejecting proof whose number already stands on a payment for that child names that receipt, with no "send it again" (built further in P123 to P125). | Low; a real "already recorded" outcome on the web queue is still the owner's call. |
+| P106 | **Owner** (owner item 1). Only the wording changed: a parent whose own waiting proof holds the number is told to call accounts if one transfer paid for more than one child. **Limit: one proof cannot be split across siblings.** A transfer for two children is typed on the web form until the owner decides; splitting is a money task with its own review. | Medium for families paying siblings together: one call to accounts each time. |
+| P107 | **Owner** (owner item 5). Fail closed: when a payment has a line for a child who is not the caller's, `payment_amount` equals `amount`. | Low: the parent sees only their child's part of a shared payment. |
+| P108 | **Owner** (owner item 4). The month-close warning for proof still waiting in that month is not built: it decides what passes the close and needs its own review. | Low: proof dated in a month closed while it waits is posted in the next month. |
+| P109 | `ReminderSettings::days()` reads `Settings::list`, which already refuses a value that is not a list of strings. | None. |
+| P110 | `SendFeeReminders::due()` keeps its early return for an empty arrears list (not equivalent: without it bad stored days throw). | None. |
+| P111 | `ReminderSettings::sendHour()` is `(int) $this->sendAt()`. | None while the `HH:00` pattern holds. |
+| P112 | The `FeeEnrolmentLocks::students` call in `SendFeeReminders::remind` is marked ignored for mutation; it keeps the shared lock order. | A later change that drops it would not be caught by mutation. |
+| P113 | Two equivalent mutants written out: `ReminderRecipient::slot` returns an int, and `StudentsInArrears::outcomesIn` binds the enums. | Low. |
+| P114 | `RemindRollCall` reads through `TodayBoard::toRemind()`, so `can_remind` and the Action share one rule. | Low. |
+| P115 | `can_remind` also needs `overview.roll_call.remind`. | Low. |
+| P116 | A second tap with a new key is 409 `overview.nothing_to_remind`; a retry with the same key replays; `createOrFirst` on the day key means a race tells nobody twice. | Low. |
+| P117 | A taker with no recipient at send time keeps their reminder rows and gets no notice (see P146 for the count). | Low: near impossible, takers are active staff. |
+| P118 | The roll-call notice names the caller's staff name (else their login name), the section labels joined with ", ", the date as `D j M`. | Low: wording. |
+| P119 | On a closed day `roll_call` is empty, set in the controller. | None. |
+| P120 | **Owner** (Phase G Q8). `links.approvals` is always given, even to a caller without `approvals.view`; the web page refuses them. | Low. |
+| P121 | The approvals answer is a plain JSON response documented by `@response`. | None. |
+| P122 | Today and approvals are in the API description's group "Principal". | None. |
+| P123 | **Owner** (Q3). A rejection that found the payment already recorded stores it as `fee_payment_claims.recorded_payment_id` (migration `2027_01_20_000004`), set with the rejection. | Low: one nullable column; older rejections show as plain. |
+| P124 | **Owner** (Q3). The "already recorded" notice names the child's recorded amount and receipt and the clerk's reason, not the amount claimed. | Low: one line of wording. |
+| P125 | **Owner** (Q3). `already_recorded` exists only in the API; the stored status stays `rejected`, the web queue and audit unchanged; once the recorded payment is voided the claim reads as a plain `rejected`. | Low: one change in `ClaimResource`; app builders must treat `status` as open. |
+| P126 | During the rebase the intermediate commits kept main's API description; one commit (ef65c92e) regenerates it for the final tree. | Low: an intermediate commit shows an old API file. |
+| P127 | Until G3, the approvals summary listed Part 2's `leave.requests` queue (G3 then took it out). | Low. |
+| P128 | In `ProblemCodes`, `lang/en.json` and `MutationScope`, Part 2's entries come first. | None. |
+| P129 | **Owner** (Q4). `staff` in today is filled on every day, so on a day that is not a school day it lists real check-ins and office marks, and nobody as not marked. | Low: one line to empty it. |
+| P130 | `checked_in_at` is ISO 8601 UTC; `until` is a Y-m-d date. | Low. |
+| P131 | The G2 tests reuse Part 2's `StaffBoard` fixture. | None. |
+| P132 | App approve and reject carry Part 2's `throttle:leave.writes` (30 a minute a person) ahead of `idempotent`. | Low: a 429 past 30 decisions a minute. |
+| P133 | `approvals_waiting` is the other queues' total plus the waiting leave count, never Part 2's leave queue added twice (`ApprovalsWaiting` holds the rule once). | Low. |
+| P134 | **Owner** (Q5). A decider can open their own leave request by id in the app (not listed, cannot decide it). | Low: they see their own balance. |
+| P135 | Overview's times use `+00:00` offsets; Leave's staff app uses the `Z` form. | Low: the app reads both. |
+| P136 | The app's reject note was checked 3 to 500 characters with Overview's messages. Superseded by P147. | Low. |
+| P137 | `waitingCount()` is `count(waiting())`, a full view per waiting request. | Low. The count was then moved to Part 2's queue count (b1b6564a); the lists still build a full view per row (Phase G M6, go-live list). |
+| P138 | The leave routes name the permission as the text `'leave.request.decide'` (Overview may import only Leave's Contracts). | None: a rename fails a guard rail. |
+| P139 | The leave list is one page (`next_cursor: null`) as a plain JSON response; a single request is wrapped in `data`. | Low. |
+| P140 | **Owner** (Q1). The request id travels in the query (`id`) or the body (`request_id`), not the path, since two route guard rails need a typed model on every path parameter and Overview may not name Leave's model. | Medium: renaming 4 routes, the controller and test helpers before the app ships, if the owner wants a Leave-owned route with the id in the path. |
+| P141 | **Owner** (with P140). The single request's route is `GET overview/leave-requests/show?id=`. | Low: the app is not built yet. |
+| P142 | **Owner** (Q9). The note limit lives on Part 2's contract as `LeaveApprovals::NOTE_MAX`, pinned equal to Part 2's own limits; the only change to a Part 2 file. | Low: one line to move back. |
+| P143 | `show()` reads `id` from the query or the body. | None in practice. |
+| P144 | **Owner** (Q2). Today's `staff` is null unless the caller also holds `staff.attendance.view` (replaces P42's "never null"). | Low: a one-line revert if "see today" alone should show staff. |
+| P145 | A failed count of the leave queue answers 0; the feed's count runs only when the leave queue is not among the caller's queues. | Low. |
+| P146 | **Owner** (Q6, with Phase G M3). `takers` counts only the takers told; a section whose taker was not told still counts as reminded that day. | Low: in that rare race the principal is not prompted to remind again. |
+| P147 | **Owner** (Q7, settled by ruling). One rule for a leave reject reason in the app and on the web: not blank, at most 500 characters. | Low: a two-letter reason reaches the staff member. |
+| P148 | Equivalent code in TodayBoard and RemindRollCall was removed rather than marked ignored. | Low: one or two extra small queries; a missing label raises an error. |
+| P149 | The mutation scope takes `Overview\Actions` and `Overview\Queries` by namespace. | A little more run time. |
+| P150 | The leave list's `status` query parameter is documented as the enum `waiting`, `decided` (default `waiting`). | None. |
+| (no number) | Controller, G3: G3 got a per-task review although the plan said no, because it adds an app path that decides leave approvals (root CLAUDE.md rule 3). | One extra review. |
+| (no number) | Controller, Phase G: the serial run at 71e67f7a (4307 tests, green) counts as the pre-merge serial run; the fix wave and G4 are checked by the parallel run. | An order-dependent failure in a fix-wave test could reach `main`, caught at the next serial run. |
+| (no number) | **Owner** N1: the web payment form only warns for a journal number used into another account (P13), while a claim confirm refuses (P82). Should the web form refuse too? | Low. |
+| (no number) | **Owner** N2: a letters-and-digits reference (`FT77290415`) does not match a claim's digits-only number (P64). Go-live: check real mBoB and MPay reference formats. | Low. |
+| (no number) | **Owner** (re-issue fix on `main`, 0831114a and e5cf8d34): after a capped re-issue, should Nu. 7,000 (the re-issue's rule) or Nu. 9,000 (the Away list's rule) stay owed, and should the Away list offer months a re-issue already marked? Details in `reissue-bug-report.md`. | Medium: 9,000 could turn fees already paid into credit the family could ask back. |
+| (no number) | **Owner** (Phase F owner item 6): fee reminders now default to "in the app and by email" and are on, so from go-live every family in arrears gets an inbox notice and an email. Confirm, or start schools with reminders off. | Medium: unexpected notices to every family in arrears on the first run. |
 
 ### Minors list (filled during the build)
 
 | Phase | Minor | Fixed in |
 |---|---|---|
-| | | |
+| F | F4F5 review 1: `ClaimJournal::firstUse` read claims and payments at two snapshots; the claims query now runs first, pinned by a test | 26fbd388 |
+| F | F4F5 review 2: the journal-number date can be probed with no throttle | Go-live hardening list (P103) |
+| F | F4F5 review 3: the child's other guardian, as clerk, may confirm | Owner list (P99) |
+| F | F4F5 review 4: `SendPaymentClaim::handle()` has no production caller | Documented as the test seam (P100), 26fbd388 |
+| F | F4F5 review 5: a concurrent same-id retry leaves an orphan `files` row | Go-live hardening list (P101) |
+| F | F4F5 review 6: confirm-side test gaps (cash on hand refused, a real two-connection race, the ended-link own claim on reject) | 26fbd388 |
+| F | F4F5 review 7 and F5-m1: the rejection notice ran on when the reason had no full stop | 26fbd388 |
+| F | F4F5 review 8: claims listed by UUIDv7, not `sent_at` | Accepted under P67, no change |
+| F | F6 money re-review m1: P82's wording about the race | Wording corrected (P82 above) |
+| F | F6 money re-review m2: no test that another school's number is ignored | 26fbd388 |
+| F | F6 money re-review m3: the earliest-first order and the check under the lock were not pinned | 26fbd388 |
+| F | F6-m1: the 5-minute screenshot links expired on an open queue page | Signed at the click (P102), 26fbd388 |
+| F | Phase F review minor 1: a parent of one child saw a shared payment's whole amount | 5d9bd63e (P107) |
+| F | Phase F review minor 2: the month close does not warn of proof still waiting | Owner list (P108); needs its own review |
+| F | Phase F review minor 3: `ClaimJournal` and `SendPaymentClaim` not in the mutation scope | 4aebe755, mutants killed in 05b8f4a5 |
+| F | Phase F review minor 4: `ChildFees` and `ChildGuard` (the parent privacy rules) not mutated | 4aebe755, mutants killed in 05b8f4a5 |
+| F | Phase F review minor 5: the claim 409 did not document `first_used_on` | 5d9bd63e |
+| F | Phase F review minor 6: the queue's `open` and `openScreenshot` relied on `boot()` alone | 4aebe755 |
+| F | Phase F review minor 7: no test of the shared-receipt rule for an ended link | 4aebe755 |
+| F | Phase F review minor 8: no cap on waiting claims per child | Go-live hardening list |
+| F | Phase F review minor 9: the queue panel stayed open on a claim another clerk checked | 4aebe755 |
+| F | Phase F review minor 10: P50's order on the staff download route not pinned | 4aebe755 |
+| F | Phase F gates: the demo had no waiting claims | a14f4254 |
+| G | Phase F re-review m1: "already recorded" stated the claimed amount and dropped the clerk's reason | 1ef64cf7 (P123, P124) |
+| G | Phase F re-review m2: the app showed a bare "rejected" for proof already recorded | 1ef64cf7 (P125) |
+| G | G3 review minor 1: `waitingCount()` built a full view per waiting request | b1b6564a (the count reads Part 2's leave queue's one count query) |
+| G | G3 review minor 2: a non-string approve note was told "500 characters or fewer" | b1b6564a |
+| G | G3 review minor 3: uneven route names (`leave-request` beside `leave-requests`) | 71e67f7a (P141) |
+| G | G3 review minor 4: `over_balance` not tested over HTTP | b1b6564a |
+| G | G3 review minor 5: Overview's `NOTE_MAX` repeated Part 2's | 71e67f7a (P142) |
+| G | G3 review minor 6: the `OverviewApi` docblock mixed two fixtures' facts | b1b6564a |
+| G | Phase G review M1: the leave count's fallback re-ran a failed count | 6898120c (P145) |
+| G | Phase G review M2: no test summing a queue and waiting leave | 6898120c |
+| G | Phase G review M3: a reminder stays with the section when its taker changes that day | Owner list (Q6) |
+| G | Phase G review M4: no remind test with a taker on approved leave | 6898120c |
+| G | Phase G review M5: `takers` counted a taker who was not told | 6898120c (P146) |
+| G | Phase G review M6: the leave lists run several queries per request | Go-live list |
+| G | Phase G review M7: the leave list's `status` parameter was not an enum in the API description | 684a0b92 (P150) |
+| G | Phase G review M8: the app's reject reason needed 3 characters, the web only non-blank | 6898120c (P147) |
+| G | Phase G review M9: a void racing the rejection was not tested | 6898120c |
+| G | G4 API read: the leave-request routes' `school` parameter carried a leftover PHP note, and `show`'s `id` had no description | G4 docs commit |
+| G | Flake: `tests/Modules/Website/PeopleTest.php:152` read audit actions in no fixed order | bc3f0690 |

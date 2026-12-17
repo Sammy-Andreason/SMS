@@ -12967,7 +12967,7 @@
                 "operationId": "leaveRequests.index",
                 "parameters": [
                     {
-                        "description": "bound by the route (the tenant middleware has already made it current)",
+                        "description": "The school slug",
                         "in": "path",
                         "name": "school",
                         "required": true,
@@ -13343,7 +13343,7 @@
                 "operationId": "leaveRequests.approve",
                 "parameters": [
                     {
-                        "description": "bound by the route (the tenant middleware has already made it current)",
+                        "description": "The school slug",
                         "in": "path",
                         "name": "school",
                         "required": true,
@@ -13868,7 +13868,7 @@
                 "operationId": "leaveRequests.reject",
                 "parameters": [
                     {
-                        "description": "bound by the route (the tenant middleware has already made it current)",
+                        "description": "The school slug",
                         "in": "path",
                         "name": "school",
                         "required": true,
@@ -14390,7 +14390,7 @@
                 "operationId": "leaveRequests.show",
                 "parameters": [
                     {
-                        "description": "bound by the route (the tenant middleware has already made it current)",
+                        "description": "The school slug",
                         "in": "path",
                         "name": "school",
                         "required": true,
@@ -14399,6 +14399,7 @@
                         }
                     },
                     {
+                        "description": "The request's `id`, as the lists give it.",
                         "in": "query",
                         "name": "id",
                         "required": true,

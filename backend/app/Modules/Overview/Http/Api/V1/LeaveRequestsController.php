@@ -35,8 +35,6 @@ final class LeaveRequestsController
      * `status=decided`: the last 50 approved or rejected, the newest decision first. Each with the leave type's balance
      * and who else is on leave on its days. One page: `meta.next_cursor` is always null.
      *
-     * @param  School  $school  bound by the route (the tenant middleware has already made it current)
-     *
      * @response array{data: list<array{id: string, staff_id: string, staff_name: string, position: string|null, leave_type: string, first_day: string, last_day: string, half_day: bool, days: string, reason: string, asked_at: string, status: 'waiting'|'approved'|'rejected'|'cancelled', decided_by: string|null, decided_at: string|null, decision_note: string|null, balance: array{entitled: string, used: string, waiting: string, left_if_approved: string}, also_on_leave: list<string>}>, meta: array{next_cursor: null}}
      */
     #[QueryParameter('status', '`waiting` (the default) or `decided`.', type: "'waiting'|'decided'", default: 'waiting')]
@@ -56,12 +54,11 @@ final class LeaveRequestsController
      *
      * One request of this school, by its `id`, with the leave type's balance and who else is on leave on its days.
      *
-     * @param  School  $school  bound by the route (the tenant middleware has already made it current)
-     *
      * @response array{data: array{id: string, staff_id: string, staff_name: string, position: string|null, leave_type: string, first_day: string, last_day: string, half_day: bool, days: string, reason: string, asked_at: string, status: 'waiting'|'approved'|'rejected'|'cancelled', decided_by: string|null, decided_at: string|null, decision_note: string|null, balance: array{entitled: string, used: string, waiting: string, left_if_approved: string}, also_on_leave: list<string>}}
      *
      * @throws Problem 404 resource.not_found
      */
+    #[QueryParameter('id', 'The request\'s `id`, as the lists give it.', required: true)]
     public function show(School $school, Request $http, LeaveRequestFeed $feed): LeaveRequestResource
     {
         // The request's id.
@@ -76,8 +73,6 @@ final class LeaveRequestsController
      * Only while it waits, never my own, and only within the staff member's balance. Its days are taken from the
      * balance; a request covering today marks today as leave unless they are already present; the staff member is
      * told. `request_id` names it; optional `note` (at most 500 characters). Needs an `Idempotency-Key`.
-     *
-     * @param  School  $school  bound by the route (the tenant middleware has already made it current)
      *
      * @response array{data: array{id: string, staff_id: string, staff_name: string, position: string|null, leave_type: string, first_day: string, last_day: string, half_day: bool, days: string, reason: string, asked_at: string, status: 'waiting'|'approved'|'rejected'|'cancelled', decided_by: string|null, decided_at: string|null, decision_note: string|null, balance: array{entitled: string, used: string, waiting: string, left_if_approved: string}, also_on_leave: list<string>}}
      *
@@ -101,8 +96,6 @@ final class LeaveRequestsController
      *
      * Only while it waits, never my own. The balance is unchanged; the staff member is told, with the reason. `note`
      * is required: the reason, not blank, at most 500 characters (the web's rule). `request_id` names it. Needs an `Idempotency-Key`.
-     *
-     * @param  School  $school  bound by the route (the tenant middleware has already made it current)
      *
      * @response array{data: array{id: string, staff_id: string, staff_name: string, position: string|null, leave_type: string, first_day: string, last_day: string, half_day: bool, days: string, reason: string, asked_at: string, status: 'waiting'|'approved'|'rejected'|'cancelled', decided_by: string|null, decided_at: string|null, decision_note: string|null, balance: array{entitled: string, used: string, waiting: string, left_if_approved: string}, also_on_leave: list<string>}}
      *
