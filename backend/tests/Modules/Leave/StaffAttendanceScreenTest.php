@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Modules\Leave\Contracts\StaffToday;
+use App\Modules\Leave\Livewire\Balances\Index as LeaveBalances;
+use App\Modules\Leave\Livewire\Balances\Staff as LeaveStaffBalances;
 use App\Modules\Leave\Livewire\StaffAttendance\Index;
 use App\Modules\Leave\Models\StaffAttendanceDay;
 use App\Modules\Leave\StaffDayStatus;
@@ -240,4 +242,15 @@ it('shows support who is on leave and until when, never the kind of leave (owner
     app()->forgetInstance(AccessContext::class);
     expect(AccessContext::current())->toBeNull()
         ->and($row()->leaveTypeName)->toBe('Casual leave');
+});
+
+it('keeps the leave balances, which tell the kind of leave each person took, from support (D38 fix round)', function (): void {
+    $board = StaffBoard::school();
+    $school = $board->leave->school;
+    ActsInSchool::asSupport($school);
+
+    Livewire::test(LeaveBalances::class)->assertForbidden();
+    Livewire::test(LeaveStaffBalances::class, ['staff' => $board->leave->karmaStaff])->assertForbidden();
+    expect(AccessContext::current()?->can('leave.balance.view_all'))->toBeFalse()
+        ->and(AccessContext::current()?->can('staff.attendance.view'))->toBeTrue();
 });

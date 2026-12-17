@@ -40,7 +40,9 @@ return [
         'accountant' => [P::CHECK_IN, P::REQUEST_CREATE],
         'facilitator' => [P::CHECK_IN, P::REQUEST_CREATE],
         'librarian' => [P::CHECK_IN, P::REQUEST_CREATE],
-        'support' => [P::ATTENDANCE_VIEW, P::TYPES_MANAGE, P::BALANCE_VIEW_ALL],
+        // Not the balances (owner decision D38, fix round): a balance per type tells who took maternity or medical
+        // leave, as the board's leave type would. So support has no balance screens, and no Grant now on them.
+        'support' => [P::ATTENDANCE_VIEW, P::TYPES_MANAGE],
     ],
     'nav' => [
         // The leave requests waiting for a decision, and those decided (L5).
