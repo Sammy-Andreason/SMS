@@ -4971,6 +4971,8 @@
     "fees.claims.confirmed": "Confirmed. Receipt :receipt.",
     "fees.claims.print_receipt": "Print receipt",
     "fees.claims.rejected": "Rejected. The parent is told why.",
+    "fees.claims.already_recorded": "Already recorded",
+    "fees.claims.already_recorded_saved": "Already recorded on receipt :receipt. The parent is told it is in.",
     "fees.claims.accounts.title": "Receiving accounts",
     "fees.claims.accounts.hint": "The bank account each kind of payment is usually paid into. Confirm offers it first; you can still choose another.",
     "fees.claims.accounts.mbob": "mBoB payments are paid into",

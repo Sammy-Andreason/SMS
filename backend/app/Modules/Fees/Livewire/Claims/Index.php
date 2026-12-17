@@ -50,7 +50,8 @@ use Livewire\Component;
  * ConfirmPaymentClaim; a refusal shows above the panel's buttons; after a closed-month refusal "Post on today's date
  * instead" is offered for that claim, as on the payment form. A confirm stores the receipt once it has committed
  * (RenderReceipt) and says "Confirmed. Receipt ...", with Print receipt. Confirmed and Not matched list what was
- * checked, newest first, with the receipt or the reason. The receiving accounts are set here by holders of
+ * checked, newest first, with the receipt or the reason; proof found already recorded (P123) shows "Already
+ * recorded" with that payment's receipt while it stands, not as rejected (owner decision D5a). The receiving accounts are set here by holders of
  * fees.setup.manage (SaveClaimAccounts).
  */
 #[Layout('ui::layouts.school')]
@@ -184,7 +185,9 @@ class Index extends Component
 
         if ($this->attempt(fn () => app(RejectPaymentClaim::class)->handle($claim, $this->reason))) {
             $this->closeAndForgetReceipt();
-            $this->showSaved(__('fees.claims.rejected'));
+            // Found already recorded (P123): said so, with its receipt, not "rejected" (owner decision D5a).
+            $recorded = $claim->refresh()->alreadyRecordedAs();
+            $this->showSaved($recorded === null ? __('fees.claims.rejected') : __('fees.claims.already_recorded_saved', ['receipt' => $recorded->receipt_no]));
 
             return;
         }
@@ -271,12 +274,13 @@ class Index extends Component
     }
 
     /**
-     * @return array{id: string, child: string, section: string, admissionNo: string, owes: string, amount: string, method: string, journal: string, paidOn: string, sentBy: string, sentAt: string, note: string|null, receipt: array{no: string, url: string}|null, reason: string|null, checkedAt: string|null}
+     * @return array{id: string, child: string, section: string, admissionNo: string, owes: string, amount: string, method: string, journal: string, paidOn: string, sentBy: string, sentAt: string, note: string|null, receipt: array{no: string, url: string}|null, recorded: array{no: string, url: string}|null, reason: string|null, checkedAt: string|null}
      */
     private function row(FeePaymentClaim $claim, Money $owes): array
     {
         $clock = app(SchoolClock::class);
         $section = $claim->student->currentEnrolment?->currentPlacement?->section;
+        $recorded = $claim->alreadyRecordedAs();
 
         return [
             'id' => $claim->id,
@@ -292,6 +296,7 @@ class Index extends Component
             'sentAt' => $clock->local($claim->sent_at)->format('j M Y, H:i'),
             'note' => $claim->note,
             'receipt' => $claim->payment === null ? null : ['no' => $claim->payment->receipt_no, 'url' => ReceiptLinks::page($claim->payment)],
+            'recorded' => $recorded === null ? null : ['no' => $recorded->receipt_no, 'url' => ReceiptLinks::page($recorded)],
             'reason' => $claim->reject_reason,
             'checkedAt' => $claim->checked_at === null ? null : $clock->local($claim->checked_at)->format('j M Y, H:i'),
         ];

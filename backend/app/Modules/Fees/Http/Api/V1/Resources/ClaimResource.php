@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Http\Api\V1\Resources;
 
-use App\Modules\Fees\ClaimStatus;
 use App\Modules\Fees\Models\FeePaymentClaim;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -30,8 +29,7 @@ final class ClaimResource extends JsonResource
         // A claim rejected as already recorded names that payment while it stands (P123, P125): it has a line for
         // this child (RejectPaymentClaim found it so, and a payment's lines never change), so it is in the child's
         // payments list already. Once voided, the claim reads as a plain rejection.
-        $recorded = $claim->status === ClaimStatus::Rejected && $claim->recordedPayment?->voided_at === null
-            ? $claim->recordedPayment : null;
+        $recorded = $claim->alreadyRecordedAs();
         $payment = $claim->payment ?? $recorded;
 
         return [

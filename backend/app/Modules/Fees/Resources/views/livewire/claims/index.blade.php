@@ -110,7 +110,16 @@
                                     <span class="block text-muted">{{ $row['checkedAt'] }}</span>
                                 </td>
                             @elseif ($tab === 'rejected')
-                                <td>{{ $row['reason'] }} <span class="block text-muted">{{ $row['checkedAt'] }}</span></td>
+                                <td>
+                                    @if ($row['recorded'] !== null)
+                                        <span class="ui-pill ui-pill-good">{{ __('fees.claims.already_recorded') }}</span>
+                                        <a href="{{ $row['recorded']['url'] }}" class="font-semibold text-accent hover:underline">{{ $row['recorded']['no'] }}</a>
+                                        <span class="block">{{ $row['reason'] }}</span>
+                                    @else
+                                        {{ $row['reason'] }}
+                                    @endif
+                                    <span class="block text-muted">{{ $row['checkedAt'] }}</span>
+                                </td>
                             @else
                                 <td class="text-right whitespace-nowrap">
                                     <button type="button" class="ui-btn ui-btn-sm" wire:click="open('{{ $row['id'] }}')">{{ __('fees.claims.open') }}</button>
