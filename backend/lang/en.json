@@ -2314,7 +2314,7 @@
     "fees.reminders.form_title": "Reminder settings",
     "fees.reminders.form_intro": "Each reminder step is a number of days after the student's oldest overdue due date; after the last step, a reminder goes again every so many days while fees stay overdue. A family is never sent two reminders within 7 days, and students waiting to be settled as leavers get none.",
     "fees.reminders.enabled": "Send overdue reminders",
-    "fees.reminders.enabled_hint": "Off: no reminder is sent.",
+    "fees.reminders.enabled_hint": "Off until you switch it on. Check the arrears list first: once on, every family in arrears is reminded on the next run.",
     "fees.reminders.days": "Reminder days",
     "fees.reminders.days_hint": "Days after the due date, smallest first, separated by commas: 3, 10, 20. Up to 10.",
     "fees.reminders.repeat_days": "Then every (days)",

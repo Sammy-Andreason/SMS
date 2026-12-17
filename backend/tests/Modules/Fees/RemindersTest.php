@@ -94,10 +94,14 @@ function rmSchool(): array
     return ['school' => $school, 'section' => $section, 'pema' => $pema];
 }
 
-/** The school sends its reminders by SMS (`fees.reminders.channel`, P24): these tests are of the SMS path. */
+/**
+ * The school sends its reminders by SMS (`fees.reminders.channel`, P24): these tests are of the SMS path. Reminders
+ * start off (owner decision D2), so they are switched on too.
+ */
 function rmBySms(): void
 {
     SchoolSetting::factory()->create(['key' => 'fees.reminders.channel', 'value' => 'sms']);
+    SchoolSetting::factory()->create(['key' => 'fees.reminders.enabled', 'value' => true]);
 }
 
 /** A guardian in $role's slot of $enrolment's student, on $phone (null: none). */

@@ -25,6 +25,7 @@ use App\Platform\Notifications\Models\DeviceToken;
 use App\Platform\Notifications\Models\InboxNotification;
 use App\Platform\Notifications\Models\NotificationDelivery;
 use App\Platform\Notifications\SmsUsage;
+use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Tenancy\SchoolClock;
@@ -60,14 +61,19 @@ afterEach(function (): void {
 
 /**
  * FeePayments::school() (fees from March 2026, Nu. 14,000 a month, the accountant signed in) with Pema Dorji's March
- * tuition charged (due 10 March 2026), and a cap of 100 SMS a month. No guardian yet.
+ * tuition charged (due 10 March 2026), and a cap of 100 SMS a month, reminders switched on (unless $on is false). No
+ * guardian yet.
  *
  * @return array{school: School, section: Section, pema: Enrolment}
  */
-function appRmSchool(): array
+function appRmSchool(bool $on = true): array
 {
     ['school' => $school, 'section' => $section, 'pema' => $pema] = FeePayments::school();
     $school->forceFill(['sms_monthly_cap' => 100])->save();
+    // Reminders start off (owner decision D2): accounts switched them on, unless $on is false.
+    if ($on) {
+        SchoolSetting::factory()->create(['key' => 'fees.reminders.enabled', 'value' => true]);
+    }
 
     return ['school' => $school, 'section' => $section, 'pema' => $pema];
 }
@@ -115,6 +121,22 @@ function appRmSettings(string $days, string $channel = 'app'): void
 {
     app(SaveReminderSettings::class)->handle(true, $days, 30, '10:00', ReminderText::DEFAULT, $channel);
 }
+
+it('starts every school with reminders off until accounts switch them on (owner decision D2)', function (): void {
+    ['pema' => $pema] = appRmSchool(on: false);
+    appRmGuardian($pema, 'Deki Dorji', email: 'deki@example.com', app: true);
+
+    // Pema is overdue, yet nobody is told: the setting's default is off.
+    expect(app(Settings::class)->bool('fees.reminders.enabled'))->toBeFalse()
+        ->and(appRmRun('2026-03-13'))->toMatchArray(['enabled' => false, 'notified' => 0])
+        ->and(appRmRows())->toBe([])
+        ->and(InboxNotification::query()->count())->toBe(0);
+    Livewire::test(Reminders::class)->assertSet('enabled', false);
+
+    // Accounts switch them on: the next run reminds her.
+    appRmSettings('3, 10, 20');
+    expect(appRmRun('2026-03-14'))->toMatchArray(['enabled' => true, 'notified' => 1]);
+});
 
 it('sends an overdue reminder to the chosen guardian in the inbox, by push and by email, with no SMS gateway', function (): void {
     ['pema' => $pema] = appRmSchool();

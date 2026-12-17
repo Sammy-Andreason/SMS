@@ -59,6 +59,8 @@ function rsSchool(): array
     FeeDues::generate($karma, '2026-04-01');
     // The SMS path (`fees.reminders.channel`, P24): AppRemindersTest has the app's.
     SchoolSetting::factory()->create(['key' => 'fees.reminders.channel', 'value' => 'sms']);
+    // Reminders start off (owner decision D2): accounts switched them on.
+    SchoolSetting::factory()->create(['key' => 'fees.reminders.enabled', 'value' => true]);
     Carbon::setTestNow(CarbonImmutable::parse('2026-03-13 10:30', 'Asia/Thimphu')->utc());
     app()->forgetInstance(SmsUsage::class);
 
