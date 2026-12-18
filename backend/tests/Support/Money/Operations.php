@@ -766,8 +766,9 @@ final class Operations
     }
 
     /**
-     * One of the run's deposit releases not yet rejected or void, voided (pilot plan B2.5, R37): one not paid by the
-     * accountant, a paid one by the principal (any day). One waiting posts nothing; one approved or paid has P20 and P21
+     * One of the run's deposit releases not yet rejected or void, voided (pilot plan B2.5, R37): a waiting one by the
+     * accountant, an approved or paid one by the accountant where the same-day rule lets her and by the principal
+     * otherwise (any day). One waiting posts nothing; one approved or paid has P20 and P21
      * reversed (`refund_voided`, `kept_voided`) and its payment from the deposit voided (P22 and each P8 reversed, its
      * allocations released), recorded by depositReleaseVoided(). Voided already (a replay), a fee refund holding part of
      * its payment (R120), and today's month closed when a reversal's own month is closed too, are valid refusals.
@@ -783,10 +784,14 @@ final class Operations
 
         return new Step('void a deposit release', "void deposit release {$releaseId}", function () use ($run, $releaseId): void {
             $release = FeeDepositRelease::query()->findOrFail($releaseId);
-            // A waiting release is the accountant's to withdraw; an approved or paid one the principal's, on any day
-            // (B2.5 review F1: the accountant only on the day it was decided or paid). A replay finds it void and is
-            // refused as voided already before any permission is asked (ruling C-9), whoever retries it.
-            $release->status === DepositReleaseStatus::Requested ? $run->signInAccountant() : $run->signInPrincipal();
+            // The accountant wherever the same-day rule lets her (a waiting release; an approved one on the day it was
+            // decided; a paid one when it was also marked paid that day: C-8, C-15), so her path runs too (final review
+            // A, m27); the principal otherwise, on any day. A replay finds it void and is refused as voided already
+            // before any permission is asked (ruling C-9), whoever retries it. No draw is taken here.
+            $run->signInAccountant();
+            if (! app(VoidDepositRelease::class)->allows($release)) {
+                $run->signInPrincipal();
+            }
             $status = $release->status;
             $payment = $release->fee_payment_id === null ? null : FeePayment::query()->findOrFail($release->fee_payment_id);
             $before = $payment === null || $payment->voided_at !== null ? null : $run->beforeVoid($payment);
