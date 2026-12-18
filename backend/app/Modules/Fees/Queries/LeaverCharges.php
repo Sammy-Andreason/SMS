@@ -11,15 +11,18 @@ use App\Modules\Fees\Calculation\LeaverCancellation;
 use App\Modules\Fees\Calculation\LeaverSettlement;
 use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\FeeBasis;
+use App\Modules\Fees\LeaverChargedThrough;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
+use App\Platform\Settings\Settings;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Collection;
+use LogicException;
 
 /**
  * A leaver's charges and a returning student's months (design 4.3, O13, O14), the one statement of each for the
@@ -27,8 +30,12 @@ use Illuminate\Support\Collection;
  *
  * - toSettle(): what a settlement reads of an enrolment that left: its plan charges and its ad hoc charges with a
  *   cover (C9 M5), from the schedule or by hand (never a module's charge nor the opening balance; never a once charge,
- *   D21), covering a month after the month it left, with no request waiting (that one waits for the principal);
- * - plan(): the settlement as read now, for the worklist (SettleLeaver works it out again under its locks);
+ *   D21), covering a month after the month it is charged through, with no request waiting (that one waits for the
+ *   principal);
+ * - chargedThrough(), halfYears(): the day a leaver is charged through, the month they left in or the half-year
+ *   (pilot plan F3.1, `fees.leaver.charged_through`), and the year's half-years it reads (R35);
+ * - plan(): the settlement as read now, for the worklist (SettleLeaver works it out again under its locks), from the
+ *   charged-through day as SettleLeaver takes it;
  * - reissuable(): the settlement's cancellations in force (`leaving_from` set, review I3) on an enrolment's charges
  *   that reach the month of return or later (to `leaving_to`, or to the charge's last month): what a re-issue reverses;
  *   a re-issue's own cancellation of the months away ends before the return, so it is never offered again;
@@ -45,12 +52,44 @@ use Illuminate\Support\Collection;
  */
 final class LeaverCharges
 {
-    /** @return Builder<FeeCharge> */
-    public static function toSettle(Enrolment $enrolment): Builder
+    /**
+     * $enrolment's charges a settlement reads: those covering a month after the month it is charged through
+     * ($through, or chargedThrough() when not given; pilot plan F3.1).
+     *
+     * @return Builder<FeeCharge>
+     */
+    public static function toSettle(Enrolment $enrolment, ?CarbonImmutable $through = null): Builder
     {
-        $after = CarbonImmutable::parse((string) $enrolment->left_on?->toDateString())->startOfMonth()->addMonth();
+        $through ??= self::chargedThrough($enrolment) ?? CarbonImmutable::parse((string) $enrolment->left_on?->toDateString());
+        $after = $through->startOfMonth()->addMonth();
 
         return self::settleable($enrolment)->where('covers_to', '>=', $after->toDateString());
+    }
+
+    /**
+     * The day $enrolment's student is charged through (pilot plan F3.1): LeaverSettlement::chargedThrough() of its
+     * leaving day under the school's `fees.leaver.charged_through`, with its year's half-years; null while it has no
+     * leaving day. The setting and the periods are read once; under the month rule the periods are not read.
+     */
+    public static function chargedThrough(Enrolment $enrolment): ?CarbonImmutable
+    {
+        if ($enrolment->left_on === null) {
+            return null;
+        }
+        $rule = LeaverChargedThrough::from(app(Settings::class)->string(LeaverChargedThrough::SETTING));
+
+        return LeaverSettlement::chargedThrough(CarbonImmutable::parse($enrolment->left_on->toDateString()), $rule,
+            $rule === LeaverChargedThrough::HalfYear ? self::halfYears($enrolment->academic_year_id) : []);
+    }
+
+    /**
+     * The half-years of the academic year $academicYearId: its half-yearly calendar rows as periods (R35).
+     *
+     * @return list<array{from: CarbonImmutable, to: CarbonImmutable}>
+     */
+    public static function halfYears(string $academicYearId): array
+    {
+        return LeaverSettlement::halfYears(DuesContext::calendarRows($academicYearId, lock: false));
     }
 
     /**
@@ -76,12 +115,13 @@ final class LeaverCharges
         if ($enrolment->left_on === null) {
             return [];
         }
+        $through = self::chargedThrough($enrolment) ?? throw new LogicException('A leaving day gives a charged-through day.');
         $facts = [];
-        foreach (self::toSettle($enrolment)->get() as $charge) {
+        foreach (self::toSettle($enrolment, $through)->get() as $charge) {
             $facts[$charge->id] = ChargeFactsReader::facts($charge);
         }
 
-        return LeaverSettlement::for(CarbonImmutable::parse($enrolment->left_on->toDateString()), $facts);
+        return LeaverSettlement::for($through, $facts);
     }
 
     /**

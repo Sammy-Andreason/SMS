@@ -126,6 +126,9 @@ const MONEY_REQUIRED_COUNTS = [
     'plan discounts given' => 'plan discount given for paying in time',
     // Pilot plan F2.3: a plan discount taken back by a void, a release, a cancellation or a write-off (P23 reversed).
     'plan discounts taken back' => 'plan discount taken back',
+    // Pilot plan F3.1: a leaver settled under the half-year rule, and one who keeps a plan discount through it (R198).
+    'leavers settled under the half-year rule' => 'leaver settled under the half-year rule',
+    'plan discounts kept by a half-year leaver' => 'half-year leaver keeping a plan discount',
 ];
 
 /**
@@ -245,7 +248,13 @@ function moneySeeds(): array
     // seeds of the 180 (the odd ones give no discount) checked again, all keep the books right, the cover unchanged.
     // No seed gave a discount after a void or release, or moved in-time money back for one (PlanDiscountLostTest
     // covers both).
-    return ['seed 16' => [16, 160], 'seed 108' => [108, 160], 'seed 131' => [131, 160], 'seed 141' => [141, 160], 'seed 143' => [143, 160], 'seed 156' => [156, 160]];
+    // Pilot plan F3.1: a seed a multiple of six charges leavers through the half-year (only 108 and 156 of the six
+    // move), and every settlement is checked never to cancel, ask or take back anything on a charge with a plan
+    // discount in force and no concession (R198). The 30 multiples of six from 6 to 180 at 160 steps all keep the books
+    // right; a half-year settlement that cancelled something is reached by 12, 48 and 156, a half-year leaver keeping
+    // a discount by 6, 12, 66, 84, 138 and 174. The six still do every operation and count; 12 is added for the two new
+    // counts.
+    return ['seed 12' => [12, 160], 'seed 16' => [16, 160], 'seed 108' => [108, 160], 'seed 131' => [131, 160], 'seed 141' => [141, 160], 'seed 143' => [143, 160], 'seed 156' => [156, 160]];
 }
 
 /**

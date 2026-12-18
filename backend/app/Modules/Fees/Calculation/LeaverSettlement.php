@@ -7,7 +7,10 @@ namespace App\Modules\Fees\Calculation;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\Calculation\Input\ChargeFacts;
 use App\Modules\Fees\Calculation\Input\InForceAdjustment;
+use App\Modules\Fees\Calculation\Input\InstalmentFacts;
 use App\Modules\Fees\CancellationStepKind;
+use App\Modules\Fees\FeePlan;
+use App\Modules\Fees\LeaverChargedThrough;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
 
@@ -52,6 +55,48 @@ use Carbon\CarbonImmutable;
  */
 final class LeaverSettlement
 {
+    /**
+     * The day a leaver is charged through (pilot plan F3.1, R35): under the month rule the leaving day itself (D22:
+     * the month it falls in is charged); under the half-year rule the last day of the half-year that holds it (its
+     * first and last day included), or the leaving day itself when none holds it. What bounds money for a leaver is
+     * this day's month; the day the student left stays on record (the settlement's mark).
+     *
+     * @param  list<array{from: CarbonImmutable, to: CarbonImmutable}>  $halfYears
+     */
+    public static function chargedThrough(CarbonImmutable $leftOn, LeaverChargedThrough $rule, array $halfYears): CarbonImmutable
+    {
+        $leftOn = CalendarDay::of($leftOn);
+        if ($rule === LeaverChargedThrough::HalfYear) {
+            foreach ($halfYears as $period) {
+                $to = CalendarDay::of($period['to']);
+                if (! $leftOn->lessThan(CalendarDay::of($period['from'])) && ! $leftOn->greaterThan($to)) {
+                    return $to;
+                }
+            }
+        }
+
+        return $leftOn;
+    }
+
+    /**
+     * The half-years of a year (R35): its half-yearly calendar rows, each from the first day of its first month to
+     * the last day of its last (chargedThrough() reads them as calendar days), in the calendar's order.
+     *
+     * @param  list<InstalmentFacts>  $calendar
+     * @return list<array{from: CarbonImmutable, to: CarbonImmutable}>
+     */
+    public static function halfYears(array $calendar): array
+    {
+        $periods = [];
+        foreach ($calendar as $row) {
+            if ($row->plan === FeePlan::HalfYearly) {
+                $periods[] = ['from' => $row->coversFrom->startOfMonth(), 'to' => $row->coversTo->endOfMonth()];
+            }
+        }
+
+        return $periods;
+    }
+
     /**
      * @param  array<array-key, ChargeFacts>  $charges  by charge id (a numeric id is an integer key)
      * @return list<LeaverCancellation>

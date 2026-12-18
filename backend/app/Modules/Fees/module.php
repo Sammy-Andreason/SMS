@@ -9,6 +9,7 @@ use App\Modules\Fees\Approvals\RefundsQueue;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\FeesServiceProvider;
+use App\Modules\Fees\LeaverChargedThrough;
 use App\Modules\Fees\Reports\CollectionsByPeriod;
 use App\Modules\Fees\Reports\ConcessionsRefundsWriteOffs;
 use App\Modules\Fees\Reports\DailyCollection;
@@ -129,6 +130,9 @@ return [
         // D3: the calendar month the instalments after it are issued in (12: January and February with December);
         // null, the default, bills each instalment in its own month (CreateFeeCalendar, C3). One value for the school.
         'fees.calendar.last_issue_month' => ['type' => 'int', 'default' => null, 'nullable' => true, 'rules' => ['integer', 'between:1,12'], 'permission' => 'fees.setup.manage'],
+        // Pilot plan F3.1 (spec 7, R34, R35): a leaver is charged through the month they leave (D22), or through the
+        // half-year they leave in. Saved on the Calendar screen.
+        LeaverChargedThrough::SETTING => ['type' => 'string', 'default' => LeaverChargedThrough::Month->value, 'rules' => ['required', 'in:'.implode(',', array_column(LeaverChargedThrough::cases(), 'value'))], 'permission' => 'fees.setup.manage'],
         // D2: calculated amounts round half-up to the ngultrum.
         'fees.rounding' => ['type' => 'string', 'default' => RoundingMode::HalfUpNgultrum->value, 'rules' => ['in:'.implode(',', array_column(RoundingMode::cases(), 'value'))], 'permission' => 'fees.setup.manage'],
         // D28: document numbers, gapless per financial year; the receipt and refund formats are the money settings'

@@ -10,6 +10,7 @@ use App\Modules\Fees\Actions\RecreateFeeCalendar;
 use App\Modules\Fees\Actions\SaveInstalment;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\FeesPermission;
+use App\Modules\Fees\LeaverChargedThrough;
 use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\Fees\Support\CalendarPlans;
 use App\Modules\Fees\Support\CalendarUse;
@@ -19,6 +20,7 @@ use App\Modules\Fees\Support\MonthLabels;
 use App\Modules\School\Models\AcademicYear;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
+use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\Settings;
 use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
@@ -41,7 +43,8 @@ use Livewire\Component;
  * each row's issue and due dates editable (SaveInstalment, the public save()) until a charge uses it, and
  * "Recreate" from the template and the choice (RecreateFeeCalendar, confirmed) while no row is used, and for a plan
  * with no rows in the year (one made before quarterly existed), "Add the plan to this year" (AddPlanToCalendar,
- * confirmed; pilot plan F1.2), used or not.
+ * confirmed; pilot plan F1.2), used or not. Below, whatever the year, the school's leaver rule (pilot plan F3.1:
+ * `fees.leaver.charged_through`, the month they leave or the half-year they leave in), saved with SaveSetting.
  * fees.setup.manage, re-checked on every write.
  */
 #[Layout('ui::layouts.school')]
@@ -50,7 +53,7 @@ class Calendar extends Component
     use AsksToConfirm, HandlesFieldErrors, RequiresPermission;
 
     /** Action fields shown under another name here. */
-    private const array FIELDS = ['issue_on' => 'issueOn', 'due_on' => 'dueOn', DefaultCalendar::LAST_ISSUE_MONTH => 'lastIssueMonth'];
+    private const array FIELDS = ['issue_on' => 'issueOn', 'due_on' => 'dueOn', DefaultCalendar::LAST_ISSUE_MONTH => 'lastIssueMonth', LeaverChargedThrough::SETTING => 'leaverChargedThrough'];
 
     /** The year shown: URL state, checked against the school's own years. */
     #[Url]
@@ -67,10 +70,24 @@ class Calendar extends Component
 
     public string $dueOn = '';
 
+    /** How far a student who leaves is charged (`fees.leaver.charged_through`, pilot plan F3.1): the school's, every year. */
+    public string $leaverChargedThrough = '';
+
     public function mount(): void
     {
         $this->requirePermission(FeesPermission::SETUP);
         $this->load();
+        $this->leaverChargedThrough = app(Settings::class)->string(LeaverChargedThrough::SETTING);
+    }
+
+    /** Saves the leaver rule (SaveSetting checks the value and fees.setup.manage). */
+    public function saveLeaverRule(): void
+    {
+        $this->requirePermission(FeesPermission::SETUP);
+
+        if ($this->attempt(fn () => app(SaveSetting::class)->handle(LeaverChargedThrough::SETTING, $this->leaverChargedThrough), fields: self::FIELDS)) {
+            $this->showSaved(__('fees.calendar.leaver.saved'));
+        }
     }
 
     public function updatedYear(): void
@@ -207,6 +224,7 @@ class Calendar extends Component
             'preview' => $preview,
             'choices' => $year === null ? [] : self::choices($year),
             'endsOn' => $year?->ends_on->translatedFormat('j F Y'),
+            'leaverChoices' => Options::fromEnum(LeaverChargedThrough::class, 'fees.calendar.leaver.'),
         ])->title(__('fees.calendar.title'));
     }
 

@@ -64,6 +64,7 @@ use App\Modules\Fees\ConcessionMethod;
 use App\Modules\Fees\ConcessionStatus;
 use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\FeePlan;
+use App\Modules\Fees\LeaverChargedThrough;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
@@ -1146,7 +1147,8 @@ final class Operations
     /**
      * One of the run's students still in the school leaves (SaveStudent), their dues first generated to today (P1, as
      * the generate operation does), on a day in the first half of the time from the start of their current placement to
-     * the end of last month: dues stop at the leaving month; the leave itself posts nothing. None while every one has left.
+     * the end of last month: dues stop at the leaving month (or, on a seed charging leavers through the half-year, pilot
+     * plan F3.1, at its end); the leave itself posts nothing. None while every one has left.
      */
     private static function leave(MoneyProperty $run): ?Step
     {
@@ -1199,13 +1201,28 @@ final class Operations
 
         return new Step('settle a leaver', "settle the leaver {$enrolment->student_id}", function () use ($run, $enrolment): void {
             $before = self::inForceOf($enrolment);
+            // A charge with a plan discount in force and no concession is paid in time less the discount, which is less
+            // than any month's share, so nothing on it is owed and no month of it can go without releasing money paid: a
+            // settlement never cancels, asks or takes back anything there (F2.3 review I2, pilot plan R198), under either
+            // rule. (With a large concession a month's net can be under the discount, and R31's take-back may apply.)
+            $discounted = self::discountedOf(array_keys($before));
+            $touched = fn (): int => FeeChargeAdjustment::query()->whereIn('fee_charge_id', $discounted)->where('kind', AdjustmentKind::Cancellation)->count()
+                + FeeAdjustmentRequest::query()->whereIn('fee_charge_id', $discounted)->count();
+            $untouched = $touched();
             try {
                 $run->signInAccountant();
-                app(SettleLeaver::class)->handle(FeeEnrolment::query()->where('enrolment_id', $enrolment->id)->sole(), 'Left the school');
+                $made = app(SettleLeaver::class)->handle(FeeEnrolment::query()->where('enrolment_id', $enrolment->id)->sole(), 'Left the school');
                 $run->signInPrincipal();
                 // This student's requests only: another's left waiting (stale when it was asked) is not this step's to approve.
                 foreach (FeeAdjustmentRequest::query()->whereNotNull('leaving_from')->whereIn('fee_charge_id', array_keys($before))->where('status', AdjustmentRequestStatus::Submitted)->orderBy('id')->get() as $request) {
                     app(ApproveAdjustmentRequest::class)->handle($request);
+                }
+                Assert::assertSame($untouched, $touched(), 'A leaver\'s settlement cancelled or asked to cancel on a charge whose plan discount was in force.');
+                Assert::assertSame($discounted, self::discountedOf($discounted), 'A leaver\'s settlement took back a plan discount.');
+                // Pilot plan F3.1: a settlement under the half-year rule, and a half-year leaver who keeps a discount.
+                if (app(Settings::class)->string(LeaverChargedThrough::SETTING) === LeaverChargedThrough::HalfYear->value) {
+                    $run->counts['leavers settled under the half-year rule'] += $made > 0 ? 1 : 0;
+                    $run->counts['plan discounts kept by a half-year leaver'] += $discounted === [] ? 0 : 1;
                 }
             } finally {
                 foreach ($before as $chargeId => $allocations) {
@@ -1332,6 +1349,21 @@ final class Operations
                 }
             }
         }, [self::PERIOD_CLOSED, 'decision|fees.adjustment.stale', 'enrolment|fees.away.none'], $run->monthOf($today));
+    }
+
+    /**
+     * Of $chargeIds, those with a plan discount in force and no concession in force, in id order.
+     *
+     * @param  list<string>  $chargeIds
+     * @return list<string>
+     */
+    private static function discountedOf(array $chargeIds): array
+    {
+        $ofKind = fn (AdjustmentKind $kind): array => array_values(array_unique(Outstanding::inForce()->where('fee_charge_adjustments.kind', $kind)
+            ->whereIn('fee_charge_adjustments.fee_charge_id', $chargeIds)->orderBy('fee_charge_adjustments.fee_charge_id')->get()
+            ->map(fn (FeeChargeAdjustment $adjustment): string => $adjustment->fee_charge_id)->all()));
+
+        return array_values(array_diff($ofKind(AdjustmentKind::PlanDiscount), $ofKind(AdjustmentKind::Concession)));
     }
 
     /**

@@ -17,6 +17,7 @@ use App\Modules\Fees\Actions\VoidRefund;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\FeePlan;
+use App\Modules\Fees\LeaverChargedThrough;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
@@ -59,6 +60,7 @@ use App\Platform\Authorization\Role;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
+use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Settings\SchoolModules;
@@ -223,6 +225,8 @@ final class MoneyProperty
         'plan discounts taken back' => 0,
         'in-time money moved back for a discount' => 0,
         'plan discounts given after a void or release' => 0,
+        'leavers settled under the half-year rule' => 0,
+        'plan discounts kept by a half-year leaver' => 0,
         'split instalments issued' => 0,
         'bills at the limit' => 0,
         'bills approved on submit' => 0,
@@ -366,6 +370,11 @@ final class MoneyProperty
             ? [[...$draft->rates(), 'quarterly' => '0.02', 'half_yearly' => '0.05', 'annual' => '0.05'], ['quarterly' => 15, 'half_yearly' => 30, 'annual' => 30]]
             : [$draft->rates(), []];
         app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse('2027-02-01'), $lines, $rates, $payBy);
+        // Pilot plan F3.1: on a seed a multiple of six (even, so with discounts to earn) a leaver is charged through the
+        // half-year they leave in, and generation and settling follow it. By the seed, so the setup draws nothing.
+        if ($this->seed % 6 === 0) {
+            app(SaveSetting::class)->handle(LeaverChargedThrough::SETTING, LeaverChargedThrough::HalfYear->value);
+        }
 
         foreach (['Pema', 'Karma', 'Dawa'] as $first) {
             $student = Student::factory()->create(['first_name' => $first, 'last_name' => 'Dorji']);

@@ -8,6 +8,7 @@ use App\Modules\Fees\Calculation\Input\InstalmentFacts;
 use App\Modules\Fees\Calculation\PriceBook;
 use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\FeePlan;
+use App\Modules\Fees\LeaverChargedThrough;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\Fees\Models\FeeScheduleVersion;
@@ -21,7 +22,7 @@ use Carbon\CarbonImmutable;
 
 /**
  * What dues generation reads once per run rather than once per enrolment (the nightly job, "Generate now", the close
- * check): the school's live heads and fee settings, and per academic year its published prices, its calendar (a
+ * check): the school's live heads and fee settings (the leaver rule among them, pilot plan F3.1), and per academic year its published prices, its calendar (a
  * plain read; GenerateDues reads it again FOR SHARE under its locks) and its fee months. Made for one run in one
  * school and dropped after it: a change committed meanwhile is picked up by the next run, and the locked part of
  * GenerateDues re-reads what it writes from.
@@ -46,6 +47,8 @@ final class DuesContext
     private ?CarbonImmutable $startMonth = null;
 
     private bool $startRead = false;
+
+    private ?LeaverChargedThrough $leaverRule = null;
 
     /** @return array<string, FeeHead> */
     public function heads(): array
@@ -108,6 +111,12 @@ final class DuesContext
     public function rounding(): RoundingMode
     {
         return RoundingMode::from(app(Settings::class)->string('fees.rounding'));
+    }
+
+    /** How far a leaver is charged (pilot plan F3.1), as read at the run's start. */
+    public function leaverRule(): LeaverChargedThrough
+    {
+        return $this->leaverRule ??= LeaverChargedThrough::from(app(Settings::class)->string(LeaverChargedThrough::SETTING));
     }
 
     public function defaultPlan(): FeePlan

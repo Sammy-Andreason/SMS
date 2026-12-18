@@ -23,8 +23,10 @@ use Carbon\CarbonImmutable;
 
 /**
  * Settles a leaver's fees (D22, design 4.3, O13): of the fee enrolment's charges covering months after the month the
- * student left (Queries\LeaverCharges::toSettle(): plan charges and ad hoc covers, never a once charge, none with a
- * request waiting), the unpaid part of the later months is cancelled (LeaverSettlement; a month paid in part has its
+ * student is charged through (Queries\LeaverCharges::toSettle(): plan charges and ad hoc covers, never a once charge,
+ * none with a request waiting; the month they left, or under `fees.leaver.charged_through` half_year the last month of
+ * the half-year they left in, pilot plan F3.1, Queries\LeaverCharges::chargedThrough(); the settlement's mark, its
+ * request and the audit keep the day they left), the unpaid part of the later months is cancelled (LeaverSettlement; a month paid in part has its
  * unpaid part cancelled by amount, review I5), at once or as a request for the principal where design 6.3 says so
  * (part paid, or past its issue month: usually so for a leaver), each marked as a settlement from its first month
  * (review I3). fees.charge.adjust, with a reason. Advance held, by a refund or not (C10b), is neither applied nor
@@ -61,9 +63,12 @@ final readonly class SettleLeaver
                 throw new FieldError('enrolment', 'fees.leaver.not_left');
             }
             $left = CarbonImmutable::parse($leftOn->toDateString());
+            // The months are bounded by the day they are charged through (pilot plan F3.1: the leaving day, or the end
+            // of its half-year); the mark, the request and the audit keep the day they left.
+            $through = LeaverCharges::chargedThrough($enrolment) ?? $left;
 
-            ['cancelled' => $cancelled, 'requested' => $requested] = $this->cancel->settleEach(LeaverCharges::toSettle($enrolment)->get(),
-                fn (FeeCharge $charge, ChargeFacts $facts): ?LeaverCancellation => LeaverSettlement::forCharge($charge->id, $facts, $left), $reason, $userId, $left);
+            ['cancelled' => $cancelled, 'requested' => $requested] = $this->cancel->settleEach(LeaverCharges::toSettle($enrolment, $through)->get(),
+                fn (FeeCharge $charge, ChargeFacts $facts): ?LeaverCancellation => LeaverSettlement::forCharge($charge->id, $facts, $through), $reason, $userId, $left);
 
             if ($cancelled + $requested > 0) {
                 $this->audit->record(self::AUDIT, $fe, after: ['left_on' => $left->toDateString(), 'cancelled' => $cancelled, 'requested' => $requested], reason: $reason);

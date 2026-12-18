@@ -15,8 +15,10 @@ use App\Modules\Fees\Calculation\Input\FeesStart;
 use App\Modules\Fees\Calculation\Input\HeadFacts;
 use App\Modules\Fees\Calculation\Input\InstalmentFacts;
 use App\Modules\Fees\Calculation\Input\PlanFrom;
+use App\Modules\Fees\Calculation\LeaverSettlement;
 use App\Modules\Fees\Calculation\PriceBook;
 use App\Modules\Fees\FeeBasis;
+use App\Modules\Fees\LeaverChargedThrough;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeConcession;
 use App\Modules\Fees\Models\FeeEnrolment;
@@ -229,14 +231,15 @@ final readonly class DuesInputs
                 $heads = [];
             }
 
+            $yearCalendar = $calendar ?? $context->calendar($enrolment->academic_year_id);
             $inputs[$enrolment->id] = new self(
-                self::facts($enrolment, $first[$enrolment->id] ?? true),
+                self::facts($enrolment, $first[$enrolment->id] ?? true, $context->leaverRule(), $yearCalendar),
                 $facts,
                 $planRows,
                 $heads,
                 $context->heads(),
                 $context->prices($enrolment->academic_year_id),
-                $calendar ?? $context->calendar($enrolment->academic_year_id),
+                $yearCalendar,
                 $existing[$enrolment->id] ?? [],
                 $feesStart,
                 $context->rounding(),
@@ -300,12 +303,19 @@ final readonly class DuesInputs
         return $first;
     }
 
-    private static function facts(Enrolment $enrolment, bool $isFirst): EnrolmentFacts
+    /**
+     * The enrolment's facts, its leaving day given as the day it is charged through (pilot plan F3.1, N12, R34): under
+     * the half-year rule generation keeps issuing a leaver's instalments, every plan head, through the half-year they
+     * left in, the half-years read from $calendar (the year's rows as this run reads them).
+     *
+     * @param  list<InstalmentFacts>  $calendar
+     */
+    private static function facts(Enrolment $enrolment, bool $isFirst, LeaverChargedThrough $rule, array $calendar): EnrolmentFacts
     {
         return new EnrolmentFacts(
             $enrolment->status,
             CarbonImmutable::parse($enrolment->joined_on->toDateString()),
-            $enrolment->left_on === null ? null : CarbonImmutable::parse($enrolment->left_on->toDateString()),
+            $enrolment->left_on === null ? null : LeaverSettlement::chargedThrough(CarbonImmutable::parse($enrolment->left_on->toDateString()), $rule, LeaverSettlement::halfYears($calendar)),
             $enrolment->class_id,
             $isFirst,
         );

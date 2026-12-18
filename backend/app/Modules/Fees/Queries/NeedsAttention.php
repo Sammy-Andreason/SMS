@@ -69,7 +69,9 @@ final class NeedsAttention
     ];
 
     /**
-     * The fee enrolments of leavers with something to settle; with $studentIds, only theirs.
+     * The fee enrolments of leavers with something to settle; with $studentIds, only theirs. The SQL bounds by the
+     * leaving month, a superset of what any leaver rule settles; LeaverCharges::plan() then keeps those whose
+     * settlement, from the day they are charged through (pilot plan F3.1), cancels something.
      *
      * @param  list<string>|null  $studentIds
      * @return list<string>

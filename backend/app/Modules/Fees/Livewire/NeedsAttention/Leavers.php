@@ -7,6 +7,7 @@ namespace App\Modules\Fees\Livewire\NeedsAttention;
 use App\Modules\Fees\Actions\SettleLeaver;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeEnrolment;
+use App\Modules\Fees\Queries\LeaverCharges;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
 use App\Platform\Ui\Table\RowAction;
@@ -18,7 +19,8 @@ use Livewire\Component;
 
 /**
  * `/fees/attention` (design 7.1, 4.3; C11): Needs attention, the leavers to settle: the fee enrolments of students
- * who left with unpaid charges for months after the month they left (Queries\NeedsAttention::leavers()). Settle, with a
+ * who left with unpaid charges for months after the month they are charged through (the month they left, or the end of
+ * its half-year: pilot plan F3.1, shown beside the leaving day) (Queries\NeedsAttention::leavers()). Settle, with a
  * reason (SettleLeaver: the unpaid later months cancelled, at once or for the principal; months paid stay).
  */
 #[Layout('ui::layouts.school')]
@@ -39,6 +41,8 @@ class Leavers extends Component
             self::studentColumn(fn (FeeEnrolment $row): string => $row->enrolment->student->fullName(), fn (FeeEnrolment $row): string => $row->enrolment->student_id),
             Column::make('class', 'fees.attention.class')->format(fn (FeeEnrolment $row): string => $row->enrolment->schoolClass->name ?? ''),
             Column::make('left', 'fees.attention.left_on')->format(fn (FeeEnrolment $row): string => $row->enrolment->left_on?->translatedFormat(Column::DATE_FORMAT) ?? ''),
+            // The day the months kept end (pilot plan F3.1): the leaving day, or the end of its half-year.
+            Column::make('through', 'fees.attention.charged_through')->format(fn (FeeEnrolment $row): string => LeaverCharges::chargedThrough($row->enrolment)?->translatedFormat(Column::DATE_FORMAT) ?? ''),
         ];
     }
 
