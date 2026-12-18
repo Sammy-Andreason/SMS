@@ -363,9 +363,8 @@ it('shows a security deposit\'s number as refused, before Confirm asks and after
         ->assertSee($refused)
         ->call('askConfirm')->assertSet('asking', 'confirm')
         ->call('confirm')
-        ->assertHasErrors('formError')
-        ->assertSet('asking', '');
-    $screen->assertSee($refused);
+        ->assertHasErrors('formError');
+    $screen->assertSet('asking', '')->assertSee($refused);
 
     expect(FeePayment::query()->count())->toBe(0)
         ->and($claim->fresh()?->status)->toBe(ClaimStatus::Waiting);
