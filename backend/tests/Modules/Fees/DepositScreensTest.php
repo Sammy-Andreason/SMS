@@ -11,11 +11,13 @@ use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Ledger\Models\AccountMapping;
 use App\Modules\People\Models\Student;
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\Models\SchoolModule;
 use App\Platform\Tenancy\Models\School;
+use App\Platform\Ui\Navigation;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -172,4 +174,20 @@ it('prints the deposit receipt from the history', function (): void {
         ->assertOk()->assertHeader('Cache-Control', 'no-store, private')->assertSee('DEP-2026-000001')->assertSee('Nu. 12,500.00');
     http()->actingAs($accountant, 'web')->get("/s/{$school->slug}/fees/deposits/".Str::uuid7().'/receipt/print')->assertNotFound();
     http()->actingAs(ActsInSchool::userWithRole($school, Role::Facilitator), 'web')->get("/s/{$school->slug}/fees/deposits/{$deposit->id}/receipt/print")->assertForbidden();
+});
+
+it('gives a custom role with fees.deposit.record but not fees.refund.request a menu entry to Deposit releases, and the accountant none beside Refunds and write-offs (final review C, C6)', function (): void {
+    ['school' => $school, 'accountant' => $accountant] = FeePayments::school();
+    dsFeesOn($school);
+    $routes = fn (): array => collect(app(Navigation::class)->for(AccessContext::current() ?? throw new LogicException))->pluck('route')->all();
+
+    // The accountant reaches it by the tab of Refunds and write-offs: one entry, not two.
+    ActsInSchool::signedIn($school, $accountant);
+    expect($routes())->toContain('fees.refunds')->not->toContain('fees.refunds.deposits');
+
+    // A bursar who records deposits only: no Refunds and write-offs, and Deposit releases in the menu, with no tabs.
+    $bursar = ActsInSchool::userWithCustomRole($school, ['fees.deposit.record', 'fees.status.view'], 'Bursar');
+    ActsInSchool::signedIn($school, $bursar);
+    expect($routes())->toContain('fees.refunds.deposits')->not->toContain('fees.refunds');
+    http()->actingAs($bursar)->get("/s/{$school->slug}/fees/refunds/deposits")->assertOk()->assertDontSeeText(__('fees.refunds.write_offs'));
 });

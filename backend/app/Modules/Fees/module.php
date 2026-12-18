@@ -27,6 +27,7 @@ use App\Modules\Fees\Support\ClaimsHomeCard;
 use App\Modules\Fees\Support\DefaultPlanGuard;
 use App\Modules\Fees\Support\FeesReady;
 use App\Modules\Fees\Support\FeesSourceLink;
+use App\Modules\Fees\Support\DepositReleasesNavShown;
 use App\Modules\Fees\Support\NumberFormatsGuard;
 use App\Modules\Fees\Support\ReminderSettings;
 use App\Modules\Fees\Support\ReminderText;
@@ -106,6 +107,8 @@ return [
         ['group' => 'fees', 'route' => 'fees.claims', 'labelKey' => 'fees.nav.claims', 'icon' => 'list', 'permission' => FeesPermission::CLAIM_VERIFY],
         // Refunds of advance and write-off requests, with their status (design 7.1, C10b).
         ['group' => 'fees', 'route' => 'fees.refunds', 'labelKey' => 'fees.nav.refunds', 'icon' => 'list', 'permission' => 'fees.refund.request', 'active' => ['fees.refunds', 'fees.refunds.*']],
+        // Final review C, C6: a role that records deposits but holds no fees.refund.request has no Refunds tab to reach it by.
+        ['group' => 'fees', 'route' => 'fees.refunds.deposits', 'labelKey' => 'fees.refunds.deposits', 'icon' => 'list', 'permission' => 'fees.deposit.record', 'shownWhen' => DepositReleasesNavShown::class, 'after' => 'fees.refunds'],
         // The Needs attention worklist (design 7.1, C11).
         ['group' => 'fees', 'route' => 'fees.attention', 'labelKey' => 'fees.nav.attention', 'icon' => 'list', 'permission' => 'fees.charge.adjust', 'active' => ['fees.attention', 'fees.attention.*']],
         // Overdue SMS reminders: on or off, the days, the text, today's preview and the log (design 7.1, C13).
