@@ -21,6 +21,8 @@ use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\StudentLinks;
+use App\Platform\Ui\Table\Column;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Collection;
 use Livewire\Attributes\Layout;
@@ -195,7 +197,7 @@ class Show extends Component
             ->whereNotIn('id', Enrolment::query()->where('student_id', $studentId)->closedAhead()->select('id'))
             ->max('left_on');
 
-        return is_string($day) ? substr($day, 0, 10) : null;
+        return is_string($day) ? CarbonImmutable::parse(substr($day, 0, 10))->translatedFormat(Column::DATE_FORMAT) : null;
     }
 
     private function record(): Student

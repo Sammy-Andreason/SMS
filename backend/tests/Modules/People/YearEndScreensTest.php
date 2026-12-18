@@ -126,7 +126,7 @@ it('marks a student as left from the record, closing the enrolment and placement
 
     // The confirm step names the student, the class and the day.
     $screen->call('askLeave')->assertSet('asking', 'leave')
-        ->assertSee(__('people.leave.confirm', ['name' => 'Pema Dorji', 'class' => 'V', 'day' => '2026-10-31']))
+        ->assertSee(__('people.leave.confirm', ['name' => 'Pema Dorji', 'class' => 'V', 'day' => '31 Oct 2026']))
         ->call('save')
         ->assertRedirect(route('people.students.show', ['school' => $a, 'student' => $pema, 'tab' => 'office']));
 
@@ -137,7 +137,7 @@ it('marks a student as left from the record, closing the enrolment and placement
 
     // The record now shows the leaving day, and offers re-admission instead of leaving or enrolling.
     Livewire::test(StudentShow::class, ['student' => $pema->refresh()])
-        ->assertSee(__('people.students.left_on', ['day' => '2026-10-31']))
+        ->assertSee(__('people.students.left_on', ['day' => '31 Oct 2026']))
         ->assertDontSee(yearEndPath($a, $pema, 'leave'))
         ->assertDontSee(yearEndPath($a, $pema, 'enrol'))
         ->assertSee(yearEndPath($a, $pema, 'readmit'));
@@ -177,8 +177,8 @@ it('asks what to do with a coming-year enrolment only when there is one, and doe
         ->and(yearEndEnrolment($close, $s['year'])?->status)->toBe(EnrolmentStatus::Left);
     // The record shows the day they left, not the day the coming-year enrolment was closed on.
     Livewire::test(StudentShow::class, ['student' => $close->refresh()])
-        ->assertSee(__('people.students.left_on', ['day' => '2026-11-14']))
-        ->assertDontSee(__('people.students.left_on', ['day' => '2027-01-01']));
+        ->assertSee(__('people.students.left_on', ['day' => '14 Nov 2026']))
+        ->assertDontSee(__('people.students.left_on', ['day' => '1 Jan 2027']));
 
     // Void: the 2027 enrolment is voided.
     Livewire::test(MarkLeftScreen::class, ['student' => $void])

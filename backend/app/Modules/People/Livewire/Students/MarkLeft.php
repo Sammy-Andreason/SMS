@@ -17,6 +17,8 @@ use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\Options;
 use App\Platform\Ui\Forms\RequiresPermission;
+use App\Platform\Ui\Table\Column;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
@@ -107,7 +109,8 @@ class MarkLeft extends Component
     private function confirmMessage(string $name): string
     {
         $class = $this->student()->currentEnrolment()->where('status', EnrolmentStatus::Active)->with('schoolClass')->first()?->schoolClass?->name;
-        $day = $this->leftOn === '' ? app(SchoolClock::class)->today()->toDateString() : $this->leftOn;
+        $typed = FieldInput::isDate($this->leftOn) ? CarbonImmutable::parse($this->leftOn) : app(SchoolClock::class)->today();
+        $day = $typed->translatedFormat(Column::DATE_FORMAT);
 
         return $class === null
             ? (string) __('people.leave.confirm_no_class', ['name' => $name, 'day' => $day])
