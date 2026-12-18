@@ -15,8 +15,8 @@ use App\Modules\Leave\Queries\LeaveDeciders;
 use App\Modules\Leave\Queries\LeavePolicies;
 use App\Modules\Leave\Support\LeaveDays;
 use App\Modules\Leave\Support\LeaveYear;
+use App\Modules\Leave\Support\WorkingDays;
 use App\Modules\People\Models\Staff;
-use App\Modules\School\Contracts\SchoolCalendar;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Database\Violation;
@@ -50,13 +50,17 @@ use LogicException;
  *   the first (422 leave.request.dates_reversed); the first day in a leave year before this one or more than one
  *   ahead, or in a leave year already closed for this person and type, or before they joined (422
  *   leave.request.outside_leave_year, ruling T138, review minor 10); that leave year not opened for them and the
- *   type (409 leave.request.year_not_open); a span over 366 days (422 leave.request.too_long); no school day from the first to the last, for a type that counts school
- *   days (422 leave.request.no_school_day; calendar-day leave may fall wholly in the break, T167); a half day over
- *   more than one day, or on a day that is not a school day (422 leave.request.half_day_single_day, T172); a day
+ *   type (409 leave.request.year_not_open); a span over 366 days (422 leave.request.too_long); no working day of theirs from the first to the last, for a type that counts
+ *   working days (422 leave.request.no_school_day; calendar-day leave may fall wholly in the break, T167); a half day over
+ *   more than one day, or on a day that is not a working day of theirs (422 leave.request.half_day_single_day, T172); a day
  *   shared with their waiting or approved request (409 leave.request.overlaps, the exclusion constraint behind it);
  *   more days than the year's balance less their waiting requests (409 leave.request.over_balance); nobody but them
  *   who could decide it (409 leave.request.no_approver, owner decision D29: LeaveDeciders less the requester, the same
  *   list that is told, so a request never waits with nobody to decide it).
+ *
+ * A working day is the person's own (WorkingDays, design 2026-12-18): a school day, and for someone who works during
+ * student breaks a students-away weekday too, by the switch as its history has it on each day, read under the staff
+ * row lock taken here.
  *
  * A request is charged wholly to the leave year of its first day, a span over the year start included (T22, T51). Its
  * days are counted once, as the calendar stands now (T24). After it is saved, everyone else who decides leave is told.
@@ -77,7 +81,7 @@ final readonly class AskLeave
     public function __construct(
         private CurrentSchool $current,
         private SchoolClock $clock,
-        private SchoolCalendar $calendar,
+        private WorkingDays $working,
         private LeaveLedgerWriter $writer,
         private LeavePolicies $policies,
         private LeaveBalances $balances,
@@ -206,15 +210,15 @@ final readonly class AskLeave
             throw new Problem(422, ProblemCodes::LEAVE_REQUEST_TOO_LONG);
         }
 
-        // 4. At least one school day, for a type that counts school days. Calendar-day leave counts every day, so it may
+        // 4. At least one working day of theirs, for a type that counts working days. Calendar-day leave counts every day, so it may
         //    fall wholly in the school break (controller ruling T167).
-        if ($type->counting === LeaveCounting::SchoolDays && $this->calendar->countSchoolDays($first, $last) === 0) {
+        if ($type->counting === LeaveCounting::SchoolDays && $this->working->count($staff->id, $first, $last) === 0) {
             throw new Problem(422, ProblemCodes::LEAVE_REQUEST_NO_SCHOOL_DAY);
         }
 
-        // 5. A half day is one school day. (A school-day type's half day off school stopped at step 4; a calendar-day
+        // 5. A half day is one working day of theirs. (A working-day type's half day off work stopped at step 4; a calendar-day
         //    type's stops here, ruling T172.)
-        if ($halfDay && (! $first->equalTo($last) || ! $this->calendar->isSchoolDay($first))) {
+        if ($halfDay && (! $first->equalTo($last) || ! $this->working->isWorkingDay($staff->id, $first))) {
             throw new Problem(422, ProblemCodes::LEAVE_REQUEST_HALF_DAY_SINGLE_DAY);
         }
 
@@ -225,7 +229,7 @@ final readonly class AskLeave
         }
 
         // 7. Within what is left of the year's balance after their waiting requests.
-        $days = LeaveDays::count($type, $first, $last, $halfDay, $this->calendar);
+        $days = LeaveDays::count($type, $first, $last, $halfDay, $this->working, $staff->id);
         $balance = $this->balances->one($staff->id, $type->id, $year);
         if ($days > $balance->available) {
             // Each `(string)` in this class is for the type checker: __() of a key with text, and a number in a

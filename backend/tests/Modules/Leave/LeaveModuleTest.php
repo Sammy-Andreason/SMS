@@ -149,7 +149,7 @@ it('labels every new permission, problem code, type and setting in lang/en.json'
     }
     // The two details the plan gives word for word (L4).
     expect($strings['leave.request.dates_reversed'])->toBe('The last day is before the first day.')
-        ->and($strings['leave.request.no_school_day'])->toBe('These dates fall on a weekend or a holiday. They are not counted as leave.');
+        ->and($strings['leave.request.no_school_day'])->toBe('These dates fall on a weekend, a holiday or a break you do not work. They are not counted as leave.');
 
     expect($labelled('settings.leave.label.leave.year_start_month'))->toBeTrue()
         ->and($strings['settings.roles.group.leave'] ?? null)->toBe('Staff leave and attendance');

@@ -1,6 +1,7 @@
 {{--
     The school calendar setup tab: the weekdays the school teaches, the form that adds (or edits) a holiday or a
-    break, and the kit table of the school's closures. $table, $weekdayOptions, $kindOptions.
+    break, and the kit table of the school's closures. $table, $weekdayOptions, $kindOptions,
+    $closedForOptions (who is off: everyone, or students only).
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('school.setup.eyebrow')" :title="__('school.setup.title')" :subtitle="__('school.setup.subtitle')" />
@@ -20,6 +21,7 @@
         <x-ui::form submit="save" :submit-label="$closureId === null ? __('school.calendar.add') : __('ui.form.save')">
             <x-ui::field.text name="name" :label="__('school.calendar.name')" required />
             <x-ui::field.select name="kind" :label="__('school.calendar.kind')" :options="$kindOptions" :placeholder="false" required />
+            <x-ui::field.select name="closedFor" :label="__('school.calendar.closed_for')" :options="$closedForOptions" :placeholder="false" :hint="__('school.calendar.closed_for_hint')" required />
             <x-ui::field.date name="firstDay" :label="__('school.calendar.first_day')" required />
             <x-ui::field.date name="lastDay" :label="__('school.calendar.last_day')" :hint="__('school.calendar.last_day_hint')" required />
             @if ($closureId !== null)

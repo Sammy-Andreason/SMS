@@ -6,7 +6,6 @@ namespace App\Modules\Leave\Support;
 
 use App\Modules\Leave\LeaveCounting;
 use App\Modules\Leave\Models\LeaveType;
-use App\Modules\School\Contracts\SchoolCalendar;
 use Carbon\CarbonImmutable;
 
 /** Leave days, always a multiple of 0.5: a part year's grant (T20) and the days a request takes (T23). */
@@ -22,10 +21,12 @@ final class LeaveDays
     }
 
     /**
-     * The days from $first to $last, both included, as $type counts them: 0.5 for a half day (the caller has
-     * checked it is a single school day); the school days for a school-day type; every day for a calendar-day type.
+     * The days from $first to $last, both included, as $type counts them for $staffId: 0.5 for a half day (the caller
+     * has checked it is a single working day of theirs); their working days for a type that counts them (`school_days`
+     * in storage, "Working days" on screens: a break's weekdays count for someone who works during student breaks,
+     * design 2026-12-18); every day for a calendar-day type.
      */
-    public static function count(LeaveType $type, CarbonImmutable $first, CarbonImmutable $last, bool $halfDay, SchoolCalendar $calendar): float
+    public static function count(LeaveType $type, CarbonImmutable $first, CarbonImmutable $last, bool $halfDay, WorkingDays $working, string $staffId): float
     {
         if ($halfDay) {
             return 0.5;
@@ -33,7 +34,7 @@ final class LeaveDays
 
         return match ($type->counting) {
             // A whole number of days either way, returned as a float.
-            LeaveCounting::SchoolDays => $calendar->countSchoolDays($first, $last),
+            LeaveCounting::SchoolDays => $working->count($staffId, $first, $last),
             LeaveCounting::CalendarDays => $first->startOfDay()->diffInDays($last->startOfDay()) + 1,
         };
     }

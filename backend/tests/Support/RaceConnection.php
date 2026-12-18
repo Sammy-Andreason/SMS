@@ -63,6 +63,8 @@ final class RaceConnection
                 }
                 $current = app(CurrentSchool::class);
                 $current->set($school);
+                // Every committed staff member has an insert-only break-switch row, which blocks deleting them.
+                ActsInSchool::purgeBreakSwitches($school);
                 $deleteRows();
                 // The school's settings (the switch-over date booksOf sets) go with it.
                 SchoolSetting::query()->get()->each(fn (SchoolSetting $setting) => $setting->delete());

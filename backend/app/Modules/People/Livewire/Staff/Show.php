@@ -31,7 +31,7 @@ use Livewire\Component;
 
 /**
  * `/staff/{staff}`: a staff member's record to read, for anyone who may view staff (a manager also gets Edit).
- * Details (staff number, contacts, roles, employment type, joined, the contract and probation end with "in N days"
+ * Details (staff number, contacts, roles, employment type, joined, whether they work during student breaks, the contract and probation end with "in N days"
  * within 30 days of it, ruling T64), Qualifications, Position (the one in force, and its history newest first, P3)
  * and Bank account (P3), and Documents (P4). The CID shows in full only to people.staff.private holders; others see the mask and its last
  * four characters (T5), or the mask alone for a CID of four or fewer (T63). The bank account shows to
@@ -194,6 +194,7 @@ class Show extends Component
             'people.staff.roles' => $roles,
             'people.staff.employment_type_label' => $staff->employment_type?->label(),
             'people.staff.joined_on' => $staff->joined_on?->format(Column::DATE_FORMAT),
+            'people.staff.works_during_breaks' => (string) __($staff->works_during_breaks ? 'people.staff.works_during_breaks.yes' : 'people.staff.works_during_breaks.no'),
             'people.staff.contract_ends_on' => $staff->contract_ends_on === null ? null : self::shownEnd($staff->contract_ends_on, $today),
             'people.staff.probation_ends_on' => $staff->probation_ends_on === null ? null : self::shownEnd($staff->probation_ends_on, $today),
         ];

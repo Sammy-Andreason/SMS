@@ -87,7 +87,12 @@ it('keeps at least the scope the plan has reached', function (): void {
             'app/Modules/Fees/Actions/SettleAwayMonths.php',
         )
         // Stage 2 Part 3 Phase G fix wave (review I2): the principal's app's Actions and queries.
-        ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Overview\Actions', 'App\Modules\Overview\Queries');
+        ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Overview\Actions', 'App\Modules\Overview\Queries')
+        // Staff working calendar (design 2026-12-18): who a closure is for, the staff working day rule, each person's
+        // working days and the switch's default.
+        ->and(MutationScope::FILES)->toContain('app/Modules/School/Actions/SaveClosure.php', 'app/Modules/People/Actions/SaveStaff.php')
+        ->and(MutationScope::classFiles('App\Modules\School\Calendar'))->toContain('app/Modules/School/Calendar/StaffWorkingCalendar.php')
+        ->and(MutationScope::classFiles('App\Modules\Leave\Support'))->toContain('app/Modules/Leave/Support/WorkingDays.php');
 });
 
 it('takes in every module\'s Posting and Calculation directory, and the ledger\'s Verify', function (): void {

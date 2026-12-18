@@ -202,7 +202,7 @@ it('answers the calendar API with weekdays, closures and the school days in rang
         ->assertOk()
         ->assertExactJson([
             'weekdays' => ['mon', 'tue', 'wed', 'thu', 'fri'],
-            'closures' => [['id' => $holiday->id, 'name' => 'Founding Day', 'kind' => 'holiday', 'first_day' => '2027-03-03', 'last_day' => '2027-03-03']],
+            'closures' => [['id' => $holiday->id, 'name' => 'Founding Day', 'kind' => 'holiday', 'closed_for' => 'everyone', 'first_day' => '2027-03-03', 'last_day' => '2027-03-03']],
             'school_days' => ['2027-03-01', '2027-03-02', '2027-03-04', '2027-03-05', '2027-03-08', '2027-03-09'],
         ]);
 });

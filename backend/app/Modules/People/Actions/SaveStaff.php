@@ -6,6 +6,7 @@ namespace App\Modules\People\Actions;
 
 use App\Modules\People\EmploymentType;
 use App\Modules\People\Models\Staff;
+use App\Modules\People\Models\StaffBreakSwitch;
 use App\Modules\People\Models\StaffRole;
 use App\Modules\People\Support\CidHasher;
 use App\Platform\Authorization\AccessContext;
@@ -18,6 +19,7 @@ use App\Platform\Http\FieldInput;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\SchoolClock;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -39,6 +41,14 @@ use Illuminate\Support\Str;
  *    seeders) the check is skipped, as WithinOwnRoles is (T62). The stored CID given again is no change;
  *  - employment_type: an EmploymentType or its value, or blank (T6);
  *  - qualifications: free text of at most 2,000 characters, or blank;
+ *  - works_during_breaks: yes or no (FieldInput::bool), whether their working days run through student breaks. Blank
+ *    is the same as absent: an existing record keeps what it has, and a new one gets the default, no when the roles
+ *    it is created with hold the built-in facilitator role and yes otherwise (design 2026-12-18). A later change of
+ *    roles never changes it. Each setting is also written to the history (StaffBreakSwitch, review I1), which is what
+ *    decides a day (recordSwitch): a new person's from the school's today, or from their joining date when that is
+ *    still to come; a change from the school's today (or from their latest row's day, when that is still to come).
+ *    So no setting reaches into the past, and each holds from its day on. The value already stored, given again, writes
+ *    nothing;
  *  - roles: list of the school's roles, each given as its school_roles id, a built-in Role or its key; synced
  *    exactly. A role of another school is not found and refused as invalid. Removing the built-in school admin
  *    role from the school's last active admin is refused (LastSchoolAdmin). A role deleted by a request that
@@ -56,6 +66,7 @@ final readonly class SaveStaff
         private LastSchoolAdmin $lastAdmin,
         private SchoolRoles $schoolRoles,
         private WithinOwnRoles $withinOwnRoles,
+        private SchoolClock $clock,
     ) {}
 
     /**
@@ -68,6 +79,9 @@ final readonly class SaveStaff
         $staff ??= new Staff;
         $attributes = self::attributes($data, $staff->exists);
         $roles = array_key_exists('roles', $data) ? $this->roles($data['roles']) : null;
+        if (! $staff->exists && ! array_key_exists('works_during_breaks', $attributes)) {
+            $attributes['works_during_breaks'] = ! self::holds($roles ?? [], Role::Facilitator);
+        }
 
         try {
             return $this->save($staff, $attributes, $roles);
@@ -105,7 +119,7 @@ final readonly class SaveStaff
             WithinOwnRoles::lock($staff);
             $this->assertWithinOwnRoles($staff, $attributes, $roles);
 
-            if ($staff->exists && $roles !== null && ! self::holdsAdmin($roles)) {
+            if ($staff->exists && $roles !== null && ! self::holds($roles, Role::SchoolAdmin)) {
                 $this->lastAdmin->assertNotLast($staff);
             }
 
@@ -121,7 +135,22 @@ final readonly class SaveStaff
             $oldEmail = $staff->exists ? $staff->email : null; // @pest-mutate-ignore: TernaryNegated
             $oldPhone = $staff->exists ? $staff->phone : null; // @pest-mutate-ignore: TernaryNegated
 
-            $staff->fill($attributes)->save();
+            // The switch is set here alone, with its history rows. Compared with the row as stored, under its lock.
+            $worksBreaks = $attributes['works_during_breaks'] ?? null;
+            unset($attributes['works_during_breaks']);
+            $stored = $staff->exists ? (bool) Staff::query()->whereKey($staff->id)->value('works_during_breaks') : null;
+            $setsSwitch = is_bool($worksBreaks) && $worksBreaks !== $stored;
+
+            $staff->fill($attributes);
+            if ($setsSwitch) {
+                // The stored value is the other one, whatever a model loaded earlier says: so the save writes, and audits, the change.
+                $staff->works_during_breaks = ! $worksBreaks;
+                $staff->syncOriginalAttribute('works_during_breaks');
+                $staff->works_during_breaks = $worksBreaks;
+            }
+            $staff->save();
+
+            $this->recordSwitch($staff, $setsSwitch ? $worksBreaks : $stored, $setsSwitch, $stored === null);
 
             if ($roles !== null) {
                 $this->syncRoles($staff, $roles);
@@ -131,6 +160,39 @@ final readonly class SaveStaff
 
             return $staff;
         });
+    }
+
+    /**
+     * The history of the switch after a save (StaffBreakSwitch), under the staff row lock. $value is the switch as now
+     * stored. The first day a row may take effect is the school's today, or the joining date when that is still to
+     * come: never a day already past, so no past day changes (as the history's own migration dates its rows).
+     *  - A new person's first row is dated that day.
+     *  - A change is dated today, or the day of their latest row when that is still to come: else that row would undo
+     *    the change when its day arrives (the latest written wins on a shared day).
+     *  - When every row is dated after that day (a joining date still to come was moved earlier, or cleared), the
+     *    stored value is written again from that day, so the record's value is true from then on.
+     */
+    private function recordSwitch(Staff $staff, ?bool $value, bool $changed, bool $isNew): void
+    {
+        $today = $this->clock->today()->toDateString();
+        $starts = max($today, $staff->joined_on?->toDateString() ?? $today);
+        $rows = StaffBreakSwitch::query()->where('staff_id', $staff->id);
+        $write = fn (string $from) => StaffBreakSwitch::query()->create(['staff_id' => $staff->id, 'works_during_breaks' => $value, 'effective_from' => $from]);
+
+        if ($isNew) {
+            $write($starts);
+
+            return;
+        }
+
+        $earliest = $rows->clone()->min('effective_from');
+        if ($changed) {
+            $latest = $rows->clone()->max('effective_from');
+            $write(max($today, is_string($latest) ? $latest : $today));
+        }
+        if (is_string($earliest) && $earliest > $starts) {
+            $write($starts);
+        }
     }
 
     /**
@@ -210,11 +272,15 @@ final readonly class SaveStaff
         }
     }
 
-    /** @param  list<SchoolRole>  $roles */
-    private static function holdsAdmin(array $roles): bool
+    /**
+     * Whether one of $roles is the school's built-in $builtIn role.
+     *
+     * @param  list<SchoolRole>  $roles
+     */
+    private static function holds(array $roles, Role $builtIn): bool
     {
         foreach ($roles as $role) {
-            if ($role->built_in === Role::SchoolAdmin) {
+            if ($role->built_in === $builtIn) {
                 return true;
             }
         }
@@ -286,6 +352,11 @@ final readonly class SaveStaff
 
         if (array_key_exists('qualifications', $data)) {
             $attributes['qualifications'] = FieldInput::text($data['qualifications'], new FieldError('qualifications', 'people.staff.qualifications_invalid'), FieldInput::MAX_LONG_TEXT);
+        }
+
+        $worksBreaks = $data['works_during_breaks'] ?? null;
+        if ($worksBreaks !== null && $worksBreaks !== '') {
+            $attributes['works_during_breaks'] = FieldInput::bool($worksBreaks, new FieldError('works_during_breaks', 'people.staff.works_during_breaks_invalid'));
         }
 
         return $attributes;

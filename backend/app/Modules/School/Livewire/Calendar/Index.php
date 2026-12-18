@@ -7,6 +7,7 @@ namespace App\Modules\School\Livewire\Calendar;
 use App\Modules\School\Actions\DeleteClosure;
 use App\Modules\School\Actions\SaveClosure;
 use App\Modules\School\Actions\SaveWeekdays;
+use App\Modules\School\ClosedFor;
 use App\Modules\School\ClosureKind;
 use App\Modules\School\Models\SchoolClosure;
 use App\Modules\School\Weekday;
@@ -28,7 +29,7 @@ use Livewire\Component;
  * `/setup/calendar`: the school calendar, its managers' alone (school.calendar.manage: the route's, mount's and every
  * write's). The weekdays the school teaches as ticks (SaveWeekdays), and its holidays and breaks: a kit table, newest
  * first, whose name opens the closure in the form above it (`?edit=<id>`); the form adds a closure or saves the one
- * being edited (SaveClosure), and while editing offers Delete, confirmed (DeleteClosure). No kit row actions: the
+ * being edited (SaveClosure: its kind, and who is off, everyone or students only), and while editing offers Delete, confirmed (DeleteClosure). No kit row actions: the
  * screen is a form (its mount refuses), which the row-action walk cannot mount as a viewer.
  */
 #[Layout('ui::layouts.school')]
@@ -49,6 +50,9 @@ class Index extends Component
     public string $name = '';
 
     public string $kind = 'holiday';
+
+    /** Who is off (a ClosedFor value): everyone unless the office says students only. */
+    public string $closedFor = 'everyone';
 
     public string $firstDay = '';
 
@@ -82,6 +86,7 @@ class Index extends Component
         $this->closureId = $closure->id;
         $this->name = $closure->name;
         $this->kind = $closure->kind->value;
+        $this->closedFor = $closure->closed_for->value;
         $this->firstDay = $closure->first_day->toDateString();
         $this->lastDay = $closure->last_day->toDateString();
     }
@@ -126,7 +131,7 @@ class Index extends Component
         $closure = $this->closureId === null ? null : $this->closure($this->closureId);
 
         $saved = $this->handleFieldErrors(fn (): SchoolClosure => app(SaveClosure::class)->handle($closure, [
-            'name' => $this->name, 'kind' => $this->kind, 'first_day' => $this->firstDay, 'last_day' => $this->lastDay,
+            'name' => $this->name, 'kind' => $this->kind, 'closed_for' => $this->closedFor, 'first_day' => $this->firstDay, 'last_day' => $this->lastDay,
         ]));
 
         if ($saved !== null) {
@@ -143,9 +148,10 @@ class Index extends Component
         $this->confirmingDelete = false;
         $this->name = '';
         $this->kind = ClosureKind::Holiday->value;
+        $this->closedFor = ClosedFor::Everyone->value;
         $this->firstDay = '';
         $this->lastDay = '';
-        $this->resetErrorBag(['name', 'kind', 'firstDay', 'lastDay']);
+        $this->resetErrorBag(['name', 'kind', 'closedFor', 'firstDay', 'lastDay']);
     }
 
     /** @return Builder<SchoolClosure> */
@@ -164,6 +170,8 @@ class Index extends Component
                 ->link(fn (SchoolClosure $row): string => route('school.setup.calendar', ['school' => $school, 'edit' => $row->id])),
             Column::make('kind', 'school.calendar.kind')
                 ->format(fn (SchoolClosure $row): string => (string) __('school.calendar.kind.'.$row->kind->value)),
+            Column::make('closed_for', 'school.calendar.closed_for')
+                ->format(fn (SchoolClosure $row): string => (string) __('school.calendar.closed_for.'.$row->closed_for->value)),
             Column::date('first_day', 'school.calendar.first_day')->sortable(),
             Column::date('last_day', 'school.calendar.last_day')->sortable(),
         ];
@@ -195,10 +203,16 @@ class Index extends Component
             $kinds[$kind->value] = (string) __('school.calendar.kind.'.$kind->value);
         }
 
+        $closedFor = [];
+        foreach (ClosedFor::cases() as $who) {
+            $closedFor[$who->value] = (string) __('school.calendar.closed_for.'.$who->value);
+        }
+
         return view('school::livewire.calendar', [
             'table' => $this->table(),
             'weekdayOptions' => $weekdays,
             'kindOptions' => $kinds,
+            'closedForOptions' => $closedFor,
         ])->title(__('school.setup.tabs.calendar'));
     }
 }
