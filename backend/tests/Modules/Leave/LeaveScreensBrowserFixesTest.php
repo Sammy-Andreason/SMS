@@ -69,6 +69,16 @@ it('says why a future day on the staff board shows today instead (M1)', function
     Livewire::withQueryParams(['day' => '2027-03-10'])->test(StaffBoardScreen::class)->assertDontSee($said);
 });
 
+it('says a future day shows today once, under the Day field and not also as a banner (N1)', function (): void {
+    StaffBoard::school();
+    $said = __('staff_attendance.board.day_shows_today');
+
+    $html = Livewire::withQueryParams(['day' => '2027-03-11'])->test(StaffBoardScreen::class)->html();
+    // Once as the field's own error (not in the snapshot attribute, which holds it too), and no banner.
+    expect(substr_count($html, '>'.e($said).'<'))->toBe(1)->and($html)->toContain('class="ui-error"')
+        ->and(str_contains($html, 'ui-note-bad'))->toBeFalse();
+});
+
 it('marks the mark in force as the pressed button, which the kit styles (M9)', function (): void {
     $board = StaffBoard::school();
 

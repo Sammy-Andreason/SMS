@@ -10,9 +10,7 @@
     @error('formError')
         <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
     @enderror
-    @error('day')
-        <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
-    @enderror
+    {{-- The day's own message (a later day shows today) is under the Day field, never here as well (browser test N1). --}}
 
     <div class="flex flex-wrap items-end gap-2">
         <x-ui::field.input type="date" name="day" modifier=".live" :label="__('staff_attendance.board.day')" :max="$today" />
