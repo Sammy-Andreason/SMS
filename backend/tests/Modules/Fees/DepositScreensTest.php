@@ -184,12 +184,12 @@ it('gives a custom role with fees.deposit.record but not fees.refund.request a m
 
     // The accountant reaches it by the tab of Refunds and write-offs: one entry, not two.
     ActsInSchool::signedIn($school, $accountant);
-    expect($routes())->toContain('fees.refunds')->not->toContain('fees.refunds.deposits');
+    expect($routes())->toContain('fees.refunds')->and(in_array('fees.refunds.deposits', $routes(), true))->toBeFalse();
 
     // A bursar who records deposits only: no Refunds and write-offs, and Deposit releases in the menu, with no tabs.
     $bursar = ActsInSchool::userWithCustomRole($school, ['fees.deposit.record', 'fees.status.view'], 'Bursar');
     ActsInSchool::signedIn($school, $bursar);
-    expect($routes())->toContain('fees.refunds.deposits')->not->toContain('fees.refunds');
+    expect($routes())->toContain('fees.refunds.deposits')->and(in_array('fees.refunds', $routes(), true))->toBeFalse();
     http()->actingAs($bursar)->get("/s/{$school->slug}/fees/refunds/deposits")->assertOk()->assertDontSeeText(__('fees.refunds.write_offs'));
 });
 

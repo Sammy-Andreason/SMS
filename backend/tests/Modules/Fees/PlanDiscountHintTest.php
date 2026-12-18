@@ -316,10 +316,10 @@ it('says the offer on the receipt beside what is still owed, and on the reminder
     // Nu. 1,00,000 paid on the 15th: the receipt says Nu. 50,000 still owed, and Nu. 42,500 by the 31st settles it.
     Carbon::setTestNow('2026-03-15 10:00:00');
     $payment = FeePayments::record([new PaymentLineInput($pema->student_id, Money::ngultrum(100_000))], on: '2026-03-15', ref: 'MB-PH-RCT1');
-    $student = app(ReceiptPdf::class)->contents($payment)['students'][0];
-    expect([$student['stillOwed'], $student['offer']])->toBe(['Nu. 50,000.00', $offer]);
+    $line = fn (string $key): mixed => data_get(app(ReceiptPdf::class)->contents($payment), "students.0.{$key}");
+    expect([$line('stillOwed'), $line('offer')])->toBe(['Nu. 50,000.00', $offer]);
 
     // Once lapsed, no offer.
     Carbon::setTestNow('2026-04-01 10:00:00');
-    expect(app(ReceiptPdf::class)->contents($payment)['students'][0]['offer'])->toBeNull();
+    expect($line('offer'))->toBeNull();
 });
