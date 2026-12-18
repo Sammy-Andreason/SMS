@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Fees\Actions\ApproveDepositRelease;
 use App\Modules\Fees\Actions\RejectDepositRelease;
+use App\Modules\Fees\Actions\VoidDepositRelease;
 use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\Livewire\Refunds\DepositReleases;
 use App\Modules\Fees\Livewire\StudentFees;
@@ -199,4 +200,34 @@ it('shows the accountant why a release was rejected, on the deposit releases lis
     FeeConcessions::decideAs($school, $principal, $accountant, fn () => app(RejectDepositRelease::class)->handle($release, 'Damages not yet assessed'));
 
     Livewire::test(DepositReleases::class)->assertOk()->assertSee(__('fees.refunds.rejected_because'))->assertSee('Damages not yet assessed');
+});
+
+it('shows a deposit released in full as released, with its voucher and day, and offers no Void while a release stands (pilot browser test, Major 3)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'student' => $studentId] = DepositReleaseFixtures::school();
+    $student = Student::query()->findOrFail($studentId);
+
+    // Asked back in part: still held in part, and no Void (VoidDeposit would refuse it).
+    $release = DepositReleaseFixtures::approved($school, $studentId, $principal, $accountant, 4_000, 0, 0);
+    Livewire::test(StudentFees::class, ['student' => $student])
+        ->assertSee(__('fees.student.deposits.status.part_released'))
+        ->assertDontSeeHtml('wire:click="askVoidDeposit(');
+
+    // Released in full and paid: "Released", naming the voucher and its day; still no Void.
+    app(VoidDepositRelease::class)->handle($release, 'Asked for the wrong amount');
+    $whole = DepositReleaseFixtures::approved($school, $studentId, $principal, $accountant, 10_000, 2_500, 0);
+    DepositReleaseFixtures::markPaid($whole->refresh());
+    $tab = Livewire::test(StudentFees::class, ['student' => $student])
+        ->assertSee(__('fees.student.deposits.status.released', ['voucher' => 'RF-2026-000001', 'date' => '15 Nov 2026']))
+        ->assertDontSeeHtml('wire:click="askVoidDeposit(');
+    expect(array_column($tab->viewData('deposit')['deposits'], 'status'))->not->toContain(__('fees.student.deposits.status.standing'));
+});
+
+it('shows the principal\'s reason beside a rejected release on the student\'s fees tab (pilot browser test, Minor 12)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'student' => $studentId] = DepositReleaseFixtures::school();
+    $release = DepositReleaseFixtures::ask($studentId);
+    FeeConcessions::decideAs($school, $principal, $accountant, fn (): FeeDepositRelease => app(RejectDepositRelease::class)->handle($release, 'Damages not yet assessed'));
+
+    Livewire::test(StudentFees::class, ['student' => Student::query()->findOrFail($studentId)])
+        ->assertSee(__('fees.student.deposits.release_status.rejected'))
+        ->assertSee('Damages not yet assessed');
 });

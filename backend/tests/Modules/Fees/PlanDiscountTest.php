@@ -20,6 +20,7 @@ use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\Posting\PlanDiscountGiven;
 use App\Modules\Fees\Queries\ChargeFactsReader;
 use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Fees\Queries\PlanDiscountOffers;
 use App\Modules\Fees\Queries\StudentStatement;
 use App\Modules\Fees\Reports\FeeReports;
 use App\Modules\Ledger\Contracts\ChartAccounts;
@@ -421,6 +422,18 @@ it('offers the net price on the payment form for a day received in time, and the
     // Received on 20 March, in time: the net price, Nu. 1,42,500, is what settles it.
     $screen->set('receivedOn', '2026-03-20')->assertSet('amount', '142500.00')->assertSee('Nu. 142,500.00')
         ->set('receivedOn', '2026-04-01')->assertSet('amount', '150000.00');
+});
+
+it('says beside "Owed" on the payment form when it is the price with a plan discount, in the deposit release form\'s words (pilot browser test, Major 8)', function (): void {
+    ['pema' => $pema] = pdSchool();
+    FeeDues::generate($pema, '2026-03-01');
+    $hint = __('fees.deposit.owed_now_offer', ['offer' => PlanDiscountOffers::text(Money::ngultrum(7_500), CarbonImmutable::parse('2026-03-31'))]);
+
+    // Received in time: owed is the net price, and the form says why.
+    $screen = Livewire::test(Record::class)->call('choose', $pema->student_id)->set('receivedOn', '2026-03-20')
+        ->assertSee(__('fees.payments.record.owed_total', ['total' => 'Nu. 142,500.00']))->assertSee($hint);
+    // Received after the last day: the full price, and nothing said of a discount.
+    $screen->set('receivedOn', '2026-04-01')->assertSee(__('fees.payments.record.owed_total', ['total' => 'Nu. 150,000.00']))->assertDontSee($hint);
 });
 
 it('takes no lock of its own: a payment that earns the discount, and an advance pass that does, lock as any other', function (): void {

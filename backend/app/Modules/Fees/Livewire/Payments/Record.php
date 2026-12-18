@@ -19,6 +19,7 @@ use App\Modules\Fees\Queries\DuplicateReference;
 use App\Modules\Fees\Queries\DuplicateWarning;
 use App\Modules\Fees\Queries\FeeCollections;
 use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Fees\Queries\PlanDiscountOffers;
 use App\Modules\Fees\Queries\StudentLookup;
 use App\Modules\Fees\Support\DepositAccounts;
 use App\Modules\Fees\Support\ReceiptLinks;
@@ -216,6 +217,12 @@ class Record extends Component
         $this->lineDone = $this->lineBank === null ? app(BankLines::class)->done($this->lineId) : null;
         if ($this->lineDone === null) {
             $this->fromBankLine();
+        }
+        // Opened from a student's fees tab (`?student=`): that student chosen (pilot browser test, Minor 19). An id that
+        // is no student of this school chooses nobody.
+        $for = request()->query('student');
+        if ($this->lineId === '' && is_string($for)) {
+            $this->choose($for);
         }
     }
 
@@ -774,8 +781,10 @@ class Record extends Component
     /**
      * The students on the form with their open charges, each with what it owes and its allocation field, and what the
      * student already holds in advance and may use (null: nothing; review I1, so the clerk sees it before taking more).
+     * Beside what is owed, while an offer is live on the day received, that it is the price with the plan discount, in
+     * the deposit release form's words (PlanDiscountOffers::owedNowHint(); pilot browser test, Major 8).
      *
-     * @return list<array{id: string, name: string, admissionNo: string, owed: string, held: string|null, charges: list<array{id: string, description: string, due: string, owed: string}>, advance: string|null}>
+     * @return list<array{id: string, name: string, admissionNo: string, owed: string, owedHint: string|null, held: string|null, charges: list<array{id: string, description: string, due: string, owed: string}>, advance: string|null}>
      */
     private function studentRows(): array
     {
@@ -787,6 +796,7 @@ class Record extends Component
         $day = $this->receivedDay();
         $totals = Outstanding::totals($open, $day);
         $held = Outstanding::usableAdvance($ids);
+        $offers = PlanDiscountOffers::byStudent($ids, $day);
         $students = [];
         foreach ([Student::query()->find($this->studentId), ...$this->siblings()] as $student) {
             if ($student !== null) {
@@ -807,6 +817,7 @@ class Record extends Component
                 'name' => $student->fullName(),
                 'admissionNo' => $student->admission_no,
                 'owed' => ($totals[$id] ?? Money::zero())->format(),
+                'owedHint' => PlanDiscountOffers::owedNowHint($offers, $id),
                 'held' => isset($held[$id]) ? $held[$id]->format() : null,
                 'charges' => array_map(fn (OpenCharge $charge): array => [
                     'id' => $charge->chargeId,

@@ -14,8 +14,10 @@ use App\Modules\Fees\Actions\SetFeePlan;
 use App\Modules\Fees\Actions\SetPlanForMany;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Livewire\Calendar;
+use App\Modules\Fees\Livewire\Payments\Record;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
+use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\DuesContext;
@@ -328,4 +330,19 @@ it('lets the second quarter, June to August, be issued on 1 April: an instalment
     ])
         ->and($tuition[1][5])->toBe('2026-04-10')
         ->and(array_values(apcRows($year, FeePlan::Quarterly))[1])->toBe('quarterly 2: 2026-06-01..2026-08-31 issued 2026-04-01 due 2026-04-10');
+});
+
+it('shows the "plan not in the calendar" refusal under the student on the payment form screen, and records nothing (pilot browser test, not tested there)', function (): void {
+    ['section' => $section] = apcOldYear();
+    SchoolSetting::query()->create(['key' => 'fees.default_plan', 'value' => 'quarterly']);
+    app(Settings::class)->forget();
+    $karma = FeeEnrolments::enrol($section, 'Karma');
+    $message = __('fees.enrolment.plan_not_in_calendar', ['year' => '2026', 'plan' => 'quarterly']);
+
+    $screen = Livewire::test(Record::class)->call('choose', $karma->student_id)
+        ->set('method', 'mbob')->set('depositAccount', FeePayments::account())->set('bankRef', 'MB-APC-9')->set('amount', '1000')
+        ->call('save');
+    $screen->assertHasErrors("split.{$karma->student_id}");
+    $screen->assertSee($message);
+    expect(FeePayment::query()->whereHas('lines', fn ($lines) => $lines->where('student_id', $karma->student_id))->exists())->toBeFalse();
 });

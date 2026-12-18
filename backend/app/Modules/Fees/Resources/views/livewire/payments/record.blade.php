@@ -72,7 +72,7 @@
                     <div class="flex flex-wrap items-center gap-2">
                         <h2 class="m-0 text-[18px]">{{ $row['name'] }}</h2>
                         <span class="ui-pill ui-pill-mute">{{ $row['admissionNo'] }}</span>
-                        <span class="text-muted">{{ __('fees.payments.record.owed_total', ['total' => $row['owed']]) }}</span>
+                        <span class="text-muted">{{ __('fees.payments.record.owed_total', ['total' => $row['owed']]) }}@if ($row['owedHint'] !== null) · {{ $row['owedHint'] }}@endif</span>
                         @if ($row['held'] !== null)
                             <span class="text-muted">{{ __('fees.payments.record.held', ['amount' => $row['held']]) }}</span>
                         @endif

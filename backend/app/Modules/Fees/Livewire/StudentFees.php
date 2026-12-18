@@ -16,11 +16,13 @@ use App\Modules\Fees\Actions\RequestWriteOff;
 use App\Modules\Fees\Actions\VoidDeposit;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\AdjustmentRequestStatus;
+use App\Modules\Fees\Calculation\BankRefKey;
 use App\Modules\Fees\Calculation\ChargeStatus;
 use App\Modules\Fees\Calculation\HeldAdvance;
 use App\Modules\Fees\Calculation\MonthRange;
 use App\Modules\Fees\ChargeState;
 use App\Modules\Fees\DepositKind;
+use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeCharge;
@@ -32,6 +34,7 @@ use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\ChargeFactsReader;
+use App\Modules\Fees\Queries\ClaimJournal;
 use App\Modules\Fees\Queries\DepositsHeld;
 use App\Modules\Fees\Queries\LeaverCharges;
 use App\Modules\Fees\Queries\Outstanding;
@@ -56,6 +59,7 @@ use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
@@ -580,7 +584,7 @@ class StudentFees extends Component
             'balance' => ['owed' => $owed->format(), 'overdue' => $overdue->format(), 'advance' => $books->format(), 'free' => $payments['asked']->isPositive() ? $payments['advance']->format() : null],
             'canApplyAdvance' => $canApplyAdvance,
             'freeAdvance' => $held->format(),
-            'recordUrl' => $this->addUrlFor(FeesPermission::PAYMENT_RECORD, 'fees.payments.record'),
+            'recordUrl' => $this->addUrlFor(FeesPermission::PAYMENT_RECORD, 'fees.payments.record', ['student' => $student->id]),
             'proposeUrl' => $enrolments === [] ? null : $this->addUrlFor(FeesPermission::CONCESSION_MANAGE, 'fees.concessions.create', ['enrolment' => $enrolments[0]['id']]),
             'canAdjust' => $canAdjust,
             'canWriteOff' => $canWriteOff,
@@ -602,7 +606,7 @@ class StudentFees extends Component
      * form's options, and the history: each deposit (its number, kind, day, method and number, amount, status, the
      * receipt to print for one received, and Void where VoidDeposit allows it now) and each release.
      *
-     * @return array{shown: bool, held: string, canRecord: bool, canRelease: bool, available: string, owedNow: string, owedNowHint: string|null, stillToBill: string|null, methodOptions: array<string, string>, accountOptions: array<string, string>, isCheque: bool, needsReference: bool, deposits: list<array<string, mixed>>, releases: list<array<string, mixed>>, asked: array{receipt: string, amount: string}|null}
+     * @return array{shown: bool, held: string, canRecord: bool, canRelease: bool, available: string, owedNow: string, owedNowHint: string|null, stillToBill: string|null, methodOptions: array<string, string>, accountOptions: array<string, string>, isCheque: bool, needsReference: bool, claimWaiting: bool, deposits: list<array<string, mixed>>, releases: list<array<string, mixed>>, asked: array{receipt: string, amount: string}|null}
      */
     private function deposit(string $studentId, CarbonImmutable $today): array
     {
@@ -620,6 +624,7 @@ class StudentFees extends Component
             $this->depositAccount = (string) array_key_first($accounts);
         }
         $asked = $this->asking === 'void_deposit' ? $deposits->firstWhere('id', $this->askingAbout) : null;
+        $statuses = self::depositStatuses($deposits, $releases, $available);
 
         return [
             'shown' => $setUp || $deposits->isNotEmpty(),
@@ -634,7 +639,11 @@ class StudentFees extends Component
             'accountOptions' => $accounts,
             'isCheque' => $method === PaymentMethod::Cheque,
             'needsReference' => $method?->needsReference() ?? false,
+            // Payment proof from a parent waiting with the number typed (pilot browser test, Minor 17; the payment form's R174).
+            'claimWaiting' => $this->depositing && $method !== null && $method !== PaymentMethod::Cheque && $method->needsReference()
+                && ($key = BankRefKey::normalise($this->depositRef)) !== '' && ClaimJournal::waiting($key),
             'deposits' => array_values($deposits->map(fn (FeeDeposit $row): array => [
+                'status' => $statuses[$row->id] ?? (string) __('fees.student.deposits.status.voided'),
                 'id' => $row->id,
                 'number' => $row->receipt_no,
                 'kind' => (string) __('fees.student.deposits.kind.'.$row->kind->value),
@@ -643,7 +652,8 @@ class StudentFees extends Component
                 'amount' => $row->amount->format(),
                 'voided' => $row->voided_at !== null,
                 'printUrl' => $row->kind === DepositKind::Received ? route('fees.deposits.print', ['school' => $school, 'deposit' => $row]) : null,
-                'canVoid' => $row->voided_at === null && $void->allows($row),
+                // Only while none of it is asked back or released: VoidDeposit refuses it otherwise (browser test, Major 3).
+                'canVoid' => $row->voided_at === null && $available->compare($row->amount) >= 0 && $void->allows($row),
             ])->all()),
             'releases' => array_values($releases->map(fn (FeeDepositRelease $row): array => [
                 'asked' => $row->requested_on->translatedFormat(Column::DATE_FORMAT),
@@ -651,11 +661,48 @@ class StudentFees extends Component
                 'damages' => $row->damages_amount->format(),
                 'fees' => $row->fees_amount->format(),
                 'status' => (string) __('fees.student.deposits.release_status.'.$row->status->value),
+                // The principal's reason beside a rejected one (browser test, Minor 12): the reject dialog says the accountant sees it.
+                'rejectedBecause' => $row->status === DepositReleaseStatus::Rejected && $row->decision_reason !== null ? $row->decision_reason : null,
                 'number' => $row->refund_no ?? '',
                 'reason' => $row->reason,
             ])->all()),
             'asked' => $asked instanceof FeeDeposit ? ['receipt' => $asked->receipt_no, 'amount' => $asked->amount->format()] : null,
         ];
+    }
+
+    /**
+     * Each standing deposit's status in words (pilot browser test, Major 3): what the student's releases asked back,
+     * requested, approved or paid (all that DepositsHeld::available() takes off), is taken from the oldest deposit
+     * first; one with none of it taken is held, one with all of it taken is released (naming the latest paid release's
+     * voucher and day, or "asked back" while it is not paid yet), and one between is part released.
+     *
+     * @param  Collection<int, FeeDeposit>  $deposits
+     * @param  Collection<int, FeeDepositRelease>  $releases
+     * @return array<string, string> by deposit id; voided ones left out
+     */
+    private static function depositStatuses(Collection $deposits, Collection $releases, Money $available): array
+    {
+        $standing = $deposits->filter(fn (FeeDeposit $row): bool => $row->voided_at === null)->sortBy([['received_on', 'asc'], ['id', 'asc']]);
+        $taken = Money::sum(array_values($standing->map(fn (FeeDeposit $row): Money => $row->amount)->all()))->minusAllowingNegative($available);
+        $paid = $releases->first(fn (FeeDepositRelease $row): bool => $row->status === DepositReleaseStatus::Paid);
+        $released = match (true) {
+            $paid === null => (string) __('fees.student.deposits.status.asked_back'),
+            $paid->refund_no === null => (string) __('fees.student.deposits.status.released_on', ['date' => $paid->paid_on?->translatedFormat(Column::DATE_FORMAT) ?? '']),
+            default => (string) __('fees.student.deposits.status.released', ['voucher' => $paid->refund_no, 'date' => $paid->paid_on?->translatedFormat(Column::DATE_FORMAT) ?? '']),
+        };
+
+        $statuses = [];
+        foreach ($standing as $row) {
+            $part = $taken->isPositive() ? $taken->min($row->amount) : Money::zero();
+            $taken = $taken->minusAllowingNegative($part);
+            $statuses[$row->id] = match (true) {
+                $part->isZero() => (string) __('fees.student.deposits.status.standing'),
+                $part->compare($row->amount) >= 0 => $released,
+                default => (string) __('fees.student.deposits.status.part_released'),
+            };
+        }
+
+        return $statuses;
     }
 
     /**

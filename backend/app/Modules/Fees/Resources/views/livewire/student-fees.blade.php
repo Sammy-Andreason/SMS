@@ -123,6 +123,9 @@
                 <x-ui::field.select name="depositAccount" :label="__('fees.student.deposit_form.account')" :options="$deposit['accountOptions']" :placeholder="false" required />
                 @if ($deposit['needsReference'])
                     <x-ui::field.input name="depositRef" :label="$deposit['isCheque'] ? __('fees.student.deposit_form.reference_cheque') : __('fees.student.deposit_form.reference')" modifier=".live.blur" required />
+                    @if ($deposit['claimWaiting'])
+                        <p class="ui-note ui-note-warn m-0" role="status">{{ __('fees.student.deposit_form.claim_waiting') }}</p>
+                    @endif
                 @endif
                 @if ($offerSameTransfer)
                     <x-ui::field.toggle name="depositSameTransfer" :label="__('fees.student.deposit_form.same_transfer')" :hint="__('fees.student.deposit_form.same_transfer_hint')" />
@@ -339,7 +342,7 @@
                                     <td>{{ $row['date'] }}</td>
                                     <td>{{ $row['method'] }}</td>
                                     <td class="text-right tabular-nums">{{ $row['amount'] }}</td>
-                                    <td><span @class(['ui-pill', 'ui-pill-good' => ! $row['voided'], 'ui-pill-mute' => $row['voided']])>{{ $row['voided'] ? __('fees.student.deposits.status.voided') : __('fees.student.deposits.status.standing') }}</span></td>
+                                    <td><span @class(['ui-pill', 'ui-pill-good' => ! $row['voided'], 'ui-pill-mute' => $row['voided']])>{{ $row['status'] }}</span></td>
                                     <td class="text-right whitespace-nowrap">
                                         @if ($row['printUrl'] !== null)
                                             <a href="{{ $row['printUrl'] }}" class="ui-btn" target="_blank" rel="noopener">{{ __('fees.student.deposits.print') }}</a>
@@ -376,7 +379,12 @@
                                     <td class="text-right tabular-nums">{{ $row['refund'] }}</td>
                                     <td class="text-right tabular-nums">{{ $row['damages'] }}</td>
                                     <td class="text-right tabular-nums">{{ $row['fees'] }}</td>
-                                    <td><span class="ui-pill ui-pill-mute">{{ $row['status'] }}</span></td>
+                                    <td>
+                                        <span class="ui-pill ui-pill-mute">{{ $row['status'] }}</span>
+                                        @if ($row['rejectedBecause'] !== null)
+                                            <span class="block text-muted">{{ __('fees.student.deposits.rejected_because', ['reason' => $row['rejectedBecause']]) }}</span>
+                                        @endif
+                                    </td>
                                     <td>{{ $row['number'] }}</td>
                                     <td>{{ $row['reason'] }}</td>
                                 </tr>
