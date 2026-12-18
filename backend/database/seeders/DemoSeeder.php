@@ -114,11 +114,12 @@ use LogicException;
  *    learning resource fee Nu. 2,000 a year) with the annual plan 5% off if paid within 30 days (pilot plan F2.4,
  *    spec R4; quarterly and half-yearly no discount), its quarterly instalments issued on 1 March,
  *    1 April, 1 July and 1 October and its second half-yearly one on 1 July (each due on the 10th; pilot plan F1.2);
- *    one student quarterly, three half-yearly and three annual, the rest monthly; one 25% scholarship and one 5%
- *    Sibling concession for a second child on annual (each proposed by the accountant, approved by the principal);
+ *    one student quarterly, three half-yearly and four annual, the rest monthly; one 25% scholarship, a 5% Sibling
+ *    concession for a second child and a 10% one for a third child, both on annual (each proposed by the accountant,
+ *    approved by the principal);
  *    one opening arrears and one opening credit; the annual payers' year charged on 1 March, the rest of the dues
  *    generated to today; the year paid in time in March by a lump-sum payer (Nu. 1,42,500, the discount of Nu. 7,500
- *    earned) and by the second child (Nu. 1,35,000), each entered on the day received, and late on 1 April by the
+ *    earned), by the second child (Nu. 1,35,000) and by the third (Nu. 1,27,500), each entered on the day received, and late on 1 April by the
  *    third annual payer (Nu. 1,42,500, the Nu. 7,500 still owed); a leaver charged through the half-year they leave in
  *    (the school's rule, pilot plan F3.2): one monthly payer who left on 14 April, billed March to August, and one who
  *    left the same day and came back on 5 October, never settled, whose one month away (September) is settled;
@@ -200,7 +201,7 @@ class DemoSeeder extends Seeder
     /** The pilot's students (by index, in admission order) on each plan other than monthly, and given a concession or an opening balance. */
     private const array HALF_YEARLY = [4, 5, 6];
 
-    private const array ANNUAL = [3, 7, 8];
+    private const array ANNUAL = [3, 7, 8, 19];
 
     /**
      * The annual payers (pilot plan F2.4): the second child of a sibling pair, with a 5% Sibling concession, who pays
@@ -212,6 +213,12 @@ class DemoSeeder extends Seeder
     private const int LUMP_SUM = 7;
 
     private const int LATE_ANNUAL = 8;
+
+    /**
+     * A third child on annual (pilot plan Z1, spec 6.2): a 10% Sibling concession on the full fee, who pays the year less
+     * both in March, Nu. 1,27,500. Its guardian is the one shared with the second school, not the sibling pair's (R214).
+     */
+    private const int SIBLING_THIRD = 19;
 
     /** The pilot's one quarterly payer (pilot plan F1.2), from the first fee month. */
     private const int QUARTERLY = 18;
@@ -500,6 +507,10 @@ class DemoSeeder extends Seeder
             $heads['TUI'] ?? throw new LogicException('no tuition head'), ConcessionMethod::Percent, '0.05', null, $start, null, 'Second child in the school');
         $this->as($school, $principal, fn (): FeeConcession => app(ApproveConcession::class)->handle($sibling));
         $this->actAs($school, $accountant);
+        $third = app(ProposeConcession::class)->handle($enrolments[self::SIBLING_THIRD], FeeConcessionType::query()->where('name', 'Sibling')->firstOrFail(),
+            $heads['TUI'] ?? throw new LogicException('no tuition head'), ConcessionMethod::Percent, '0.1', null, $start, null, 'Third child in the school');
+        $this->as($school, $principal, fn (): FeeConcession => app(ApproveConcession::class)->handle($third));
+        $this->actAs($school, $accountant);
         // The annual plan 5% off when paid within 30 days of issue (spec R4), set on the draft before it is published (a
         // published term is frozen); quarterly and half-yearly keep the draft's, no discount.
         app(PublishSchedule::class)->handle($draft, $start, $lines, [...$draft->rates(), FeePlan::Annual->value => '0.05'], [FeePlan::Annual->value => 30]);
@@ -569,7 +580,7 @@ class DemoSeeder extends Seeder
     {
         $inTime = $start->addDays(19)->min($today);
         $late = $start->addMonthNoOverflow();
-        $payments = [[self::SIBLING_SECOND, 135_000, $inTime, 'MB-DEMO-1004'], [self::LUMP_SUM, 142_500, $inTime, 'MB-DEMO-1005']];
+        $payments = [[self::SIBLING_SECOND, 135_000, $inTime, 'MB-DEMO-1004'], [self::LUMP_SUM, 142_500, $inTime, 'MB-DEMO-1005'], [self::SIBLING_THIRD, 127_500, $inTime, 'MB-DEMO-1007']];
         if (! $late->greaterThan($today)) {
             $payments[] = [self::LATE_ANNUAL, 142_500, $late, 'MB-DEMO-1006'];
         }

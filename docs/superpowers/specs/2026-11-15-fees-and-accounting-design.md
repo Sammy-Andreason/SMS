@@ -450,7 +450,7 @@ budget_lines           budget_id, account_id, fiscal_period_id null, amount
 
 - `money_kind` is allowed only on postable asset accounts. A money account is a control account for manual journals in one sense only: a manual journal may post to it (a correction, an owner's deposit), but the reconciliation will show the line until it is matched.
 - A financial year is created with its twelve monthly periods. `EnsureNextFiscalYear` (§9.1) creates the next year sixty days before the current one ends, so a posting never fails for want of a period.
-- **Mapping keys** used by this plan: `fees.receivable`, `fees.advance`, `fees.bad_debts`, `ledger.opening_equity`, `payables.payable`, `payables.tax_withheld`, `banking.charges`, `banking.interest`. Fee income and concession accounts come from the fee head, not from a mapping. Reserved for Stage 3: `payroll.net_pay_payable` and the deduction payables.
+- **Mapping keys** used by this plan: `fees.receivable`, `fees.advance`, `fees.bad_debts`, `ledger.opening_equity`, `payables.payable`, `payables.tax_withheld`, `banking.charges`, `banking.interest`, and from the pilot plan (2026-12-15) `fees.deposit` (2400) and `fees.deposit_kept` (4295). Fee income and concession accounts come from the fee head, not from a mapping. Reserved for Stage 3: `payroll.net_pay_payable` and the deduction payables.
 
 **The standard school chart template (D36).** It is fixed reference data in code (ARCHITECTURE §3.7, third kind): `Ledger/Templates/school_standard.php`. `ApplyChartTemplate` copies it into the school's `ledger_accounts` and mappings once; after that the school owns its chart and may add, rename or archive accounts. Accounts with a `system_key` cannot be archived while a mapping or a fee head uses them.
 
@@ -470,7 +470,7 @@ budget_lines           budget_id, account_id, fiscal_period_id null, amount
 | 2200 | Tax deducted at source payable | liability | `payables.tax_withheld` |
 | 2300 | Salaries payable | liability | control, party: staff; reserved for Stage 3 |
 | 2310 | Statutory deductions payable | liability | group; reserved for Stage 3 |
-| 2400 | Refundable deposits held | liability | |
+| 2400 | Security deposits held | liability | control, party: student; `fees.deposit`. **Amended (pilot plan B2.1):** was "Refundable deposits held", a plain liability. A school whose 2400 already had entries keeps it and gets the first free code of 2410 to 2499 instead (`ledger:security-deposits`, R24). |
 | 2500 | Loans | liability | financing |
 | 3000 | Owner's capital | equity | financing |
 | 3100 | Accumulated surplus | equity | `ledger.accumulated_surplus`; no closing entries (D47). **Amended (B1 review): 3100 is posted only by the opening journal (`kind = opening`); G1 adds its posted balance to the computed accumulated surplus.** |
@@ -484,7 +484,7 @@ budget_lines           budget_id, account_id, fiscal_period_id null, amount
 | 4060 | Enrichment program fees | income | head: Enrichment program |
 | 4090 | Miscellaneous fee income | income | head: Miscellaneous |
 | 4100 | Fee concessions and scholarships | income (contra) | concession account of every head by default |
-| 4200 | Other income | income | group: 4210 Bank interest (`banking.interest`), 4220 Donations and grants, 4290 Sundry income |
+| 4200 | Other income | income | group: 4210 Bank interest (`banking.interest`), 4220 Donations and grants, 4290 Sundry income, 4295 Deposits kept for damages (`fees.deposit_kept`; pilot plan B2.1, R46) |
 | 5000 | Staff costs | expense | group: 5010 Salaries, 5020 Allowances, 5030 Employer contributions, 5040 Staff training and welfare |
 | 5100 | Teaching and learning | expense | group: 5110 Books and learning materials, 5120 Stationery and printing, 5130 Activities and events, 5140 Enrichment program costs |
 | 5200 | Premises | expense | group: 5210 Rent, 5220 Electricity and water, 5230 Repairs and maintenance, 5240 Cleaning and security |
@@ -576,6 +576,10 @@ Settings keys registered by this plan (each typed, validated and audited; the de
 | `ledger.manual_journal.needs_approval` | off | D42 |
 | `banking.match.date_window_days` | 3 | D45 |
 | `ledger.switch_over_date` | set in Books setup | D46 |
+| `payables.bill.principal_limit` | not set (one tier) | D40 as amended (pilot plan B1.2) |
+| `fees.deposit.amount` | not set (pre-fills the deposit form and drives the "no deposit yet" list only) | D54 |
+| `fees.deposit.format` | `DEP-{FY}-{000000}` | D54 |
+| `fees.leaver.charged_through` | `month` (or `half_year`) | D22 as amended, D57 |
 
 The financial year's start month is not a setting: it is the first `fiscal_years` row.
 
@@ -631,9 +635,16 @@ One journal per document event. Party is given where the account is a control ac
 | P17 | `banking.adjustment`, `recorded` — money in (interest) | Bank | Counter account (default Bank interest) |
 | P18 | `ledger.manual`, `posted` | as entered | as entered |
 | P19 | `ledger.opening`, `posted` | as entered | as entered, balancing to Opening balance equity |
+| P20 | `fees.deposit_release`, `paid`: the refund paid | Security deposits held (student) | Bank or cash |
+| P21 | `fees.deposit_release`, `kept`: kept for damages (on approval) | Security deposits held (student) | Deposits kept for damages |
+| P22 | `fees.payment`, `recorded`, from the security deposit (on approval of a release's fees part) | Security deposits held (student) | Fees received in advance (student); the advance then settles what is owed (P8) |
+| P23 | `fees.adjustment`, `applied`: plan discount given for paying in time | Concession account of the head (Fee concessions and scholarships) | Fees receivable (student) |
+| P24 | `fees.deposit`, `recorded`: a deposit received | Bank or cash | Security deposits held (student) |
+| P25 | `fees.deposit`, `recorded`: a deposit brought from the old books (dated the switch-over day) | Opening balance equity | Security deposits held (student) |
 | any | void or reversal | `Poster::reverse`: the mirror journal, same parties | |
 
 Notes:
+- P20 to P25 come from the pilot plan (2026-12-15; its design `docs/superpowers/specs/2026-12-15-pilot-school-fees-design.md` sections 4.2 and 6.1). P18 and P19 are the ledger's own, so the deposit received and the opening deposit are P24 and P25 (R45). A paid release that kept damages has two journals under one source; a void reverses each under its own event (`refund_voided`, `kept_voided`), and a voided deposit is reversed under `voided`. A plan discount taken back is P23 reversed through the Poster, dated no earlier than the discount, and a void's surplus move and discount are dated no earlier than the newest allocation in force (R180).
 - P6 puts every line of one payment in **one** journal, so the bank side is one line of the full amount. That line is what a statement line matches.
 - **Cancelling a charge that has a concession**, in one transaction. Whole charge: first reverse the concession adjustment (the reverse of P3), then cancel the **gross** amount (P4). Worked example: charge 100, concession 20. After P1 and P3: income 100, concessions 20, receivable 80. Reverse P3: concessions 0, receivable 100. P4 for 100: income 0, receivable 0. Part of a charge (a leaver's later months): reverse the concession, cancel the gross of the months dropped, then write a new concession for the months kept. The over-settlement trigger (§5.2) is satisfied at each step because the reversal comes first.
 - **Releases made by voiding a payment post nothing of their own.** Reversing the payment's journal already moves the receivable back. P9 is posted only when an allocation is released while its payment stands (a paid charge is cancelled). Later "advance applied" journals (P8) of a voided payment are each reversed.
@@ -679,6 +690,7 @@ All of ARCHITECTURE §4.2 applies as written. In summary, with the test that pro
 | A statement file, and a statement line, is imported once | `unique (bank_account, file_sha256)`; `unique (bank_account, line_hash)` |
 | A statement line and a journal line are not over-matched | Constraint trigger on `bank_matches`, serialised by locking the bank account row |
 | An approval is not by its maker, and has the permission and the threshold | The shared approval guard (ARCHITECTURE §3.13); discovered test over every approvable model |
+| Deposits held per student equal Security deposits held per student (the third per-student tie, beside the receivable and the advance; pilot plan B2.2a) | `PerStudentTie` in `FeesSubledgerChecks`, run by `ledger:verify`; only in a school with the `fees.deposit` mapping, and a finding there without it only if a deposit exists. A trigger refuses a release that would take a student's deposit below nothing. |
 
 **The duplicate journal number check, in full.**
 - The clerk types the number as it appears in mBoB or MPay. `bank_ref_key` is that text trimmed, upper-cased, with spaces and dashes removed.
@@ -786,6 +798,9 @@ Code checks permissions; each module's manifest maps roles to them (ARCHITECTURE
 | `ledger.budget.approve` | | ✓ | | |
 | `payables.supplier.manage`, `payables.bill.manage`, `payables.bill.pay`, `payables.pettycash.spend` | ✓ | | | |
 | `payables.bill.approve` (above the limit) | | ✓ | | |
+| `payables.bill.approve_high` (above the principal's limit; pilot plan B1.1) | | | | |
+| `fees.deposit.record` (record a deposit, ask for its release, void; pilot plan B2.2a) | ✓ | | | |
+| `fees.deposit.approve` (approve or reject a release; pilot plan B2.4b) | | ✓ | | |
 | `payables.report.view` | ✓ | ✓ | ✓ | ✓ |
 | `banking.account.manage`, `banking.transfer.create`, `banking.statement.import`, `banking.reconcile` | ✓ | | | |
 | `banking.report.view` | ✓ | ✓ | ✓ | ✓ |
@@ -794,6 +809,7 @@ Code checks permissions; each module's manifest maps roles to them (ARCHITECTURE
 - **Accountant** does the work. **Principal** approves and sees everything, and holds the few powers that undo something (void later, reopen, override). **School admin** switches the modules on and off (the accountant's setup permission also switches its own module on, the first time only, at the end of setup; ruling 2026-11-15), sets the limits and sees reports, but records no money. **Support** sees, never writes money: a support session must not be able to record or void a payment.
 - **Facilitator, librarian, parent, student:** nothing in this plan. A class facilitator does not see who has paid (D33).
 - The accountant may void a payment **on the school day it was recorded** under `fees.payment.record` (a typing mistake noticed at once). After that day only `fees.payment.void` can (D20). The Action enforces this, not the screen.
+- `payables.bill.approve_high` is held by no built-in role: a school that sets `payables.bill.principal_limit` makes its own role (the seeded pilot calls it "Director") holding it and `payables.report.view` (R50). Raising or removing the principal's limit needs it; lowering it, or setting it the first time while a live holder exists, needs only `settings.money.manage` (R49). `fees.deposit.record` and `fees.deposit.approve` are a maker and approver pair; so are `payables.bill.approve` and `payables.bill.approve_high`.
 - Navigation shows a module's items only if `school_modules` has it and the user holds a permission in it.
 
 ### 6.2 What each role sees
@@ -1207,7 +1223,7 @@ Each row is a drafted rule. Please mark each **confirm** or write the correction
 | # | Rule | Default | Ask |
 |---|------|---------|-----|
 | D21 | Joining mid-year | Charged from the month of joining. **A part month is a full month.** Once-a-year heads are charged in full. | Owner |
-| D22 | Leaving mid-year | Charged up to and including the month of leaving. Unpaid charges for later months are cancelled by the accountant from a worklist. **Fees already paid are not refunded** (the pilot's undertaking says so). | Owner |
+| D22 | Leaving mid-year | Charged up to and including the month of leaving. Unpaid charges for later months are cancelled by the accountant from a worklist. **Fees already paid are not refunded** (the pilot's undertaking says so). **Amended (pilot plan F3.1):** the rule is a setting, `fees.leaver.charged_through`: `month`, this row, is the default; `half_year` is D57. | Owner; the setting: Owner, to confirm (pilot plan R199, R209) |
 | D23 | Arrears into the next year | They stay on the student's account and remain due. Nothing is copied or re-billed. Promotion is not blocked by arrears. | Owner |
 | D24 | Late fee | **None.** A late fee can be added by hand as a one-off charge. | Owner |
 | D25 | Refunds | Only of money held in advance (an overpayment or a duplicate payment). Always approved by the principal. Paid by transfer, cheque or cash. | Owner |
@@ -1235,7 +1251,7 @@ Each row is a drafted rule. Please mark each **confirm** or write the correction
 |---|------|---------|-----|
 | D33 | Roles | Accountant records and prepares. Principal approves and sees all reports. School admin sees reports and sets limits. **Class facilitators do not see fee status.** Support access is read-only for money. Full table in §6.1. | Owner |
 | D34 | Approving your own request | Never allowed, even for someone who is both accountant and principal. A school needs a second approver. | Owner |
-| D40 | Bills: approval | The principal approves any bill **above Nu. 10,000**. At or below it, the accountant's submit is the approval. An approved bill may be paid without a second approval. A bill needs its photo. | Accountant |
+| D40 | Bills: approval | The principal approves any bill **above Nu. 10,000**. At or below it, the accountant's submit is the approval. An approved bill may be paid without a second approval. A bill needs its photo. **Amended (pilot plan B1):** two limits. A second money setting, `payables.bill.principal_limit` (not set by default: one tier, as before), must be above the approval limit; a bill above it waits for a holder of `payables.bill.approve_high` (a director), either of whom may decide it alone (R1). Its tier is fixed by amount when it is submitted (R18). Only a director may raise or remove that limit (R49). The pilot: Nu. 10,000 and Nu. 50,000. | Accountant; the second tier: Owner, to confirm (pilot plan R1, R2, R3, R18, R49) |
 | D41 | Petty cash | A float of **Nu. 10,000**. A single voucher is at most **Nu. 2,000**; anything larger is a bill. Top-ups bring the float back to its level. | Accountant |
 | D42 | Manual journals | The accountant posts them without approval. They cannot touch fees receivable, advances or payables. The principal sees them in the journal register. | Accountant |
 | D43 | Month close | The accountant closes. **Only the principal reopens**, with a reason, and it is logged. Months close in order. An unreconciled bank account is a warning the accountant can override with a reason. | Accountant |
@@ -1258,7 +1274,18 @@ Each row is a drafted rule. Please mark each **confirm** or write the correction
 | D50 | Cash flow statement | Direct method (receipts and payments by kind). | Accountant |
 | D52 | Reports for the board and the auditor | A month-end pack: trial balance, income and expenditure, balance sheet, cash flow, bank reconciliations, fee outstanding summary. Year end: the same for the year, plus the general ledger and the receipt register. | Accountant |
 
-**53 defaults: D1 to D53.**
+### The pilot school (pilot plan 2026-12-15)
+
+The pilot plan `docs/superpowers/plans/2026-12-15-pilot-school-fees.md`, with its design `docs/superpowers/specs/2026-12-15-pilot-school-fees-design.md`. Every rule below is off, or unchanged, for a school that does not set it. The rulings named are in that plan's Ledger and in its build reports.
+
+| # | Rule | Default | Ask |
+|---|------|---------|-----|
+| D54 | The security deposit | A family's deposit is **held as a liability per student** (2400 "Security deposits held", a student control account) from the day it is received; it is **never billed** and never income when received (R8). The accountant records it, with its own `DEP-` receipt; deposits held at switch-over come in as opening deposits (R38). On leaving (or at any time, one waiting per student, R36) the accountant asks for a **release in up to three parts**: refund to the family, kept for damages (income, 4295, R46) and used for unpaid fees (a fee payment "From the security deposit", R19, R20, no more than what is owed when asked, R27); the **principal approves** it (R9). A release is voided by the accountant on its day, after that only by the principal (R37, C-8). | Owner, to confirm (R8, R9, R19, R20, R27, R36, R37, R46; R120: deposit money used for fees can later leave as a fee refund) |
+| D55 | The quarterly plan, and a plan added to a year in use | A fourth plan, **quarterly**: four instalments of three fee months, no discount by default (R40). A plan with no rows in a year that is already in use can have its rows added from the Calendar screen (R25). A plan, or a default plan, with no rows in the student's year is refused, never left to bill nobody (R41). The pilot's own dates: quarterly issued 1 March, 1 April, 1 July and 1 October, the half-year's second on 1 July, each due on the 10th (R7, R42). Each quarterly instalment is rounded once, so a year can differ from annual by up to Nu. 2 (m30). | Owner, to confirm (R7, R25, R40, R41, R42) |
+| D56 | A plan discount earned by paying in time | A plan term may carry **pay-by days**. Then the instalment is issued at the full price with the offer written on it (R29), and the discount is given (P23) **only when money received in time covers the net price**, on the received-on date the clerk typed (R48); it is listed in the report **"Plan discounts given"**, which flags those entered after the last day. Money received in time is never placed on the charge beyond its net price (R28). A void or release that leaves it unearned takes it back (R30). A cancellation or write-off ends the offer (R31, as reworded by C-14, R182 and R198: see the HANDOFF). **Sibling and lump-sum discounts add up on the full fee:** Nu. 1,50,000 less 5% less 5% is Nu. 1,35,000; less 10% less 5%, Nu. 1,27,500. In reports a plan discount counts with concessions, in the same account (R33). The pilot: annual 5% within 30 days (R4). | Owner, to confirm (R4, R28, R29, R31, R33, R43, R48, R177) |
+| D57 | A leaver charged through the half-year | With `fees.leaver.charged_through` set to `half_year`, a leaver is charged **through the last month of the half-year they leave in**, for every plan head (R34); the half-years are the year's half-yearly calendar rows (R35), and a leaving day no such row holds is charged by the month rule (R210). Billing continues to that month. A student who comes back has months away only from the month after that half-year; a leaving day already settled keeps the first month away it was settled from, whatever the setting says later (R208, R213). The pilot uses it. | Owner, to confirm (R34, R35, R198, R199, R208, R209, R213) |
+
+**57 defaults: D1 to D57.**
 
 ---
 

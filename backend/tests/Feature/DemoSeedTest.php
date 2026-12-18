@@ -236,9 +236,9 @@ function demoMoneySide(School $pilot, School $second): void
             ->and($once('DEV'))->toBe([$students, $students, ['Nu. 2,000.00']])
             ->and(FeeHead::query()->where('code', 'DEV')->sole()->name)->toBe('Additional learning resource fee')
             ->and($plans['half_yearly'] ?? 0)->toBe(3)
-            ->and($plans['annual'] ?? 0)->toBe(3)
+            ->and($plans['annual'] ?? 0)->toBe(4)
             ->and($plans['quarterly'] ?? 0)->toBe(1)
-            ->and(FeeConcession::query()->whereNotNull('decided_at')->count())->toBe(2)
+            ->and(FeeConcession::query()->whereNotNull('decided_at')->count())->toBe(3)
             ->and(FeeChargeAdjustment::query()->where('kind', AdjustmentKind::Concession)->count())->toBeGreaterThan(0)
             ->and(FeeCharge::query()->where('source', 'opening')->count())->toBe(1)
             ->and(FeePayment::query()->where('method', PaymentMethod::Opening)->count())->toBe(1)
@@ -384,15 +384,17 @@ function demoPilotDiscounts(School $pilot): void
             'Pelden' => ['Nu. 150,000.00', 'Nu. 7,500.00', '2026-03-31', ['plan_discount' => 'Nu. 7,500.00'], ['2026-03-20' => 'Nu. 142,500.00'], 'Nu. 0.00'],
             // Paid on 1 April: too late, Nu. 7,500 still owed.
             'Rinzin' => ['Nu. 150,000.00', 'Nu. 7,500.00', '2026-03-31', [], ['2026-04-01' => 'Nu. 142,500.00'], 'Nu. 7,500.00'],
+            // A third child (Z1): 10% Sibling on the full fee, Nu. 1,27,500 paid on 20 March, the discount earned.
+            'Yangchen' => ['Nu. 150,000.00', 'Nu. 7,500.00', '2026-03-31', ['concession' => 'Nu. 15,000.00', 'plan_discount' => 'Nu. 7,500.00'], ['2026-03-20' => 'Nu. 127,500.00'], 'Nu. 0.00'],
             // The second child: 5% Sibling on the full fee, Nu. 1,35,000 paid on 20 March, the discount earned.
             'Yeshi' => ['Nu. 150,000.00', 'Nu. 7,500.00', '2026-03-31', ['concession' => 'Nu. 7,500.00', 'plan_discount' => 'Nu. 7,500.00'], ['2026-03-20' => 'Nu. 135,000.00'], 'Nu. 0.00'],
         ]);
 
         $rows = iterator_to_array(app(ReportRegistry::class)->get(FeeReports::PLAN_DISCOUNTS_GIVEN)->rows(['from' => '2026-03-01', 'to' => '2026-03-31']), false);
-        expect(array_column($rows, 'name'))->toBe(['Pelden Sample', 'Yeshi Fictive', __('fees.reports.total'), __('fees.reports.plan_discounts_given.late_total')])
-            ->and(array_column($rows, 'flag'))->toBe(['', ''])
-            ->and(array_column($rows, 'entered_on'))->toBe(['20 Mar 2026', '20 Mar 2026'])
-            ->and(array_map(fn (array $row): string => $row['amount'] instanceof Money ? $row['amount']->format() : '', array_slice($rows, 2)))->toBe(['Nu. 15,000.00', 'Nu. 0.00']);
+        expect(array_column($rows, 'name'))->toBe(['Pelden Sample', 'Yangchen Madeup', 'Yeshi Fictive', __('fees.reports.total'), __('fees.reports.plan_discounts_given.late_total')])
+            ->and(array_column($rows, 'flag'))->toBe(['', '', ''])
+            ->and(array_column($rows, 'entered_on'))->toBe(['20 Mar 2026', '20 Mar 2026', '20 Mar 2026'])
+            ->and(array_map(fn (array $row): string => $row['amount'] instanceof Money ? $row['amount']->format() : '', array_slice($rows, 3)))->toBe(['Nu. 22,500.00', 'Nu. 0.00']);
     });
 }
 
