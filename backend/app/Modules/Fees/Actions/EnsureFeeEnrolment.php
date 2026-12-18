@@ -117,7 +117,7 @@ final readonly class EnsureFeeEnrolment
     public static function refusedAs(FieldError $refused, array $as, string $field): FieldError
     {
         return $as[$refused->messageKey]
-            ?? ($refused->messageKey === 'fees.enrolment.plan_not_in_calendar' ? new FieldError($field, $refused->messageKey, $refused->replace) : $refused);
+            ?? ($refused->messageKey === 'fees.enrolment.plan_not_in_calendar' ? new FieldError($field, 'fees.enrolment.plan_not_in_calendar', $refused->replace) : $refused);
     }
 
     private static function existing(Enrolment $enrolment): ?FeeEnrolment
