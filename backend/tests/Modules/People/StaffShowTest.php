@@ -90,9 +90,10 @@ it('shows "in 12 days" beside a contract end 12 days away', function (): void {
     ActsInSchool::setupAdmin($a);
 
     Livewire::test(StaffShow::class, ['staff' => $staff])
-        ->assertSee('2027-03-13')
-        ->assertSee(trans_choice('people.staff.ends_in', 12, ['days' => 12]))
-        ->assertSee('2027-05-01')
+        // Dates read as everywhere else (browser test M10).
+        ->assertSee('13 Mar 2027 (in 12 days)')
+        ->assertDontSee('2027-03-13')
+        ->assertSee('1 May 2027')
         // 61 days away: no count.
         ->assertDontSee(trans_choice('people.staff.ends_in', 61, ['days' => 61]));
 
@@ -105,7 +106,7 @@ it('shows "in 12 days" beside a contract end 12 days away', function (): void {
     }
 
     $staff = inSchool($a, fn (): Staff => app(SaveStaff::class)->handle(['contract_ends_on' => '2027-02-28', 'probation_ends_on' => ''], $staff));
-    $html = Livewire::test(StaffShow::class, ['staff' => $staff])->assertSee('2027-02-28')->html();
+    $html = Livewire::test(StaffShow::class, ['staff' => $staff])->assertSee('28 Feb 2027')->html();
     expect(str_contains($html, 'today') || preg_match('/in \d+ days?/', $html) === 1)->toBeFalse();
 });
 
@@ -182,4 +183,19 @@ it('edits the profile on the form, the CID only for people.staff.private holders
     // Setting the property by hand changes nothing: the form never sends it for them.
     Livewire::test(StaffForm::class, ['staff' => $staff])->set('cid', '11505556667')->call('save');
     expect(inSchool($a, fn (): ?string => Staff::query()->findOrFail($staff->id)->cid))->toBe('11509998887');
+});
+
+it('shows each detail, with "Nothing recorded" where there is none, and dates as everywhere else (browser test M10, M13)', function (): void {
+    [$a] = twoSchools();
+    $bare = inSchool($a, fn (): Staff => app(SaveStaff::class)->handle(['name' => 'Bare Person', 'roles' => []]));
+    $full = profiledStaff($a);
+    ActsInSchool::setupAdmin($a);
+
+    // Livewire's block markers taken out, so each label is followed straight by its value.
+    $html = (string) preg_replace('/<!--.*?-->/s', '', Livewire::test(StaffShow::class, ['staff' => $bare])->html());
+    foreach (['people.staff.staff_no', 'people.staff.cid', 'people.staff.email', 'people.staff.phone', 'people.staff.roles', 'people.staff.employment_type_label', 'people.staff.joined_on', 'people.staff.contract_ends_on', 'people.staff.probation_ends_on'] as $label) {
+        expect($html)->toMatch('/'.preg_quote((string) __($label), '/').'<\/dt>\s*<dd class="m-0 text-muted">'.preg_quote((string) __('people.staff.nothing_recorded'), '/').'/');
+    }
+
+    Livewire::test(StaffShow::class, ['staff' => $full])->assertSeeInOrder([__('people.staff.joined_on'), '1 Feb 2025'])->assertDontSee('2025-02-01');
 });

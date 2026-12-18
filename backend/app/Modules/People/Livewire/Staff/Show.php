@@ -20,6 +20,7 @@ use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\OpensFiles;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Forms\VoidsFromDialog;
+use App\Platform\Ui\Table\Column;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Carbon;
@@ -39,7 +40,8 @@ use Livewire\Component;
  * kind, title, expiry (marked once past the school's today) and the day it was uploaded; Download mints the file's
  * short-lived link only when it is pressed, after the permission check (nothing is minted as the page is drawn), and
  * the download is audited (T92); Void asks a reason (the kit's void dialog) and hides it (VoidStaffDocument, T12).
- * Nothing private is component state: each render reads the record.
+ * Nothing private is component state: each render reads the record. Dates read as everywhere else, "1 Mar 2027"
+ * (browser test M10); a detail with nothing recorded says so rather than being left out (M13).
  *
  * People is core and names no feature module's route, so there is no link to Leave here (T54).
  */
@@ -160,18 +162,19 @@ class Show extends Component
         $date = $endsOn->toDateString();
         // From the two dates as written, each at midnight UTC: whole days, whatever the zones.
         $days = (int) CarbonImmutable::parse($today->toDateString(), 'UTC')->diffInDays(CarbonImmutable::parse($date, 'UTC'), false);
+        $shown = $endsOn->format(Column::DATE_FORMAT);
 
         if ($days < 0 || $days > self::SOON_DAYS) {
-            return $date;
+            return $shown;
         }
 
-        return (string) __('people.staff.ends_on_soon', ['date' => $date, 'when' => trans_choice('people.staff.ends_in', $days, ['days' => $days])]);
+        return (string) __('people.staff.ends_on_soon', ['date' => $shown, 'when' => trans_choice('people.staff.ends_in', $days, ['days' => $days])]);
     }
 
     /**
-     * The Details rows with a value, by label.
+     * The Details rows, by label, each with its value or "Nothing recorded" (browser test M13).
      *
-     * @return list<array{label: string, value: string}>
+     * @return list<array{label: string, value: ?string}>
      */
     private function details(Staff $staff): array
     {
@@ -190,16 +193,14 @@ class Show extends Component
             'people.staff.phone' => $staff->phone,
             'people.staff.roles' => $roles,
             'people.staff.employment_type_label' => $staff->employment_type?->label(),
-            'people.staff.joined_on' => $staff->joined_on?->toDateString(),
+            'people.staff.joined_on' => $staff->joined_on?->format(Column::DATE_FORMAT),
             'people.staff.contract_ends_on' => $staff->contract_ends_on === null ? null : self::shownEnd($staff->contract_ends_on, $today),
             'people.staff.probation_ends_on' => $staff->probation_ends_on === null ? null : self::shownEnd($staff->probation_ends_on, $today),
         ];
 
         $shown = [];
         foreach ($rows as $label => $value) {
-            if ($value !== null && $value !== '') {
-                $shown[] = ['label' => (string) __($label), 'value' => $value];
-            }
+            $shown[] = ['label' => (string) __($label), 'value' => $value === null || $value === '' ? null : $value];
         }
 
         return $shown;
@@ -214,7 +215,7 @@ class Show extends Component
     {
         $current = $staff->currentPosition();
         $rows = array_values($staff->positions()->orderByDesc('effective_from')->get()
-            ->map(fn (StaffPosition $row): array => ['id' => $row->id, 'title' => $row->title, 'department' => $row->department, 'from' => $row->effective_from->toDateString()])
+            ->map(fn (StaffPosition $row): array => ['id' => $row->id, 'title' => $row->title, 'department' => $row->department, 'from' => $row->effective_from->format(Column::DATE_FORMAT)])
             ->all());
 
         return ['current' => $current?->id, 'rows' => $rows];
@@ -233,7 +234,7 @@ class Show extends Component
                 'id' => $row->id,
                 'bank' => $row->bank->label(),
                 'account' => self::ACCOUNT_MASK.' '.$row->account_last4,
-                'from' => $row->effective_from->toDateString(),
+                'from' => $row->effective_from->format(Column::DATE_FORMAT),
             ])
             ->all());
 
@@ -255,9 +256,9 @@ class Show extends Component
                 'id' => $row->id,
                 'kind' => $row->kind->label(),
                 'title' => $row->title,
-                'expires' => $row->expires_on?->toDateString(),
+                'expires' => $row->expires_on?->format(Column::DATE_FORMAT),
                 'expired' => $row->expires_on !== null && $row->expires_on->toDateString() < $today,
-                'uploaded' => $clock->local($row->created_at)->toDateString(),
+                'uploaded' => $clock->local($row->created_at)->format(Column::DATE_FORMAT),
             ])
             ->all());
     }

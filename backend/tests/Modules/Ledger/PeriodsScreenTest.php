@@ -81,10 +81,16 @@ it('shows the months, the next month\'s checklist, and closes it for the account
         ->assertSee(__('ledger.periods.close'))
         ->assertDontSee(__('ledger.periods.reopen'));
 
-    // A draft waiting in January: the line says it blocks, and Close is refused in words.
+    // A draft waiting in January: the line says it blocks, Close is not offered (browser test M16), and sent anyway it
+    // is refused in words before any confirm, once, above the checklist.
     $draft = ManualJournals::stationery('2027-01-20');
-    $screen->call('$refresh')->assertSee(__('ledger.periods.blocks'));
-    $screen->call('askClose', FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->id)->call('confirmClose')->assertHasErrors('formError');
+    $blocked = __('ledger.close.blocked', ['checks' => __('ledger.close.check.'.LedgerCloseChecks::NO_DRAFTS)]);
+    $screen->call('$refresh')->assertSee(__('ledger.periods.blocks'))
+        ->assertDontSee(__('ledger.periods.close'))->assertSee(__('ledger.periods.put_right_first'));
+    $screen->call('askClose', FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->id)
+        ->assertSet('asking', '')->assertDontSeeHtml('role="alertdialog"')->assertHasErrors('formError');
+    expect(substr_count($screen->html(), e($blocked)))->toBe(1);
+    $screen->call('confirmClose');
     $screen->assertSee(__('ledger.close.check.'.LedgerCloseChecks::NO_DRAFTS));
     expect(FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->status)->toBe(PeriodStatus::Open);
 
@@ -136,6 +142,8 @@ it('a warning on the screen takes a reason, kept with the close', function (): v
         ->assertSet('asking', 'close')
         ->assertSeeHtmlInOrder(['role="alertdialog"', e(__('ledger.periods.close_confirm', ['month' => 'November 2026'])), 'id="confirm-dialog-refusal"', e(Str::before((string) __('ledger.close.needs_reason'), ':checks'))])
         ->assertHasErrors('formError');
+    // Shown once: in the dialog, not above the page behind it too (browser test M16).
+    expect(substr_count($screen->html(), e(Str::before((string) __('ledger.close.needs_reason'), ':checks'))))->toBe(1);
     $screen->call('stopAsking')->assertSet('asking', '');
 
     $screen->set("reasons.{$field}", 'Counted Nu. 12,000 on 30 Nov by Sonam')

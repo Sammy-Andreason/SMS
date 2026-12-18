@@ -387,9 +387,9 @@ it('grants the right year when the start moves later after the types were seeded
     Livewire::test(TypesIndex::class)->set('yearStartMonth', '7')->call('saveYearStart')->assertHasNoErrors();
     expect(LeavePolicyVersion::query()->pluck('effective_year')->unique()->values()->all())->toBe([2026]);
 
-    // 3. Grant now grants 2026, and says so.
+    // 3. Grant now grants 2026, and says so, by the name its people use (browser test M7).
     Livewire::test(Index::class)->call('askGrant')->call('confirmGrant')
-        ->assertSee(__('leave.balances.granted', ['year' => 2026]));
+        ->assertSee(__('leave.balances.granted', ['year' => '2026-27']));
     expect(LeaveYearOpening::query()->where('staff_id', $staff->id)->where('leave_year', 2026)->count())->toBe(5)
         ->and(openedDays($staff, 2026)['casual'])->toBe([10.0, 0.0, 0.0, 0.0, 10.0]);
 

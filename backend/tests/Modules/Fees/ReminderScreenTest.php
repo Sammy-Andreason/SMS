@@ -9,6 +9,7 @@ use App\Modules\Fees\Livewire\Reminders;
 use App\Modules\Fees\Livewire\RemindersLog;
 use App\Modules\Fees\Models\FeeReminder;
 use App\Modules\Fees\ReminderOutcome;
+use App\Modules\Fees\Support\ReminderSettings;
 use App\Modules\Fees\Support\ReminderText;
 use App\Modules\People\GuardianRole;
 use App\Modules\People\Models\Guardian;
@@ -172,6 +173,17 @@ it('saves the settings from the screen and shows a refusal under its field', fun
 
     Livewire::test(Reminders::class)->set('repeatDays', 'often')->call('save')->assertHasErrors(['repeatDays']);
     Livewire::test(Reminders::class)->set('template', 'For {full_name}')->call('save')->assertHasErrors(['template']);
+
+    // Every field wrong at once: each refusal shows under its own field in one save, not one a save (browser test
+    // M19), and nothing is saved.
+    Livewire::test(Reminders::class)->set('channel', 'sms')->set('days', '10, 3')->set('repeatDays', 'often')->set('sendAt', '10:30')->set('template', '')
+        ->call('save')
+        ->assertSee(__('fees.reminders.days_invalid', ['max' => (string) ReminderSettings::MAX_DAYS]))
+        ->assertSee(__('fees.reminders.repeat_invalid', ['max' => (string) ReminderSettings::MAX_REPEAT]))
+        ->assertSee(__('fees.reminders.send_at_invalid'))
+        ->assertSee(__('fees.reminders.template_required', ['max' => (string) ReminderSettings::MAX_TEMPLATE]))
+        ->assertHasErrors(['days', 'repeatDays', 'sendAt', 'template']);
+    expect(app(Settings::class)->get('fees.reminders.days'))->toBe(['2', '7']);
 });
 
 it('refuses the reminders screens to a facilitator and support, and the log to the school admin and the principal', function (): void {

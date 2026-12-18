@@ -8,6 +8,7 @@ use App\Modules\Fees\Support\ReminderSettings;
 use App\Modules\Fees\Support\ReminderText;
 use App\Platform\Http\FieldError;
 use App\Platform\Settings\Actions\SaveSetting;
+use Closure;
 
 /**
  * Saves the school's overdue reminder settings together (D30; the Reminders screen): on or off, how they go (the
@@ -33,36 +34,60 @@ final readonly class SaveReminderSettings
 
     public function handle(bool $enabled, string $days, int $repeatDays, string $sendAt, string $template, string $channel): void
     {
-        $this->save->authorize(self::KEYS);
-
-        if (! in_array($channel, ReminderSettings::CHANNELS, true)) {
-            throw new FieldError('channel', 'fees.reminders.channel_invalid');
-        }
-        $list = array_map(trim(...), explode(',', $days));
-        if (ReminderSettings::parseDays($list) === null) {
-            throw new FieldError('days', 'fees.reminders.days_invalid', ['max' => (string) ReminderSettings::MAX_DAYS]);
-        }
-        if ($repeatDays < 1 || $repeatDays > ReminderSettings::MAX_REPEAT) {
-            throw new FieldError('repeat_days', 'fees.reminders.repeat_invalid', ['max' => (string) ReminderSettings::MAX_REPEAT]);
-        }
-        if (preg_match(ReminderSettings::SEND_AT_PATTERN, $sendAt) !== 1) {
-            throw new FieldError('send_at', 'fees.reminders.send_at_invalid');
-        }
-        $template = trim($template);
-        if ($template === '' || mb_strlen($template) > ReminderSettings::MAX_TEMPLATE) {
-            throw new FieldError('template', 'fees.reminders.template_required', ['max' => (string) ReminderSettings::MAX_TEMPLATE]);
-        }
-        if (ReminderText::unknownPlaceholders($template) !== []) {
-            throw new FieldError('template', 'fees.reminders.template_placeholder', ['placeholders' => implode(', ', ReminderText::PLACEHOLDERS)]);
+        foreach ($this->checks($days, $repeatDays, $sendAt, $template, $channel) as $check) {
+            $check();
         }
 
         $this->save->many([
             ReminderSettings::ENABLED => $enabled,
             ReminderSettings::CHANNEL => $channel,
-            ReminderSettings::DAYS => $list,
+            ReminderSettings::DAYS => array_map(trim(...), explode(',', $days)),
             ReminderSettings::REPEAT => $repeatDays,
             ReminderSettings::SEND_AT => $sendAt,
-            ReminderSettings::TEMPLATE => $template,
+            ReminderSettings::TEMPLATE => trim($template),
         ]);
+    }
+
+    /**
+     * What handle() checks before it saves, one closure a rule, in order, each throwing its FieldError: the screen runs
+     * them all at once (HandlesFieldErrors::checkAll), so every refusal shows under its field in one save (browser test
+     * M19). The permission comes first and is no FieldError: a refused caller learns nothing of its input.
+     *
+     * @return list<Closure(): void>
+     */
+    public function checks(string $days, int $repeatDays, string $sendAt, string $template, string $channel): array
+    {
+        return [
+            fn () => $this->save->authorize(self::KEYS),
+            function () use ($channel): void {
+                if (! in_array($channel, ReminderSettings::CHANNELS, true)) {
+                    throw new FieldError('channel', 'fees.reminders.channel_invalid');
+                }
+            },
+            function () use ($days): void {
+                if (ReminderSettings::parseDays(array_map(trim(...), explode(',', $days))) === null) {
+                    throw new FieldError('days', 'fees.reminders.days_invalid', ['max' => (string) ReminderSettings::MAX_DAYS]);
+                }
+            },
+            function () use ($repeatDays): void {
+                if ($repeatDays < 1 || $repeatDays > ReminderSettings::MAX_REPEAT) {
+                    throw new FieldError('repeat_days', 'fees.reminders.repeat_invalid', ['max' => (string) ReminderSettings::MAX_REPEAT]);
+                }
+            },
+            function () use ($sendAt): void {
+                if (preg_match(ReminderSettings::SEND_AT_PATTERN, $sendAt) !== 1) {
+                    throw new FieldError('send_at', 'fees.reminders.send_at_invalid');
+                }
+            },
+            function () use ($template): void {
+                $template = trim($template);
+                if ($template === '' || mb_strlen($template) > ReminderSettings::MAX_TEMPLATE) {
+                    throw new FieldError('template', 'fees.reminders.template_required', ['max' => (string) ReminderSettings::MAX_TEMPLATE]);
+                }
+                if (ReminderText::unknownPlaceholders($template) !== []) {
+                    throw new FieldError('template', 'fees.reminders.template_placeholder', ['placeholders' => implode(', ', ReminderText::PLACEHOLDERS)]);
+                }
+            },
+        ];
     }
 }

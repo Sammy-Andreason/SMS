@@ -10,6 +10,7 @@ use App\Platform\Owner\Http\EnsurePlatformOwner;
 use App\Platform\Settings\Http\RequireModule;
 use App\Platform\Tenancy\Http\SetPublicSchool;
 use App\Platform\Tenancy\Http\SetSignedSchool;
+use App\Platform\Ui\UnroutedNotFound;
 use Illuminate\Auth\Middleware\Authorize;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -17,6 +18,7 @@ use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Routing\Middleware\ValidateSignature;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -70,6 +72,11 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // Secrets are never flashed back into the session with a failed form: login codes and CIDs.
         $exceptions->dontFlash(['code', 'cid', 'otp']);
+
+        // A URL no route answers never ran the web group: start the session so the 404 knows who is signed in (N3).
+        $exceptions->render(fn (NotFoundHttpException $e, Request $request) => $request->hasSession() || $request->is('api/*') || $request->expectsJson()
+            ? null
+            : app(UnroutedNotFound::class)->render($request));
 
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),

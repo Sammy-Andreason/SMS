@@ -27,16 +27,16 @@
     <div class="ui-panel flex flex-col gap-4">
         <section>
             <h3 class="m-0 mb-2 text-[15px]">{{ __('people.staff.details') }}</h3>
-            @if ($details === [])
-                <p class="m-0 text-muted">{{ __('people.staff.nothing_recorded') }}</p>
-            @else
-                <dl class="m-0 grid gap-x-4 gap-y-1.5 sm:grid-cols-[max-content_1fr]">
-                    @foreach ($details as $row)
-                        <dt class="text-muted">{{ $row['label'] }}</dt>
+            <dl class="m-0 grid gap-x-4 gap-y-1.5 sm:grid-cols-[max-content_1fr]">
+                @foreach ($details as $row)
+                    <dt class="text-muted">{{ $row['label'] }}</dt>
+                    @if ($row['value'] === null)
+                        <dd class="m-0 text-muted">{{ __('people.staff.nothing_recorded') }}</dd>
+                    @else
                         <dd class="m-0 break-words">{{ $row['value'] }}</dd>
-                    @endforeach
-                </dl>
-            @endif
+                    @endif
+                @endforeach
+            </dl>
         </section>
 
         <section class="border-t border-line pt-4">

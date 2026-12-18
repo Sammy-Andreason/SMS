@@ -78,7 +78,7 @@ it('puts a leaver marked from the screen on the fees leavers list and settles th
     expect(Worklist::leavers())->toBe([$fe->id]);
     $page = Livewire::test(NeedsAttention\Leavers::class)->assertSee('Pema');
     $page->call('runRowAction', 'settle', $fe->id, 'Left at the end of April')
-        ->assertSee(__('fees.attention.settled', ['count' => 7]))->assertHasNoErrors();
+        ->assertSee(trans_choice('fees.attention.settled', 7, ['count' => 7]))->assertHasNoErrors();
 
     expect(Worklist::leavers())->toBe([])
         ->and(Outstanding::ofCharge(yeTuition($pema, '2026-04-01'))->format())->toBe('Nu. 14,000.00')
@@ -110,7 +110,7 @@ it('puts a re-admitted student up for away months and bills them again', functio
     expect(array_keys(Worklist::away()))->toBe([$fe->id]);
     Livewire::test(NeedsAttention\Away::class)->assertSee('Pema Dorji')
         ->call('runRowAction', 'settle_away', $fe->id, 'Away from May to July')
-        ->assertSee(__('fees.attention.away_settled', ['count' => 3]))->assertHasNoErrors();
+        ->assertSee(trans_choice('fees.attention.away_settled', 3, ['count' => 3]))->assertHasNoErrors();
 
     foreach (['2026-05-01', '2026-06-01', '2026-07-01'] as $month) {
         expect(Outstanding::ofCharge(yeTuition($pema, $month))->format())->toBe('Nu. 0.00');

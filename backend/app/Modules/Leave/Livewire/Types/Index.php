@@ -29,7 +29,8 @@ use Livewire\Component;
 /**
  * `/leave/types`: the school's leave types in their order, each paid or not, how its days are counted, its days this
  * leave year and its carry-forward, archived ones under the filter, with Archive and Restore; and the month the
- * leave year starts, with its own save (saveYearStart). Opening it seeds the starting types once
+ * leave year starts, with its own save (saveYearStart) until leave was first granted, then as fixed text (browser test
+ * M8: SaveLeaveYearStart refuses it from then). Opening it seeds the starting types once
  * (StartingLeaveTypes, T50), for a holder of leave.types.manage only. The route needs it; Archive, Restore and the
  * year start's save check it again on every request.
  */
@@ -122,10 +123,14 @@ class Index extends Component
             $months[(string) $month] = CarbonImmutable::createStrict(2000, $month, 1)->translatedFormat('F');
         }
 
+        $policies = app(LeavePolicies::class);
+
         return view('leave::livewire.types', [
             'table' => $this->table(),
             'addUrl' => $this->addUrlFor(LeavePermission::TYPES_MANAGE, 'leave.types.create'),
             'months' => $months,
+            // Once leave was granted the month can no longer change: it is shown, not offered.
+            'fixedStart' => $policies->everOpened() ? $months[(string) $policies->startMonth()] : null,
         ])->title(__('leave.types.title'));
     }
 

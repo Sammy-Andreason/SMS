@@ -8,6 +8,7 @@ use App\Modules\Leave\Actions\MarkStaffDay;
 use App\Modules\Leave\Contracts\StaffToday;
 use App\Modules\Leave\Contracts\StaffTodayRow;
 use App\Modules\Leave\LeavePermission;
+use App\Modules\Leave\Queries\StaffDayStatuses;
 use App\Modules\Leave\StaffDayStatus;
 use App\Modules\People\Models\Staff;
 use App\Platform\Tenancy\SchoolClock;
@@ -27,7 +28,9 @@ use Livewire\Component;
  * decision D38) and present (with the time they came in). Each row shows the person's position and whether the
  * office marked the day. A staff.attendance.mark holder has Present, Absent and Leave on each row, only Present on a
  * row of approved leave (T216) (MarkStaffDay, which checks the permission and the day again). Each press sends the group the row was drawn in, so a check-in made
- * since the board was drawn is not overwritten unseen (review Minor 1). Opening the screen writes nothing.
+ * since the board was drawn is not overwritten unseen (review Minor 1). On a day that is not a school day (outside the
+ * academic year, a weekend or a holiday) the board says so in words, with no buttons, and no group unless someone has
+ * a row that day (browser test I3). Opening the screen writes nothing.
  */
 #[Layout('ui::layouts.school')]
 class Index extends Component
@@ -47,13 +50,23 @@ class Index extends Component
 
     public function mount(): void
     {
-        $this->day = $this->shownDay()->toDateString();
+        $this->showDay();
     }
 
-    /** A day typed or picked: one still to come, or not a date, shows today. */
+    /** A day typed or picked: one still to come, or not a date, shows today, and the board says why (browser test M1). */
     public function updatedDay(): void
     {
-        $this->day = $this->shownDay()->toDateString();
+        $this->showDay();
+    }
+
+    private function showDay(): void
+    {
+        $shown = $this->shownDay()->toDateString();
+        $this->resetErrorBag('day');
+        if ($this->day !== '' && $this->day !== $shown) {
+            $this->addError('day', __('staff_attendance.board.day_shows_today'));
+        }
+        $this->day = $shown;
     }
 
     /**
@@ -73,10 +86,11 @@ class Index extends Component
         }
     }
 
-    public function render(StaffToday $staffToday, SchoolClock $clock): View
+    public function render(StaffToday $staffToday, SchoolClock $clock, StaffDayStatuses $statuses): View
     {
         $day = $this->shownDay();
         $view = $staffToday->on($day);
+        $schoolDay = $statuses->isSchoolDay($day);
         // Each group keyed by the status its rows' buttons press (none for not marked), in the board's order (T189).
         $lists = array_combine(self::GROUPS, [$view->notMarked, $view->absent, $view->onLeave, $view->present]);
         $groups = [];
@@ -92,11 +106,15 @@ class Index extends Component
             $groups[] = ['key' => $key, 'title' => __('staff_attendance.board.'.$key, ['count' => count($rows)]), 'rows' => array_map($row, $rows)];
         }
 
+        // Not a school day: the groups only when someone has a row that day (one from before it stopped being one).
+        $anyone = array_filter($lists) !== [];
+
         return view('leave::livewire.staff-attendance', [
-            'groups' => $groups,
+            'groups' => $schoolDay || $anyone ? $groups : [],
+            'notSchoolDay' => $schoolDay ? null : __('staff_attendance.board.not_a_school_day', ['date' => $day->format('j M')]),
             'dayLabel' => $day->format('D j M Y'),
             'today' => $clock->today()->toDateString(),
-            'mayMark' => $this->may(LeavePermission::ATTENDANCE_MARK),
+            'mayMark' => $schoolDay && $this->may(LeavePermission::ATTENDANCE_MARK),
         ])->title(__('staff_attendance.board.title'));
     }
 

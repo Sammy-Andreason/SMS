@@ -236,13 +236,14 @@ it('keeps the CID when private details are granted while the staff form is open 
     // Then their role is given private details, and they save: the blank CID they never saw is not sent.
     $grant('people.staff.private');
     ActsInSchool::signedIn($a, $principal);
-    $form->set('qualifications', 'B.Ed')->call('save');
+    // Karma holds no role, so the form asks first (browser test M13).
+    $form->set('qualifications', 'B.Ed')->call('save')->call('confirmNoRole');
     $form->assertHasNoErrors();
     expect(storedProfile($a, $staff)->cid)->toBe('11501001234')
         ->and(storedProfile($a, $staff)->qualifications)->toBe('B.Ed');
 
     // A form opened now loads it, and sends it.
-    $form = Livewire::test(Form::class, ['staff' => $staff])->assertSet('cid', '11501001234')->set('cid', '11505556667')->call('save');
+    $form = Livewire::test(Form::class, ['staff' => $staff])->assertSet('cid', '11501001234')->set('cid', '11505556667')->call('save')->call('confirmNoRole');
     $form->assertHasNoErrors();
     expect(storedProfile($a, $staff)->cid)->toBe('11505556667');
 });

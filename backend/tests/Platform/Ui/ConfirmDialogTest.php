@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Platform\Authorization\Role;
+use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\ViewErrorBag;
 use Livewire\Livewire;
 use Tests\Fixtures\Livewire\FixtureTable;
 use Tests\Fixtures\Models\FixtureParent;
@@ -127,4 +129,25 @@ it('closes the dialog and shows the refusal above the table when the Action refu
         ->assertSet('confirmingAction', null);
     $table->assertHasErrors('rowAction');
     $table->assertSee('fixture.things.locked')->assertDontSee('fixture.things.close_confirm');
+});
+
+it('marks a required reason with a star and as required, and an optional one with neither (browser test M12)', function (): void {
+    // Shared by the web middleware on a real page.
+    view()->share('errors', new ViewErrorBag);
+    $required = (string) Blade::render('<x-ui::confirm-dialog message="Archive it?" reason />');
+    $optional = (string) Blade::render('<x-ui::confirm-dialog message="Approve it?" reason :reason-required="false" />');
+    $none = (string) Blade::render('<x-ui::confirm-dialog message="Grant it?" />');
+    $star = '<span class="text-bad" aria-hidden="true">*</span>';
+
+    expect($required)->toContain($star)->toContain('aria-required="true"');
+    expect(str_contains($optional, $star) || str_contains($optional, 'aria-required') || str_contains($none, $star))->toBeFalse();
+});
+
+it('stars the reason of a row action that asks for one (browser test M12)', function (): void {
+    [$a] = twoSchools();
+    $thing = inSchool($a, fn (): FixtureParent => FixtureParent::factory()->create(['status' => 'open']));
+    ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, Role::SchoolAdmin));
+
+    Livewire::test(FixtureTable::class)->call('askRowAction', 'close', $thing->id)
+        ->assertSeeHtml('<span class="text-bad" aria-hidden="true">*</span>')->assertSeeHtml('aria-required="true"');
 });

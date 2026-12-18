@@ -15,6 +15,7 @@
                 <x-ui::field.text name="cid" :label="__('people.staff.cid')" autocomplete="off" />
             @endif
             <x-ui::field.select name="employmentType" :label="__('people.staff.employment_type_label')" :options="$employmentTypes" :placeholder="__('people.staff.employment_type_none')" />
+            <x-ui::field.date name="joinedOn" :label="__('people.staff.joined_on')" :hint="__('people.staff.joined_on_hint')" />
             <x-ui::field.date name="contractEndsOn" :label="__('people.staff.contract_ends_on')" />
             <x-ui::field.date name="probationEndsOn" :label="__('people.staff.probation_ends_on')" />
             <x-ui::field.textarea name="qualifications" :label="__('people.staff.qualifications')" :hint="__('people.staff.qualifications_hint')" class="resize-y" />
@@ -25,5 +26,10 @@
     @if ($confirmingOwnRole)
         <x-ui::confirm-dialog :message="__('people.staff.own_role_confirm')" :warning="__('people.staff.own_role_warning')"
             confirm="confirmSave" cancel="cancelSave" :confirm-label="__('people.staff.own_role_confirm_label')" danger />
+    @endif
+
+    @if ($confirmingNoRole)
+        <x-ui::confirm-dialog :message="__('people.staff.no_role_confirm', ['name' => $name])" :warning="__('people.staff.no_role_warning')"
+            confirm="confirmNoRole" cancel="cancelSave" :confirm-label="__('people.staff.no_role_confirm_label')" />
     @endif
 </div>

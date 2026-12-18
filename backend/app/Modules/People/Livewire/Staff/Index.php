@@ -103,7 +103,9 @@ class Index extends Component
                     if ($own) {
                         $this->redirectRoute('schools');
                     }
-                }),
+                })
+                // Archiving and restoring say so (browser test M11).
+                ->done('ui.table.archived'),
             RowAction::make('restore', 'people.staff.restore')
                 ->permission('people.staff.manage')
                 ->confirm('people.staff.restore_confirm', reason: true)
@@ -111,7 +113,8 @@ class Index extends Component
                 // Owner decision D30 (review M10): back after a year or more to the moment, their old leave lapses
                 // (Leave's LapseLeaveOnReturn, on StaffRestored), so the confirm says so first.
                 ->warning(fn (Staff $row): ?string => $row->archived_at !== null && ! $row->archived_at->greaterThan(CarbonImmutable::now()->subYear()) ? (string) __('people.staff.restore_leave_warning') : null)
-                ->handle(fn (Staff $row, ?string $reason) => app(RestoreStaff::class)->handle($row, $reason)),
+                ->handle(fn (Staff $row, ?string $reason) => app(RestoreStaff::class)->handle($row, $reason))
+                ->done('ui.table.restored'),
         ];
     }
 

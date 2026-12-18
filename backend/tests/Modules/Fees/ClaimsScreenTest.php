@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Actions\Input\RecordDepositInput;
+use App\Modules\Fees\Actions\RecordDeposit;
 use App\Modules\Fees\Actions\RecordPayment;
 use App\Modules\Fees\Actions\SaveClaimAccounts;
 use App\Modules\Fees\Actions\VoidPayment;
@@ -30,12 +32,14 @@ use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Tenancy\Models\School;
+use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeClaims;
@@ -100,6 +104,18 @@ function csqAs(User $user, array $granted): void
     Auth::guard('web')->setUser($user);
     app()->instance(AccessContext::class, new AccessContext($user->id, [], null, [], null, app(PermissionRegistry::class), $granted));
 }
+
+it('pins the Actions header with its Check cells, and keeps the columns from being squeezed under them (N2)', function (): void {
+    ['pema' => $pema] = csqSchool();
+    csqClaim($pema, 'Deki Dorji');
+
+    $html = Livewire::test(Index::class)->html();
+    expect(substr_count($html, 'class="ui-pin-end'))->toBe(2)
+        ->and($html)->toContain('<table class="ui-table ui-table-pin-end">')
+        ->and($html)->toMatch('/<th scope="col" class="ui-pin-end">\s*<span class="sr-only">'.preg_quote(__('fees.claims.col.actions'), '/').'/');
+    $css = (string) file_get_contents(resource_path('css/app.css'));
+    expect($css)->toContain('.ui-table .ui-pin-end')->toContain('min-width: max-content');
+});
 
 it('lists waiting claims oldest first with the screenshot link and what the child owes', function (): void {
     ['pema' => $pema, 'dawa' => $dawa, 'section' => $section] = csqSchool();
@@ -182,12 +198,26 @@ it('confirms a claim into the default account and shows the receipt', function (
     $claim = csqClaim($pema);
 
     $screen = Livewire::test(Index::class);
-    $screen->call('open', $claim->id)->assertSet('account', FeePayments::account('1100'))->assertSeeHtml('wire:click="confirm"');
-    // No account chosen: refused under the select, before the Action posts anything.
-    $screen->set('account', '')->call('confirm')->assertHasErrors('account');
+    $screen->call('open', $claim->id)->assertSet('account', FeePayments::account('1100'))->assertSeeHtml('wire:click="askConfirm"')
+        // The panel names what is checked, not only the child (browser test M17): the amount and method, the journal
+        // number, the paid date, who sent it, and the screenshot.
+        ->assertSeeHtmlInOrder(['id="claim-panel-title"', 'Nu. 14,000.00', e(__('fees.payment.method.mbob')), e($claim->journal_number), '14 Nov 2026', 'Deki Dorji', e(__('fees.claims.view_screenshot')), 'wire:model.live="account"']);
+    // No account chosen: refused under the select, before any confirm is asked.
+    $screen->set('account', '')->call('askConfirm')->assertSet('asking', '')->assertHasErrors('account');
     expect(FeePayment::query()->count())->toBe(0);
-    $screen->set('account', FeePayments::account('1100'))->call('confirm')->assertHasNoErrors();
-    $screen->assertSee('Confirmed. Receipt RCT-2026-000001.');
+
+    // Confirm asks first (browser test M18), naming the amount, the child and the account; Cancel posts nothing, and a
+    // confirm sent with no question open does nothing.
+    $account = FeePayments::account('1100');
+    $accountName = LedgerAccount::query()->findOrFail($account)->name;
+    $screen->set('account', $account)->call('askConfirm')->assertSet('asking', 'confirm')
+        ->assertSee(__('fees.claims.confirm_ask', ['amount' => 'Nu. 14,000.00', 'child' => $pema->fullName(), 'account' => $accountName]))
+        ->assertSee(__('fees.claims.confirm_warning'))
+        ->call('stopAsking')->assertSet('asking', '')->assertSet('openId', $claim->id)
+        ->call('confirm');
+    expect(FeePayment::query()->count())->toBe(0);
+    $screen->call('askConfirm')->call('confirm')->assertHasNoErrors();
+    $screen->assertSee('Confirmed. Receipt RCT-2026-000001.')->assertSet('asking', '');
 
     $payment = FeePayment::query()->sole();
     expect($claim->fresh()?->status)->toBe(ClaimStatus::Confirmed)
@@ -217,7 +247,7 @@ it('stores the receipt only once the confirm has committed', function (): void {
     DB::listen(function (QueryExecuted $query) use (&$log): void {
         $log[] = [$query->sql, DB::transactionLevel()];
     });
-    $screen->call('confirm')->assertHasNoErrors();
+    $screen->call('askConfirm')->call('confirm')->assertHasNoErrors();
 
     $claimUpdate = array_key_first(array_filter($log, fn (array $row): bool => str_starts_with($row[0], 'update "fee_payment_claims"')));
     $fileInsert = array_key_first(array_filter($log, fn (array $row): bool => str_starts_with($row[0], 'insert into "files"')));
@@ -242,7 +272,7 @@ it('confirms into another account the clerk picks', function (): void {
         // Only the accounts RecordPayment takes for mBoB: the banks, not cash on hand.
         ->assertSee('Bhutan National Bank')
         ->set('account', $other->id)
-        ->call('confirm')
+        ->call('askConfirm')->call('confirm')
         ->assertHasNoErrors();
 
     expect(FeePayment::query()->sole()->deposit_account_id)->toBe($other->id);
@@ -261,7 +291,7 @@ it('offers post on today\'s date only after a closed-month refusal, then confirm
         ->set('account', FeePayments::account('1100'))
         ->assertSet('offerPostOnToday', false)
         ->assertDontSee(__('fees.payments.record.post_on_today'))
-        ->call('confirm')
+        ->call('askConfirm')->call('confirm')
         ->assertHasErrors('formError');
     $screen->assertSee(__(RecordPayment::PERIOD_CLOSED))
         ->assertSet('offerPostOnToday', true)
@@ -276,9 +306,9 @@ it('offers post on today\'s date only after a closed-month refusal, then confirm
     $screen->set('postOnToday', true)->call('open', $other->id)
         ->assertSet('offerPostOnToday', false)->assertSet('postOnToday', false)
         ->call('open', $claim->id)->set('account', FeePayments::account('1100'))
-        ->call('confirm')->assertSet('offerPostOnToday', true)
+        ->call('askConfirm')->call('confirm')->assertSet('offerPostOnToday', true)
         ->set('postOnToday', true)
-        ->call('confirm')
+        ->call('askConfirm')->call('confirm')
         ->assertHasNoErrors();
     $screen->assertSee('Confirmed. Receipt RCT-2026-000001.');
 
@@ -306,7 +336,7 @@ it('shows the duplicate finding for the account chosen', function (): void {
     // Into another account: the school-wide rule (ClaimJournal), which the confirm refuses too (P81, P82).
     $screen->set('account', $other->id)
         ->assertSee(__('fees.claim.journal_used_elsewhere', ['receipt' => $web->receipt_no, 'date' => '10 Nov 2026']))
-        ->call('confirm')
+        ->call('askConfirm')->call('confirm')
         ->assertHasErrors('formError');
     $screen->assertSee(__('fees.claim.journal_used_elsewhere', ['receipt' => $web->receipt_no, 'date' => '10 Nov 2026']));
 
@@ -320,12 +350,40 @@ it('shows the duplicate finding for the account chosen', function (): void {
         ->assertDontSee($web->receipt_no);
 });
 
+it('shows a security deposit\'s number as refused, before Confirm asks and after the dialog closes (merge with the M18 dialog)', function (): void {
+    ['pema' => $pema, 'dawa' => $dawa] = csqSchool();
+    $deposit = app(RecordDeposit::class)->handle(new RecordDepositInput((string) Str::uuid7(), $pema->id, Money::ngultrum(12_500), CarbonImmutable::parse('2026-11-10'),
+        PaymentMethod::BankTransfer, FeePayments::account(), '7729 0415'));
+    $claim = csqClaim($dawa, attributes: ['journal_number' => '77290415', 'journal_key' => '77290415']);
+    $refused = __('fees.claim.journal_on_deposit', ['receipt' => $deposit->receipt_no, 'date' => '10 Nov 2026']);
+
+    $screen = Livewire::test(Index::class);
+    $screen->call('open', $claim->id)
+        ->set('account', FeePayments::account('1100'))
+        ->assertSee($refused)
+        ->call('askConfirm')->assertSet('asking', 'confirm')
+        ->call('confirm')
+        ->assertHasErrors('formError')
+        ->assertSet('asking', '');
+    $screen->assertSee($refused);
+
+    expect(FeePayment::query()->count())->toBe(0)
+        ->and($claim->fresh()?->status)->toBe(ClaimStatus::Waiting);
+});
+
 it('rejects with a reason and moves the claim to the rejected tab', function (): void {
     ['pema' => $pema] = csqSchool();
     $claim = csqClaim($pema);
 
     $screen = Livewire::test(Index::class);
-    $screen->call('open', $claim->id)->call('reject')->assertHasErrors('reason');
+    // Reject asks first, with the reason in the dialog (browser test M18); a reject sent with no question open does
+    // nothing. A blank reason is refused in the dialog, which stays open.
+    $screen->call('open', $claim->id)->assertSeeHtml('wire:click="askReject"')->assertDontSeeHtml('wire:model="reason"')
+        ->set('reason', 'Not on the statement')->call('reject')->assertSet('openId', $claim->id);
+    expect($claim->fresh()?->status)->toBe(ClaimStatus::Waiting);
+    $screen->call('askReject')->assertSet('asking', 'reject')->assertSet('reason', '')
+        ->assertSee(__('fees.claims.reject_ask', ['child' => $pema->fullName()]))
+        ->call('reject')->assertSet('asking', 'reject')->assertHasErrors('reason');
     expect($claim->fresh()?->status)->toBe(ClaimStatus::Waiting);
 
     $screen->set('reason', 'No such journal number on the statement')
@@ -353,11 +411,11 @@ it('shows proof found already recorded as already recorded, with the receipt, no
     app(VoidPayment::class)->handle($voided, 'Entered twice');
 
     $screen = Livewire::test(Index::class);
-    $screen->call('open', $claim->id)->set('reason', 'Already in the books')->call('reject')->assertHasNoErrors();
+    $screen->call('open', $claim->id)->call('askReject')->set('reason', 'Already in the books')->call('reject')->assertHasNoErrors();
     $screen->assertSee(__('fees.claims.already_recorded_saved', ['receipt' => $web->receipt_no]))
         ->assertDontSee(__('fees.claims.rejected'));
     $dawaClaim = FeePaymentClaim::query()->where('student_id', $dawa->id)->where('status', ClaimStatus::Waiting)->sole();
-    $screen->call('open', $dawaClaim->id)->set('reason', 'No such journal number')->call('reject')
+    $screen->call('open', $dawaClaim->id)->call('askReject')->set('reason', 'No such journal number')->call('reject')
         ->assertSee(__('fees.claims.rejected'));
 
     $html = $screen->set('tab', 'rejected')->html();
@@ -377,14 +435,16 @@ it('closes the panel, keeping the message, when another clerk checked the claim 
     // Review minor 9: Confirm and Reject are not offered again on a claim that is no longer waiting.
     ['pema' => $pema, 'dawa' => $dawa] = csqSchool();
     foreach (['confirm' => csqClaim($pema), 'reject' => csqClaim($dawa, 'Karma Wangmo')] as $action => $claim) {
-        $screen = Livewire::test(Index::class)->call('open', $claim->id)->set('account', FeePayments::account('1100'))->set('reason', 'Not on the statement');
+        $screen = Livewire::test(Index::class)->call('open', $claim->id)->set('account', FeePayments::account('1100'))
+            ->call($action === 'confirm' ? 'askConfirm' : 'askReject')->set('reason', 'Not on the statement');
         $claim->forceFill(['status' => ClaimStatus::Rejected, 'reject_reason' => 'Checked by another clerk', 'checked_at' => now(), 'checked_by_user_id' => User::factory()->create()->id])->save();
 
         $screen->call($action)
             ->assertSet('openId', null)
+            ->assertSet('asking', '')
             ->assertSee(__('fees.claim.not_waiting'))
-            ->assertDontSeeHtml('wire:click="confirm"')
-            ->assertDontSeeHtml('wire:click="reject"');
+            ->assertDontSeeHtml('wire:click="askConfirm"')
+            ->assertDontSeeHtml('wire:click="askReject"');
         expect($claim->fresh()?->reject_reason)->toBe('Checked by another clerk');
     }
     expect(FeePayment::query()->count())->toBe(0);
@@ -399,19 +459,20 @@ it('hides Confirm from a holder of fees.claim.verify without fees.payment.record
 
     Livewire::test(Index::class)
         ->call('open', $claim->id)
-        ->assertDontSeeHtml('wire:click="confirm"')
-        ->assertSeeHtml('wire:click="reject"')
+        ->assertDontSeeHtml('wire:click="askConfirm"')
+        ->assertSeeHtml('wire:click="askReject"')
         // Nor the receiving accounts, which are fees.setup.manage's.
         ->assertDontSee(__('fees.claims.accounts.title'))
         ->call('confirm')
         ->assertForbidden();
+    Livewire::test(Index::class)->call('open', $claim->id)->call('askConfirm')->assertForbidden();
 
     Livewire::test(Index::class)->call('saveAccounts')->assertForbidden();
 
     expect($claim->fresh()?->status)->toBe(ClaimStatus::Waiting)
         ->and(FeePayment::query()->count())->toBe(0);
 
-    Livewire::test(Index::class)->call('open', $second->id)->set('reason', 'Not on the statement')->call('reject')->assertHasNoErrors();
+    Livewire::test(Index::class)->call('open', $second->id)->call('askReject')->set('reason', 'Not on the statement')->call('reject')->assertHasNoErrors();
     expect($second->fresh()?->status)->toBe(ClaimStatus::Rejected);
 });
 

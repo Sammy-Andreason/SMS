@@ -19,6 +19,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
+use Tests\Support\ChildLeaves;
 use Tests\Support\StaffBoard;
 
 /*
@@ -54,6 +55,19 @@ function staffTodayCard(StaffBoard $board, User $user): ?array
     return null;
 }
 
+/** The words the "Staff today" card on $user's home shows instead of counts, or null when none (or no card). */
+function staffTodayNote(StaffBoard $board, User $user): ?string
+{
+    $access = ActsInSchool::signedIn($board->leave->school, $user);
+    foreach (app(HomeCards::class)->for($access) as $card) {
+        if ($card['title'] === 'Staff today') {
+            return $card['note'];
+        }
+    }
+
+    return null;
+}
+
 it('shows the home card counts to the principal and the school admin, not to a facilitator', function (): void {
     $board = StaffBoard::school();
     $board->dekiChecksInAt0752();
@@ -76,14 +90,57 @@ it('shows the home card counts to the principal and the school admin, not to a f
     ActsInSchool::signedIn($board->leave->school, $board->leave->karma);
     Livewire::test(SchoolHome::class)->assertOk()->assertDontSee('Staff today');
 
-    // A weekend: nobody is waiting to be marked.
+    // A weekend: no counts, but plain words (browser test I3).
     Carbon::setTestNow('2027-03-13 04:00:00');
-    expect(staffTodayCard($board, $board->leave->principal))->toBe([
-        'Present' => [0, $url],
-        'On leave' => [0, $url],
-        'Absent' => [0, $url],
-        'Not marked yet' => [0, $url],
-    ]);
+    expect(staffTodayCard($board, $board->leave->principal))->toBe([]);
+});
+
+it('says plainly on the home card when today is not a school day, with no counts (browser test I3)', function (): void {
+    $board = StaffBoard::school();
+    $school = $board->leave->school;
+    $note = fn (string $date): string => __('staff_attendance.home.not_a_school_day', ['date' => $date]);
+
+    // A school day: counts, no words.
+    expect(staffTodayNote($board, $board->leave->principal))->toBeNull();
+
+    // A weekend, a holiday, and a day outside the academic year (2027 starts on 15 February).
+    Carbon::setTestNow('2027-03-13 04:00:00');
+    expect(staffTodayNote($board, $board->leave->principal))->toBe($note('13 Mar'))
+        ->and(staffTodayCard($board, $board->leave->principal))->toBe([]);
+    ChildLeaves::holiday($school, '2027-03-09');
+    Carbon::setTestNow('2027-03-09 04:00:00');
+    expect(staffTodayNote($board, $board->leave->principal))->toBe($note('9 Mar'));
+    Carbon::setTestNow('2027-02-10 04:00:00');
+    expect(staffTodayNote($board, $board->leave->admin))->toBe($note('10 Feb'));
+
+    // On the home itself: the words, no "Not marked yet" count; still never for a facilitator.
+    ActsInSchool::signedIn($school, $board->leave->principal);
+    Livewire::test(SchoolHome::class)->assertOk()->assertSee('Staff today')->assertSee($note('10 Feb'))->assertDontSee('Not marked yet');
+    ActsInSchool::signedIn($school, $board->leave->karma);
+    Livewire::test(SchoolHome::class)->assertOk()->assertDontSee('Staff today')->assertDontSee($note('10 Feb'));
+});
+
+it('says plainly on the board when the day is not a school day, with no groups or counts (browser test I3)', function (): void {
+    $board = StaffBoard::school();
+    $school = $board->leave->school;
+    ChildLeaves::holiday($school, '2027-03-09');
+    ActsInSchool::signedIn($school, $board->leave->admin);
+    $note = fn (string $date): string => __('staff_attendance.board.not_a_school_day', ['date' => $date]);
+
+    // A school day: the four groups, no words.
+    Livewire::test(Index::class)->assertSee('Not marked yet (3)')->assertDontSee($note('10 Mar'));
+
+    // A weekend, a holiday and a day before the academic year: the words, no group and no count.
+    foreach (['2027-03-06' => '6 Mar', '2027-03-09' => '9 Mar', '2027-02-10' => '10 Feb'] as $day => $shown) {
+        Livewire::withQueryParams(['day' => $day])->test(Index::class)
+            ->assertSee($note($shown))
+            ->assertDontSee('Not marked yet')->assertDontSee('Present (')->assertDontSee('Absent (')->assertDontSee('On leave (');
+    }
+
+    // A row from before the day stopped being a school day still shows, with the words and without buttons.
+    inSchool($school, fn () => StaffAttendanceDay::factory()->create(['staff_id' => $board->tshering->id, 'date' => '2027-03-06', 'status' => StaffDayStatus::Absent]));
+    Livewire::withQueryParams(['day' => '2027-03-06'])->test(Index::class)
+        ->assertSee($note('6 Mar'))->assertSeeInOrder(['Absent (1)', 'Tshering Wangdi'])->assertDontSeeHtml('wire:click="mark(');
 });
 
 it('marks from the screen and refuses marking to someone with view only', function (): void {
@@ -116,7 +173,7 @@ it('marks from the screen and refuses marking to someone with view only', functi
         ->and(Livewire::withQueryParams(['day' => 'soon'])->test(Index::class)->get('day'))->toBe('2027-03-10');
 
     // A weekend shows no buttons; a refusal (here, a status that is none of the three) marks nothing.
-    Livewire::withQueryParams(['day' => '2027-03-06'])->test(Index::class)->assertSee('Not marked yet (0)')->assertDontSeeHtml('wire:click="mark(');
+    Livewire::withQueryParams(['day' => '2027-03-06'])->test(Index::class)->assertSee('6 Mar is not a school day')->assertDontSeeHtml('wire:click="mark(');
     $rows = fn (): int => inSchool($school, fn (): int => StaffAttendanceDay::query()->count());
     $before = $rows();
     Livewire::withQueryParams([])->test(Index::class)->assertSet('day', '2027-03-10')->call('mark', $board->tshering->id, 'late', 'not_marked')->assertStatus(404);

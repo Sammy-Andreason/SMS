@@ -176,14 +176,14 @@ it('lists a leaver to settle and a re-admitted student to re-issue', function ()
     $page = naPage('leavers')->assertSee('Pema')->assertSee(__('fees.attention.tabs.leavers', ['count' => 1]));
     $page->call('runRowAction', 'settle', $fe->id, 'Left at the end of April');
     $page->assertHasNoErrors();
-    $page->assertSee(__('fees.attention.settled', ['count' => 7]));
+    $page->assertSee(trans_choice('fees.attention.settled', 7, ['count' => 7]));
     expect(Worklist::leavers())->toBe([])
         ->and(app(PartyBalances::class)->balance('fees.receivable', PartyKind::Student, $pema->student_id)->format())->toBe('Nu. 26,000.00');
 
     // Back on 3 August: August to November are offered again; May to July stay cancelled.
     app(ReadmitStudent::class)->handle(Student::query()->findOrFail($pema->student_id), naSection($pema), CarbonImmutable::parse('2026-08-03'));
-    expect(naReadmitted())->toBe([$fe->id => ['2026-08-01', null]]);
-    naPage('readmitted')->assertSee('Pema')->assertSee('August 2026');
+    expect(naReadmitted())->toBe([$fe->id => ['2026-08-01', '2026-05-01']]);
+    naPage('readmitted')->assertSee('Pema')->assertSee('August 2026')->assertSee('May 2026 to July 2026');
 });
 
 it('re-issues cancelled months from the return month', function (): void {
@@ -200,7 +200,7 @@ it('re-issues cancelled months from the return month', function (): void {
     $page = naPage('readmitted');
     $page->call('runRowAction', 'reissue', $fe->id, 'Back from 3 August');
     $page->assertHasNoErrors();
-    $page->assertSee(__('fees.attention.reissued', ['count' => 4, 'month' => 'August 2026']));
+    $page->assertSee(trans_choice('fees.attention.reissued', 4, ['count' => 4, 'month' => 'August 2026']));
 
     // August to November owe Nu. 13,000 each again (the concession given back); May to July stay cancelled.
     $owed = [];
@@ -265,7 +265,7 @@ it('applies advance for one student, and for all listed one after another', func
     naPage('advance')->assertSee('Nu. 14,000.00')->call('runRowAction', 'apply', $pema->student_id)->assertHasNoErrors();
     expect(array_keys(Worklist::advance()))->toBe([$karma->student_id]);
 
-    naPage('advance')->call('applyAllAdvance')->assertSee(__('fees.attention.advance_applied', ['count' => 1]));
+    naPage('advance')->call('applyAllAdvance')->assertSee(trans_choice('fees.attention.advance_applied', 1, ['count' => 1]));
     expect(Worklist::advance())->toBe([])
         ->and(Outstanding::advancePerStudent())->toBe([]);
 });
@@ -346,7 +346,7 @@ it('keeps the months from the return after a section change, and finds a return 
     $b = sectionIn(AcademicYear::query()->sole(), SchoolClass::query()->where('name', 'V')->sole(), 'B');
     app(ChangeSection::class)->handle(Enrolment::query()->findOrFail($pema->id), $b, CarbonImmutable::parse('2026-10-15'));
 
-    expect(naReadmitted())->toBe([$fe->id => ['2026-08-01', null]]);
+    expect(naReadmitted())->toBe([$fe->id => ['2026-08-01', '2026-05-01']]);
     app(ReissueCancelledMonths::class)->handle($fe, CarbonImmutable::parse('2026-08-01'), 'Back from 3 August');
     expect(app(PartyBalances::class)->balance('fees.receivable', PartyKind::Student, $pema->student_id)->format())->toBe('Nu. 84,000.00');
 });
@@ -956,6 +956,54 @@ it('names the months re-issued and the months away in the re-issue dialog', func
         ->assertSee(__('fees.attention.reissue_warning_away', ['month' => 'July 2026', 'away' => MonthLabels::range(CarbonImmutable::parse('2026-05-01'), CarbonImmutable::parse('2026-06-01'))]));
 });
 
+it('names a monthly payer\'s months away in the column and the re-issue dialog, and re-issues only from the return (browser test I2)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
+    Carbon::setTestNow('2026-12-10 10:00:00');
+    FeeDues::generate($pema, '2026-12-01');
+    // Left on 30 September, settled (October to December cancelled, a mark each), back on 1 December.
+    $fe = naLeaveAndReturn($pema, '2026-09-30', '2026-12-01', $school, $principal, $accountant);
+    $away = 'October 2026 to November 2026';
+
+    expect(naReadmitted())->toBe([$fe->id => ['2026-12-01', '2026-10-01']])
+        ->and(MonthLabels::range(CarbonImmutable::parse('2026-10-01'), CarbonImmutable::parse('2026-11-01')))->toBe($away);
+    naPage('readmitted')->assertSee($away)->call('askRowAction', 'reissue', $fe->id)
+        ->assertSee(__('fees.attention.reissue_warning_away', ['month' => 'December 2026', 'away' => $away]));
+
+    // What a re-issue does is unchanged: only December is reversed (one, said in the singular: M14); October and
+    // November stay cancelled.
+    naPage('readmitted')->call('runRowAction', 'reissue', $fe->id, 'Back from 1 December')
+        ->assertSee('One cancellation from December 2026 reversed.')->assertHasNoErrors();
+    $owed = [];
+    foreach (FeeCharge::query()->where('covers_from', '>=', '2026-09-01')->orderBy('covers_from')->get() as $charge) {
+        $owed[$charge->covers_from?->format('Y-m') ?? ''] = Outstanding::ofCharge($charge)->format();
+    }
+    expect($owed)->toBe(['2026-09' => 'Nu. 14,000.00', '2026-10' => 'Nu. 0.00', '2026-11' => 'Nu. 0.00', '2026-12' => 'Nu. 14,000.00'])
+        ->and(naReadmitted())->toBe([]);
+});
+
+it('gives the list of months away waiting to be settled one name on its tab, the home card and the close check (browser test M15)', function (): void {
+    $name = 'Months away to settle';
+
+    expect(__('fees.attention.tabs.away', ['count' => 2]))->toBe("{$name} (2)")
+        ->and(__('fees.attention.home.away'))->toBe($name)
+        ->and(__('ledger.close.check.fees.away_waiting'))->toContain($name)
+        ->and(trans_choice('fees.close.away_waiting', 1, ['count' => 1]))->toContain($name)
+        ->and(trans_choice('fees.close.away_waiting', 2, ['count' => 2]))->toContain($name);
+});
+
+it('names only the latest stay\'s months away for a monthly payer who left and came back twice', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
+    Carbon::setTestNow('2026-12-10 10:00:00');
+    FeeDues::generate($pema, '2026-12-01');
+    $fe = naLeaveAndReturn($pema, '2026-04-30', '2026-07-01', $school, $principal, $accountant);
+    expect(naReadmitted())->toBe([$fe->id => ['2026-07-01', '2026-05-01']]);
+    app(ReissueCancelledMonths::class)->handle($fe, CarbonImmutable::parse('2026-07-01'), 'Back from 1 July');
+    // May and June stay cancelled from the first stay away; the second names only October and November.
+    $fe = naLeaveAndReturn($pema, '2026-09-30', '2026-12-01', $school, $principal, $accountant);
+
+    expect(naReadmitted())->toBe([$fe->id => ['2026-12-01', '2026-10-01']]);
+});
+
 it('applies all it can and says how many when a refusal stops it (review M1)', function (): void {
     ['school' => $school, 'accountant' => $accountant, 'pema' => $pema] = FeePayments::school();
     $principal = FeeConcessions::userWith($school, Role::Principal);
@@ -970,7 +1018,7 @@ it('applies all it can and says how many when a refusal stops it (review M1)', f
     $page = naPage('advance');
     $page->call('applyAllAdvance');
     $page->assertHasErrors('rowAction');
-    $page->assertSee(__('fees.attention.advance_applied', ['count' => 0]));
+    $page->assertSee(trans_choice('fees.attention.advance_applied', 0, ['count' => 0]));
 });
 
 it('corrects again after a rejected correction, then accepts, and a second click returns the correction there is (re-review N1)', function (): void {
@@ -1208,7 +1256,7 @@ it('lists advance freed by a refund voided or an allocation released, and the st
         ->assertSee(__('fees.student.advance_could_apply', ['amount' => 'Nu. 14,000.00']));
     $page->call('applyAdvance');
     $page->assertHasNoErrors();
-    $page->assertSee(__('fees.attention.advance_applied', ['count' => 1]))
+    $page->assertSee(trans_choice('fees.attention.advance_applied', 1, ['count' => 1]))
         ->assertDontSee(__('fees.student.advance_could_apply', ['amount' => 'Nu. 14,000.00']));
     expect(Worklist::advance())->toBe([]);
 
@@ -1338,7 +1386,7 @@ it('lists a student re-admitted before being settled and settles the months away
     $page = naPage('away')->assertSee('Pema Dorji')->assertSee('May 2026');
     $page->call('runRowAction', 'settle_away', $fe->id, 'Away from May to July');
     $page->assertHasNoErrors();
-    $page->assertSee(__('fees.attention.away_settled', ['count' => 3]));
+    $page->assertSee(trans_choice('fees.attention.away_settled', 3, ['count' => 3]));
 
     // May, June and July cancelled at once (unpaid, in their issue month), each marked as months away.
     foreach (['2026-05-01', '2026-06-01', '2026-07-01'] as $month) {
@@ -1492,7 +1540,7 @@ it('corrects a charge whose instalment the two classes split in different months
     expect(FeeCharge::query()->where('enrolment_id', $dawa->id)->where('source', 'ad_hoc')->sole()->amount->format())->toBe('Nu. 8,000.00');
 });
 
-it('heads the months away "Months away" on the Re-admitted tab as on the Back before settled tab, with the same months (final review C, m54)', function (): void {
+it('heads the months away "Months away" on the Re-admitted tab as on the Months away to settle tab, with the same months (final review C, m54)', function (): void {
     ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
     Carbon::setTestNow('2026-10-20 10:00:00');
     app(SetFeePlan::class)->handle($pema, FeePlan::HalfYearly, CarbonImmutable::parse('2026-03-01'));

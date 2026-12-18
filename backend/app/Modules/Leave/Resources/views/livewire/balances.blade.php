@@ -1,7 +1,8 @@
 {{--
     Every staff member's leave balances (Balances\Index): the year picker ($years, the chosen one in `year`), Grant now
     for leave.types.manage holders ($mayGrant) behind its confirm dialog, a note while the school has never granted
-    ($neverGranted), then the staff table ($table), one column per leave type.
+    ($neverGranted), a note when the year shown has ended ($closedYear, its name), then the staff table ($table), one
+    column per leave type.
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('leave.eyebrow')" :title="__('leave.balances.title')" :subtitle="__('leave.balances.intro')">
@@ -28,6 +29,10 @@
     <div class="flex flex-wrap items-end gap-2">
         <x-ui::field.select name="year" :label="__('leave.balances.year')" :options="$years" :placeholder="false" live />
     </div>
+
+    @if ($closedYear !== null)
+        <p class="ui-note m-0">{{ __('leave.balances.year_closed', ['year' => $closedYear]) }}</p>
+    @endif
 
     <x-ui::table :table="$table" />
 </div>

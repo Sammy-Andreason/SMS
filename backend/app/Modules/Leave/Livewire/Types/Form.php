@@ -10,6 +10,7 @@ use App\Modules\Leave\LeavePermission;
 use App\Modules\Leave\Models\LeavePolicyVersion;
 use App\Modules\Leave\Models\LeaveType;
 use App\Modules\Leave\Queries\LeavePolicies;
+use App\Modules\Leave\Support\LeaveYear;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\Options;
@@ -123,10 +124,10 @@ class Form extends Component
         ])->title($title);
     }
 
-    /** A leave year as its people say it: "2027", or "2027-28" when it does not start in January. */
+    /** A leave year as its people say it (LeaveYear::name). */
     private static function yearName(int $year): string
     {
-        return app(LeavePolicies::class)->startMonth() === 1 ? (string) $year : $year.'-'.substr((string) ($year + 1), 2);
+        return LeaveYear::name($year, app(LeavePolicies::class)->startMonth());
     }
 
     /** @return array{yearlyDays: string, carriesForward: bool, carryForwardCap: string} */

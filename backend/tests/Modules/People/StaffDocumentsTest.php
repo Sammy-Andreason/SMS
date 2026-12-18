@@ -120,16 +120,16 @@ it('uploads a PDF and an image as staff documents, the image re-encoded', functi
         ->and($cidFile->sha256)->not->toBe(hash('sha256', docJpeg('SECRET-EXIF-MARKER')));
 
     // Each addition is audited.
-    expect(inSchool($a, fn (): array => array_column(dbRows('select action from audit_events where subject_type = ? order by created_at', ['people.staff_document']), 'action')))
+    expect(inSchool($a, fn (): array => array_column(dbRows('select action from audit_events where subject_type = ? order by created_at, id', ['people.staff_document']), 'action')))
         ->toBe([AddStaffDocument::AUDIT, AddStaffDocument::AUDIT]);
 
     // The page lists them, newest first: kind, title, expiry (red once past, by the school's date), uploaded on.
     $page = Livewire::test(Show::class, ['staff' => $staff]);
     $page->assertSee(__('people.staff.document.title'))
         ->assertSeeInOrder(['CID card', __('people.staff.document.kind.cid_copy'), 'Appointment letter 2027', __('people.staff.document.kind.appointment_letter')])
-        ->assertSee('2027-03-01')
+        ->assertSee('1 Mar 2027')
         ->assertSee('href="'.route('people.staff.document', ['school' => $a, 'staff' => $staff]).'"', false);
-    expect($page->html())->toMatch('/class="[^"]*text-bad[^"]*"[^>]*>\s*2027-02-28/');
+    expect($page->html())->toMatch('/class="[^"]*text-bad[^"]*"[^>]*>\s*28 Feb 2027/');
 
     // An expiry on the school's today is not yet past.
     Carbon::setTestNow('2027-02-27 20:00:00');
@@ -255,7 +255,7 @@ it('voids a document with a reason, hides it and keeps the row and the file', fu
     expect([$row->voided_by_user_id, $row->void_reason, $row->voided_at !== null])->toBe([$admin->id, 'Not this staff member\'s', true]);
     $file = inSchool($a, fn (): StoredFile => StoredFile::query()->findOrFail($wrong->file_id));
     Storage::disk($file->disk)->assertExists($file->path);
-    expect(inSchool($a, fn (): array => array_column(dbRows('select action, reason from audit_events where subject_id = ? order by created_at', [$wrong->id]), 'reason', 'action')))
+    expect(inSchool($a, fn (): array => array_column(dbRows('select action, reason from audit_events where subject_id = ? order by created_at, id', [$wrong->id]), 'reason', 'action')))
         ->toBe([AddStaffDocument::AUDIT => null, VoidStaffDocument::AUDIT => 'Not this staff member\'s']);
 
     // Voided once; then not offered, not voidable again, and nothing else of it may change.
