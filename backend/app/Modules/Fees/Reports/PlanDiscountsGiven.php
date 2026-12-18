@@ -62,7 +62,9 @@ final class PlanDiscountsGiven extends FeeReport
         $listed = 0;
         foreach (GivenPlanDiscounts::between(...FeeReports::range($params)) as $given) {
             $enteredOn = $given['recordedAt'] === null ? null : $clock->local($given['recordedAt'])->startOfDay();
-            $late = ! $given['takenBack'] && $enteredOn !== null && $enteredOn->toDateString() > $given['by']->toDateString();
+            // A discount taken back since no longer stands: never counted late, so the late total is what stands
+            // (browser fix review m3).
+            $late = ! $given['takenBack'] && ! $given['reversed'] && $enteredOn !== null && $enteredOn->toDateString() > $given['by']->toDateString();
             $lateTotal = $late ? $lateTotal->plus($given['amount']) : $lateTotal;
             if ($onlyLate && ! $late) {
                 continue;

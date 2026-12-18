@@ -10,7 +10,6 @@ use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -35,7 +34,7 @@ final class GivenPlanDiscounts
     /**
      * In the order of the discount's day, then the student's name, then the charge.
      *
-     * @return list<array{name: string, class: string, charge: string, amount: Money, givenOn: CarbonImmutable, by: CarbonImmutable, takenBack: bool, receipt: string|null, receivedOn: CarbonImmutable|null, recordedAt: CarbonImmutable|null, enteredBy: string|null, voided: bool}>
+     * @return list<array{name: string, class: string, charge: string, amount: Money, givenOn: CarbonImmutable, by: CarbonImmutable, takenBack: bool, receipt: string|null, receivedOn: CarbonImmutable|null, recordedAt: CarbonImmutable|null, enteredBy: string|null, voided: bool, reversed: bool}>
      */
     public static function between(CarbonImmutable $from, CarbonImmutable $to): array
     {
@@ -62,12 +61,15 @@ final class GivenPlanDiscounts
         }
         $charges = array_values($charges);
         $completing = self::completing(Outstanding::allocationsInForce(), $charges);
+        // The in-time money released since, by charge and the day it was released: a discount taken back is read from
+        // the money released on its take-back's day (both are written as the money is released), so a charge given,
+        // taken back and given again names each giving's own payment (browser fix review m4).
         $released = self::completing(FeeAllocation::query()->whereNull('fee_allocations.releases_allocation_id')
-            ->whereExists(fn (QueryBuilder $release) => $release->selectRaw('1')->from('fee_allocations as r')->whereColumn('r.releases_allocation_id', 'fee_allocations.id')), $charges);
-        // Which discounts were taken back, on any day: each such row is completed by the money released since.
+            ->join('fee_allocations as r', 'r.releases_allocation_id', '=', 'fee_allocations.id'), $charges, byReleaseDay: true);
+        // Which discounts were taken back, on any day, and the day each was.
         $reversed = [];
-        foreach (FeeChargeAdjustment::query()->whereIn('reverses_adjustment_id', $ids)->get(['reverses_adjustment_id']) as $reversal) {
-            $reversed[(string) $reversal->reverses_adjustment_id] = true;
+        foreach (FeeChargeAdjustment::query()->whereIn('reverses_adjustment_id', $ids)->get(['reverses_adjustment_id', 'effective_on']) as $reversal) {
+            $reversed[(string) $reversal->reverses_adjustment_id] = $reversal->effective_on->toDateString();
         }
 
         $rows = [];
@@ -76,7 +78,11 @@ final class GivenPlanDiscounts
             $takenBack = $row->reverses_adjustment_id !== null;
             // The payment that completed it: in force, the in-time money it stands on; taken back since, the in-time
             // money released since. The take-back's own row names none.
-            $payment = $takenBack ? null : (isset($reversed[$row->id]) ? ($released[$row->charge_id] ?? null) : ($completing[$row->charge_id] ?? null));
+            $payment = match (true) {
+                $takenBack => null,
+                isset($reversed[$row->id]) => $released[$row->charge_id.'|'.$reversed[$row->id]] ?? null,
+                default => $completing[$row->charge_id] ?? null,
+            };
             $amount = Money::chhetrum((int) $row->amount);
             $rows[] = [
                 'name' => $row->name,
@@ -91,6 +97,8 @@ final class GivenPlanDiscounts
                 'recordedAt' => $payment === null ? null : CarbonImmutable::parse($payment->recorded_at),
                 'enteredBy' => $payment?->display_name,
                 'voided' => $payment !== null && $payment->voided_at !== null,
+                // Given, then taken back since (on any day): it no longer stands.
+                'reversed' => isset($reversed[$row->id]),
             ];
         }
 
@@ -101,12 +109,18 @@ final class GivenPlanDiscounts
      * Of $allocations on $chargeIds, by charge: the payment received on or before the charge's offer's last day that
      * was entered last (its `recorded_at`, then its id), with its receipt, days, whether it is void, and who entered it.
      *
+     * By release day (the releasing allocation joined as `r`, its day): by charge and that day, keyed "charge|Y-m-d".
+     *
      * @param  Builder<FeeAllocation>  $allocations
      * @param  list<string>  $chargeIds
      * @return array<string, object{fee_charge_id: string, receipt_no: string|null, received_on: string, recorded_at: string, voided_at: string|null, display_name: string|null}>
      */
-    private static function completing(Builder $allocations, array $chargeIds): array
+    private static function completing(Builder $allocations, array $chargeIds, bool $byReleaseDay = false): array
     {
+        $group = $byReleaseDay ? 'fee_allocations.fee_charge_id, r.allocated_on' : 'fee_allocations.fee_charge_id';
+        $select = $byReleaseDay
+            ? 'distinct on (fee_allocations.fee_charge_id, r.allocated_on) fee_allocations.fee_charge_id, r.allocated_on::text as released_on, p.receipt_no, p.received_on, p.recorded_at, p.voided_at, u.display_name'
+            : 'distinct on (fee_allocations.fee_charge_id) fee_allocations.fee_charge_id, null as released_on, p.receipt_no, p.received_on, p.recorded_at, p.voided_at, u.display_name';
         $payments = DB::query()->fromSub(
             $allocations->whereIn('fee_allocations.fee_charge_id', $chargeIds)
                 ->join('fee_payment_lines as l', 'l.id', '=', 'fee_allocations.fee_payment_line_id')
@@ -114,15 +128,15 @@ final class GivenPlanDiscounts
                 ->join('fee_charges as c', 'c.id', '=', 'fee_allocations.fee_charge_id')
                 ->leftJoin('users as u', 'u.id', '=', 'p.recorded_by_user_id')
                 ->whereColumn('p.received_on', '<=', 'c.plan_discount_by')
-                ->selectRaw('distinct on (fee_allocations.fee_charge_id) fee_allocations.fee_charge_id, p.receipt_no, p.received_on, p.recorded_at, p.voided_at, u.display_name')
-                ->orderBy('fee_allocations.fee_charge_id')->orderByDesc('p.recorded_at')->orderByDesc('p.id')->toBase(),
+                ->selectRaw($select)
+                ->orderByRaw($group)->orderByDesc('p.recorded_at')->orderByDesc('p.id')->toBase(),
             'x',
         )->get();
 
         $completing = [];
         foreach ($payments as $row) {
-            /** @var object{fee_charge_id: string, receipt_no: string|null, received_on: string, recorded_at: string, voided_at: string|null, display_name: string|null} $row */
-            $completing[$row->fee_charge_id] = $row;
+            /** @var object{fee_charge_id: string, released_on: string|null, receipt_no: string|null, received_on: string, recorded_at: string, voided_at: string|null, display_name: string|null} $row */
+            $completing[$row->released_on === null ? $row->fee_charge_id : $row->fee_charge_id.'|'.$row->released_on] = $row;
         }
 
         return $completing;

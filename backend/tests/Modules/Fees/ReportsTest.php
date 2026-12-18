@@ -917,3 +917,42 @@ it('shows a discount in the month it was given and its take-back in the month it
     ])
         ->and(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, FeeReports::resolve(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-03-01', 'to' => '2026-03-31', 'flagged' => 'late'])))->toBe([]);
 });
+
+it('counts a late-entered discount taken back since as late no more, and names each giving\'s own payment when one charge is given and taken back twice (browser fix review m3, m4)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'karma' => $karma] = rpPlanSchool();
+    $range = ['from' => '2026-03-01', 'to' => '2026-04-30'];
+    $karmaRows = function (array $rows): array {
+        $karma = [];
+        foreach ($rows as $row) {
+            if (is_array($row) && ($row['name'] ?? null) === 'Karma Dorji') {
+                $karma[] = [rpCell($row['amount'] ?? null), $row['receipt'] ?? null, $row['flag'] ?? null];
+            }
+        }
+
+        return $karma;
+    };
+
+    // Entered on 5 April with a received-on day of 30 March: given, flagged late.
+    $first = rpPayEntered($karma, 142_500, '2026-03-30', '2026-04-05 10:00:00');
+    $principal = FeeConcessions::userWith($school, Role::Principal);
+    ActsInSchool::signedIn($school, $accountant);
+    expect(rpCell(rpRow(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, $range), __('fees.reports.plan_discounts_given.late_total'))['amount']))->toBe('Nu. 7,500.00');
+
+    // Voided on 20 April: taken back. The discount no longer stands, so it is not late, and the late total is nothing.
+    Carbon::setTestNow('2026-04-20 10:00:00');
+    FeeConcessions::decideAs($school, $principal, $accountant, fn () => app(VoidPayment::class)->handle($first, 'Bounced'));
+    $voided = fn (FeePayment $payment): string => (string) __('fees.reports.plan_discounts_given.receipt_voided', ['receipt' => $payment->receipt_no]);
+    $rows = rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, $range);
+    expect($karmaRows($rows))->toBe([['Nu. 7,500.00', $voided($first), ''], ['-Nu. 7,500.00', null, __('fees.reports.plan_discounts_given.taken_back')]])
+        ->and(rpCell(rpRow($rows, __('fees.reports.plan_discounts_given.late_total'))['amount']))->toBe('Nu. 0.00')
+        ->and(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, FeeReports::resolve(FeeReports::PLAN_DISCOUNTS_GIVEN, [...$range, 'flagged' => 'late'])))->toBe([]);
+
+    // Paid again on 22 April, received-on 31 March: given again; voided on 25 April: taken back again. Each given row
+    // names its own payment.
+    $second = rpPayEntered($karma, 142_500, '2026-03-31', '2026-04-22 10:00:00');
+    Carbon::setTestNow('2026-04-25 10:00:00');
+    FeeConcessions::decideAs($school, $principal, $accountant, fn () => app(VoidPayment::class)->handle($second, 'Bounced'));
+    $given = array_values(array_filter($karmaRows(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, $range)), fn (array $row): bool => $row[0] === 'Nu. 7,500.00'));
+    expect(array_column($given, 1))->toBe([$voided($first), $voided($second)])
+        ->and(array_column($given, 2))->toBe(['', '']);
+});
