@@ -476,3 +476,24 @@ it('keeps offering a month the principal refused to cancel, under an unchanged r
         ->and(lrtAway($fe))->toBe([['2026-04-14', '2026-05-01', '2026-11-01']])
         ->and(lrtAwayCheckPasses('2026-04-01'))->toBeFalse();
 });
+
+it('follows today\'s rule when the only settlement of a gap was a request the principal refused, after a move to the half-year rule (final review C, A1)', function (): void {
+    $fixture = lrtSchool();
+    $pema = lrtAnnual($fixture['section'], 'Pema');
+    $fe = lrtLeave($pema, '2026-04-14');
+    lrtBack($pema, '2026-10-05');
+
+    // Under the month rule May to September are away; asked, then refused: nothing was settled.
+    expect(lrtAway($fe))->toBe([['2026-04-14', '2026-05-01', '2026-10-01']])
+        ->and(app(SettleAwayMonths::class)->handle($fe, 'Away May to September'))->toBe(1);
+    $asked = FeeAdjustmentRequest::query()->where('status', AdjustmentRequestStatus::Submitted)->sole();
+    expect($asked->amount->format())->toBe('Nu. 62,500.00');
+    FeeConcessions::decideAs($fixture['school'], $fixture['principal'], $fixture['accountant'], fn (): FeeAdjustmentRequest => app(RejectAdjustmentRequest::class)->handle($asked, 'Ask again later'));
+
+    // The school moves to the half-year rule: only September is away now, and a waiting request alone pins nothing either.
+    lrtRule(LeaverChargedThrough::HalfYear);
+    expect(lrtAway($fe))->toBe([['2026-04-14', '2026-09-01', '2026-10-01']])
+        ->and(app(SettleAwayMonths::class)->handle($fe, 'Away in September'))->toBe(1)
+        ->and(FeeAdjustmentRequest::query()->where('status', AdjustmentRequestStatus::Submitted)->sole()->amount->format())->toBe('Nu. 12,500.00')
+        ->and(lrtAway($fe))->toBe([]);
+});

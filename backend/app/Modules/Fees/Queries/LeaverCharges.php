@@ -340,7 +340,8 @@ final class LeaverCharges
      * ruling R213): the earliest `leaving_from` a leaver's settlement or a months-away settlement wrote with that
      * `left_on`, on its cancellations (those a re-issue later reversed included: the return undid them, not the rule)
      * and on its requests to the principal, whatever became of them (one refused or still waiting keeps its month in
-     * the gap: Z1). So a change of `fees.leaver.charged_through` never reopens months a settlement charged or
+     * the gap: Z1), but a request only for a leaving day that has a cancellation written as well (final review C, A1:
+     * a refused or waiting request alone settled nothing). So a change of `fees.leaver.charged_through` never reopens months a settlement charged or
      * cancelled under the rule then, and a month the principal refused to cancel is offered again.
      *
      * @param  list<string>  $enrolmentIds
@@ -355,8 +356,18 @@ final class LeaverCharges
             ->whereIn('fee_charges.enrolment_id', $enrolmentIds)->where('m.kind', AdjustmentKind::Cancellation->value)
             ->whereNotNull('m.leaving_from')->whereNotNull('m.left_on')->groupBy('fee_charges.enrolment_id', 'm.left_on')
             ->selectRaw('fee_charges.enrolment_id, m.left_on::text as left_on, min(m.leaving_from)::text as leaving_from');
-        $rows = $marks('fee_charge_adjustments')->whereNull('m.reverses_adjustment_id')->get()
-            ->concat($marks('fee_adjustment_requests')->get());
+        $written = $marks('fee_charge_adjustments')->whereNull('m.reverses_adjustment_id')->get();
+        // A request counts only beside a cancellation written for the same leaving day (final review C, A1): a refused
+        // or waiting request alone settled nothing, so it never pins a gap to the rule it was asked under.
+        $settled = [];
+        foreach ($written as $row) {
+            /** @var object{enrolment_id: string, left_on: string, leaving_from: string} $row */
+            $settled[$row->enrolment_id.'|'.$row->left_on] = true;
+        }
+        $rows = $written->concat($marks('fee_adjustment_requests')->get()->filter(function (object $row) use ($settled): bool {
+            /** @var object{enrolment_id: string, left_on: string, leaving_from: string} $row */
+            return isset($settled[$row->enrolment_id.'|'.$row->left_on]);
+        }));
         $decided = [];
         foreach ($rows as $row) {
             /** @var object{enrolment_id: string, left_on: string, leaving_from: string} $row */
