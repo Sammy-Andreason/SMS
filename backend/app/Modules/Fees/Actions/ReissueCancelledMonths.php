@@ -41,7 +41,9 @@ use Carbon\CarbonImmutable;
  * as it was issued on the charge, by share of what is kept (D13, review M9). That cancellation of the months away
  * needs no request of its own: it is part of the cancellation the principal approved (when one was asked), never more
  * than it and releasing nothing paid, so design 6.3's "part paid or past its issue month" is the approved request's,
- * already met. Each such charge is recorded as dealt with for $back (FeeChargeReissue, owner decision D1, D1 review
+ * already met (a plan discount in force is taken back and never written again; afterwards SettlePlanDiscount makes
+ * each charge's discount right today, so one the re-issue left as it was before the leaving earns it again, R181).
+ * Each such charge is recorded as dealt with for $back (FeeChargeReissue, owner decision D1, D1 review
  * I1), whatever was cancelled again, even nothing (the settlement began at or after the return, or nothing was left to
  * cancel): the Away list never offers it for that return. Its other charges in the months away are not recorded: money
  * paid on them and released to advance later still counts as paid there (fees F1, ChargeFactsReader), and a payment
@@ -70,6 +72,7 @@ final readonly class ReissueCancelledMonths
         private ReverseAdjustment $reverse,
         private CancelCharge $cancel,
         private AuditWriter $audit,
+        private SettlePlanDiscount $discounts,
     ) {}
 
     public function handle(FeeEnrolment $fe, CarbonImmutable $back, string $reason): int
@@ -116,6 +119,9 @@ final readonly class ReissueCancelledMonths
                 FeeChargeReissue::query()->firstOrCreate(['fee_charge_id' => $charge->id, 'back_month' => $back->toDateString()]);
                 $away += $awayFrom === null ? 0 : 1;
             }
+            // The settlement's cancellations reversed, a charge the re-issue cancelled nothing of again has its offer live
+            // once more: its plan discount made right today (pilot plan F2.3, R181), never written in the steps above.
+            $this->discounts->handle(array_values(array_unique($marks->map(fn (FeeChargeAdjustment $mark): string => $mark->fee_charge_id)->all())), $today, $userId);
 
             $this->audit->record(self::AUDIT, $fe, after: ['from_month' => $back->toDateString(), 'reversed' => $marks->count(), 'away' => $away], reason: $reason);
 

@@ -162,12 +162,14 @@ final class Outstanding
      * three reads however many: its amount and offer, its adjustments in force by kind, and its allocations in force,
      * those of payments received on or before the offer's last day apart (in-time money). The one statement of in-time
      * money: openCharges() (what the Allocator may place) and SettlePlanDiscount (whether the discount should be in
-     * force) both read it. Read under the caller's fee enrolment locks, it is what holds now.
+     * force) both read it. Read under the caller's fee enrolment locks, it is what holds now; with $releasing, as it
+     * will hold once those allocations are released (a void working out its plan discounts first, pilot plan F2.3).
      *
      * @param  list<string>  $chargeIds
+     * @param  list<string>  $releasing
      * @return array<string, PlanDiscountFacts>
      */
-    public static function planDiscountFacts(array $chargeIds): array
+    public static function planDiscountFacts(array $chargeIds, array $releasing = []): array
     {
         if ($chargeIds === []) {
             return [];
@@ -188,7 +190,7 @@ final class Outstanding
         }
 
         $paid = [];
-        foreach (self::allocationsInForce()->whereIn('fee_allocations.fee_charge_id', $ids)
+        foreach (self::allocationsInForce()->whereIn('fee_allocations.fee_charge_id', $ids)->whereNotIn('fee_allocations.id', $releasing)
             ->join('fee_payment_lines as pdl', 'pdl.id', '=', 'fee_allocations.fee_payment_line_id')
             ->join('fee_payments as pdp', 'pdp.id', '=', 'pdl.fee_payment_id')
             ->join('fee_charges as pdc', 'pdc.id', '=', 'fee_allocations.fee_charge_id')

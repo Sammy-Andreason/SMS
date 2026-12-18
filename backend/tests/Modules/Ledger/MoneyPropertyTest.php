@@ -124,6 +124,8 @@ const MONEY_REQUIRED_COUNTS = [
     'months closed' => 'month closed through the checklist',
     // Pilot plan F2.2: a plan discount earned by money received in time, and posted (P23).
     'plan discounts given' => 'plan discount given for paying in time',
+    // Pilot plan F2.3: a plan discount taken back by a void, a release, a cancellation or a write-off (P23 reversed).
+    'plan discounts taken back' => 'plan discount taken back',
 ];
 
 /**
@@ -235,7 +237,13 @@ function moneySeeds(): array
     // their steps or too few charges). A split instalment is reached by 1 (143), a bill payment posted on today by 2,
     // a bill payment void reversed on today by 2; 21, 50, 74, 105, 108 and 143 between them do every operation and
     // count (exact cover search).
-    return ['seed 21' => [21, 160], 'seed 50' => [50, 160], 'seed 74' => [74, 160], 'seed 105' => [105, 160], 'seed 108' => [108, 160], 'seed 143' => [143, 160]];
+    // Pilot plan F2.3 lifted R168 (cancel, settle, re-issue and settle away now reach charges with a discount in
+    // force), made a void and a release settle plan discounts, and added "plan discounts taken back": every seed moved
+    // (21, 50, 74, 105, 108, 143 no longer did a bank adjustment posted on today). Seeds 1 to 180 at 160 steps, each its
+    // own test, all keep the books right (3, 52, 54, 60, 102 fall under the floor); 16, 108, 131, 141, 143 and 156 do
+    // every operation and count. No seed of the 180 gave a discount after a void or release, or moved in-time money
+    // back for one (PlanDiscountLostTest covers both).
+    return ['seed 16' => [16, 160], 'seed 108' => [108, 160], 'seed 131' => [131, 160], 'seed 141' => [141, 160], 'seed 143' => [143, 160], 'seed 156' => [156, 160]];
 }
 
 /**

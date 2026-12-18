@@ -438,7 +438,7 @@ it('takes no lock of its own: a payment that earns the discount, and an advance 
         ->and(pdDiscounts(pdCharge($karma)))->toHaveCount(1);
 });
 
-it('gives the discount at the next payment of a charge a void left with in-time money at the net price: never a charge that can never be paid (F2.2 review I1)', function (): void {
+it('never leaves a charge that can never be paid after a void: the void gives the discount, and the next payment gives nothing twice (F2.2 review I1)', function (): void {
     ['pema' => $pema, 'accountant' => $accountant] = pdSchool();
     FeeDues::generate($pema, '2026-03-01');
     $charge = pdCharge($pema);
@@ -448,11 +448,11 @@ it('gives the discount at the next payment of a charge a void left with in-time 
     pdPay($pema, 142_500, '2026-03-25');
     expect(Outstanding::ofCharge($charge)->format())->toBe('Nu. 2,500.00')->and(pdDiscounts($charge))->toBe([]);
 
-    // The late Nu. 5,000 voided: in-time money is the net price again, and no money may be placed on the charge.
+    // The late Nu. 5,000 voided: in-time money is the net price again. The void gives the discount (F2.3) on its last
+    // day; the next payment, which also settles every charge of the student with an offer, finds it given.
     app(VoidPayment::class)->handle($late, 'Bounced');
-    // The next payment, whatever it is for, settles every charge of the student with a live offer: the discount is given.
     pdPay($pema, 1_000, '2026-11-15');
-    expect(pdDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-11-15', $accountant->id]])
+    expect(pdDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-04-05', $accountant->id]])
         ->and(Outstanding::ofCharge($charge)->format())->toBe('Nu. 0.00')
         ->and(pdAdvance($pema))->toBe('Nu. 1,000.00');
     pdWithin();

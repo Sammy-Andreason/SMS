@@ -39,13 +39,14 @@ use Carbon\CarbonImmutable;
  *
  * Lock order (design 5.5): the student FOR KEY SHARE, every fee enrolment of the student FOR UPDATE (step 4), the
  * payment FOR UPDATE (step 6: the line-usage trigger locks it at the insert), then today's month (step 7) before the
- * journal number.
+ * journal number. After P9, handle() (never release()) makes the charge's plan discount right, today
+ * (SettlePlanDiscount, pilot plan F2.3).
  */
 final readonly class ReleaseAllocation
 {
     public const string AUDIT = 'fees.allocation.released';
 
-    public function __construct(private CurrentSchool $current, private SchoolClock $clock, private Periods $periods, private Poster $poster, private AuditWriter $audit) {}
+    public function __construct(private CurrentSchool $current, private SchoolClock $clock, private Periods $periods, private Poster $poster, private AuditWriter $audit, private SettlePlanDiscount $discounts) {}
 
     public function handle(FeeAllocation $allocation, string $reason): void
     {
@@ -63,6 +64,9 @@ final readonly class ReleaseAllocation
             $today = CalendarDay::of($this->clock->today());
             $this->periods->lockOpen($today);
             $this->release($allocation, $line, $allocation->charge, $today, $userId, $reason);
+            // Its plan discount made right today (pilot plan F2.3): taken back when in-time money went, given when late
+            // money went and in-time money covers the net price. Never in release(): a cancellation plans its own.
+            $this->discounts->handle([$allocation->fee_charge_id], $today, $userId);
         });
     }
 

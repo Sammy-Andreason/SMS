@@ -882,6 +882,8 @@ final class Operations
             $run->signInAccountant();
             app(ReleaseAllocation::class)->handle(FeeAllocation::query()->findOrFail($allocationId), 'The charge was cancelled');
             $run->released($allocationId);
+            // Its plan discount made right (pilot plan F2.3): taken back, or given when late money went.
+            $run->discounts(afterUndo: true);
         }, [self::PERIOD_CLOSED, 'allocation|fees.allocation.release.not_in_force', 'allocation|fees.allocation.release.payment_voided'], $run->monthOf($today));
     }
 
@@ -942,7 +944,7 @@ final class Operations
      */
     private static function cancel(MoneyProperty $run): ?Step
     {
-        $open = array_diff_key(self::chargesWith($run, 'open'), self::discounted());
+        $open = self::chargesWith($run, 'open');
         if ($open === []) {
             return null;
         }
@@ -995,8 +997,8 @@ final class Operations
     /** One of the charges carrying a concession in force, cancelled whole as cancel() does: the concession is reversed first (design 4.4). */
     private static function cancelConceded(MoneyProperty $run): ?Step
     {
-        $conceded = array_values(array_diff(array_unique(Outstanding::inForce()->where('fee_charge_adjustments.kind', AdjustmentKind::Concession)->whereIn('fee_charge_adjustments.fee_charge_id', array_keys($run->charges))
-            ->orderBy('fee_charge_adjustments.fee_charge_id')->get()->map(fn (FeeChargeAdjustment $adjustment): string => $adjustment->fee_charge_id)->all()), array_keys(self::discounted())));
+        $conceded = array_values(array_unique(Outstanding::inForce()->where('fee_charge_adjustments.kind', AdjustmentKind::Concession)->whereIn('fee_charge_adjustments.fee_charge_id', array_keys($run->charges))
+            ->orderBy('fee_charge_adjustments.fee_charge_id')->get()->map(fn (FeeChargeAdjustment $adjustment): string => $adjustment->fee_charge_id)->all()));
         if ($conceded === []) {
             return null;
         }
@@ -1187,7 +1189,7 @@ final class Operations
     {
         $settled = array_values(array_filter($run->enrolments, fn (Enrolment $e): bool => $e->id !== $run->awayStudent->id));
         $left = array_values(array_filter(array_map(fn (Enrolment $e): Enrolment => Enrolment::query()->findOrFail($e->id), $settled), fn (Enrolment $e): bool => $e->status === EnrolmentStatus::Left
-            && FeeEnrolment::query()->where('enrolment_id', $e->id)->exists() && ! self::hasDiscount($e->id)));
+            && FeeEnrolment::query()->where('enrolment_id', $e->id)->exists()));
         if ($left === []) {
             return null;
         }
@@ -1276,7 +1278,7 @@ final class Operations
      */
     private static function reissue(MoneyProperty $run): ?Step
     {
-        $listed = array_filter(NeedsAttention::readmitted(), fn (string $feId): bool => ! self::hasDiscount(FeeEnrolment::query()->findOrFail($feId)->enrolment_id), ARRAY_FILTER_USE_KEY);
+        $listed = NeedsAttention::readmitted();
         if ($listed === []) {
             return null;
         }
@@ -1305,7 +1307,7 @@ final class Operations
      */
     private static function settleAway(MoneyProperty $run): ?Step
     {
-        $listed = array_filter(NeedsAttention::away(), fn (string $feId): bool => ! self::hasDiscount(FeeEnrolment::query()->findOrFail($feId)->enrolment_id), ARRAY_FILTER_USE_KEY);
+        $listed = NeedsAttention::away();
         if ($listed === []) {
             return null;
         }
@@ -1365,26 +1367,6 @@ final class Operations
         }
 
         return array_filter($left, fn (Money $amount): bool => $amount->isPositive());
-    }
-
-    /**
-     * The charges with a plan discount in force, by id (pilot plan F2.2). Cancelling one, or settling or re-issuing a
-     * student with one, waits for F2.3, which takes the discount back first (CancellationPlan knows concessions only):
-     * until then the run leaves them be (ruling R168).
-     *
-     * @return array<string, true>
-     */
-    private static function discounted(): array
-    {
-        return array_fill_keys(array_values(array_unique(Outstanding::inForce()->where('fee_charge_adjustments.kind', AdjustmentKind::PlanDiscount)->orderBy('fee_charge_adjustments.fee_charge_id')
-            ->get()->map(fn (FeeChargeAdjustment $adjustment): string => $adjustment->fee_charge_id)->all())), true);
-    }
-
-    /** Whether one of $enrolmentId's charges has a plan discount in force (discounted()). */
-    private static function hasDiscount(string $enrolmentId): bool
-    {
-        return Outstanding::inForce()->where('fee_charge_adjustments.kind', AdjustmentKind::PlanDiscount)
-            ->whereIn('fee_charge_adjustments.fee_charge_id', FeeCharge::query()->where('enrolment_id', $enrolmentId)->select('id'))->exists();
     }
 
     /**

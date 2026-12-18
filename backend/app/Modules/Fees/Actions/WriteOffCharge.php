@@ -23,8 +23,8 @@ use App\Platform\Tenancy\SchoolClock;
 /**
  * Writes off what an approved write-off request asks (design 3.6, D26), under ApproveAdjustmentRequest's transaction
  * and locks (the student, their fee enrolments, the request): refused as stale (`decision`, `fees.adjustment.stale`)
- * when it is more than is still owed now (a payment may have come since the request); else today's month locked, a
- * `write_off` adjustment naming the request, P5 (`fees.bad_debts`) dated today, and `fees.writeoff.approved`.
+ * when it is more than is still owed now (a payment may have come since the request), once a plan discount in force
+ * is taken back (pilot plan F2.3); else today's month locked, a `write_off` adjustment naming the request, P5 (`fees.bad_debts`) dated today, and `fees.writeoff.approved`.
  * apply() is public and needs only a transaction, so it asks for fees.writeoff.approve itself and writes only a
  * request already approved (`decision`, `fees.adjustment.not_approved`) (C10a N1).
  */
@@ -32,7 +32,7 @@ final readonly class WriteOffCharge
 {
     public const string AUDIT = 'fees.writeoff.approved';
 
-    public function __construct(private SchoolClock $clock, private Periods $periods, private Poster $poster, private AuditWriter $audit) {}
+    public function __construct(private SchoolClock $clock, private Periods $periods, private Poster $poster, private AuditWriter $audit, private SettlePlanDiscount $discounts) {}
 
     public function apply(FeeAdjustmentRequest $request, string $userId): FeeChargeAdjustment
     {
@@ -42,12 +42,14 @@ final readonly class WriteOffCharge
             throw new FieldError('decision', 'fees.adjustment.not_approved');
         }
         $charge = $request->charge;
+        $today = CalendarDay::of($this->clock->today());
+        $this->periods->lockOpen($today);
+        // A plan discount in force is taken back first (pilot plan F2.3): the write-off ends the offer (R31), and what
+        // is owed is then the full price less what is paid, which the request is checked against.
+        $this->discounts->takeBackOn($charge->id, $today, $userId);
         if ($request->amount->compare(Outstanding::ofCharge($charge)) > 0) {
             throw new FieldError('decision', 'fees.adjustment.stale');
         }
-
-        $today = CalendarDay::of($this->clock->today());
-        $this->periods->lockOpen($today);
         $writeOff = FeeChargeAdjustment::record($charge->id, AdjustmentKind::WriteOff, $request->amount, $today, $request->reason, $userId, request: $request);
         $this->poster->post(ChargeWrittenOff::request($writeOff->id, $charge->student_id, $request->amount, $today, (string) __('fees.writeoff.journal', ['charge' => $charge->description])));
         $this->audit->record(self::AUDIT, $charge, after: ['amount' => $request->amount->chhetrum, 'request_id' => $request->id], reason: $request->reason);

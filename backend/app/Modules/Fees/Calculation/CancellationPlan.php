@@ -24,7 +24,8 @@ use InvalidArgumentException;
  * its amount, so the database's check holds at every one of them:
  *
  * 1. release allocations, in the order given (newest first), while more stays paid than the part kept will owe;
- * 2. reverse every concession adjustment in force;
+ * 2. reverse every concession adjustment in force, then a plan discount in force (pilot plan F2.3: the cancellation
+ *    ends the offer, R31, so the discount is taken back and never written again; the part kept is charged in full);
  * 3. cancel the gross;
  * 4. write each concession again for the part kept: as generation would write it on a charge of that part
  *    (ExpectedCharge::withConcessions: the months kept, and the gross kept, which is the amount less every
@@ -73,6 +74,7 @@ final class CancellationPlan
         return [
             ...$releases,
             ...array_map(fn (InForceAdjustment $adjustment): CancellationStep => new CancellationStep(CancellationStepKind::ReverseConcession, $adjustment->id, $adjustment->amount), $concessions),
+            ...self::discounts($charge),
             new CancellationStep(CancellationStepKind::Cancel, null, $cancel),
             ...$concede,
             ...$putBack,
@@ -95,6 +97,17 @@ final class CancellationPlan
         }
 
         return $steps;
+    }
+
+    /**
+     * The reversal of each plan discount in force on the charge (pilot plan F2.3), a step of its own kind.
+     *
+     * @return list<CancellationStep>
+     */
+    public static function discounts(ChargeFacts $charge): array
+    {
+        return array_values(array_map(fn (InForceAdjustment $adjustment): CancellationStep => new CancellationStep(CancellationStepKind::ReverseDiscount, $adjustment->id, $adjustment->amount),
+            array_filter($charge->adjustments, fn (InForceAdjustment $adjustment): bool => $adjustment->kind === AdjustmentKind::PlanDiscount)));
     }
 
     /** What of the charge is not already cancelled or written off: its amount less those adjustments in force. */

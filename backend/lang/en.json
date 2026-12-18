@@ -1681,6 +1681,8 @@
     "fees.nav.refunds": "Refunds and write-offs",
     "fees.concession.journal": ":type, :charge",
     "fees.discount.journal": "Discount for paying in time: :charge",
+    "fees.discount.surplus_journal": "In-time money over the price less the discount, back to advance: :charge",
+    "fees.discount.taken_back": "Discount for paying in time no longer earned",
     "fees.advance.journal": "Advance applied: :charge",
     "fees.concession.reason_required": "Enter the reason for the concession.",
     "fees.concession.rate_invalid": "Enter a percent above 0 and up to 100.",

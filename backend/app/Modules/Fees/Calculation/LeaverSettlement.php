@@ -281,7 +281,8 @@ final class LeaverSettlement
             return [];
         }
 
-        $steps = $reverse;
+        // A plan discount in force is taken back and never written again (pilot plan F2.3, R31).
+        $steps = [...$reverse, ...CancellationPlan::discounts($charge)];
         if ($cancel->isPositive()) {
             $steps[] = new CancellationStep(CancellationStepKind::Cancel, null, $cancel);
             $room = $room->minus($cancel);
@@ -303,12 +304,18 @@ final class LeaverSettlement
         return $charge->paid();
     }
 
-    /** What is left on the charge as it is: its amount less its adjustments in force (what is owed plus what is paid). */
+    /**
+     * What is left on the charge as it is: its amount less its adjustments in force (what is owed plus what is paid),
+     * a plan discount in force left out (pilot plan F2.3, R182): any cancellation takes it back (CancellationPlan), so
+     * a settlement works on the charge without it, as open() and leftAfter() do.
+     */
     private static function left(ChargeFacts $charge): Money
     {
         $left = $charge->amount;
         foreach ($charge->adjustments as $adjustment) {
-            $left = $left->minus($adjustment->amount);
+            if ($adjustment->kind !== AdjustmentKind::PlanDiscount) {
+                $left = $left->minus($adjustment->amount);
+            }
         }
 
         return $left;

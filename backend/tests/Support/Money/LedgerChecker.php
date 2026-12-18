@@ -15,6 +15,7 @@ use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeeScheduleLine;
 use App\Modules\Fees\Models\FeeScheduleVersion;
+use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\ScheduleStatus;
 use App\Modules\Ledger\Contracts\AccountTotals;
 use App\Modules\Ledger\Contracts\BooksSetup;
@@ -90,7 +91,7 @@ final class LedgerChecker
             $problems[] = 'The journals per document and event are '.json_encode($posted).', not '.json_encode($expected).'.';
         }
 
-        return [...$problems, ...FeeDocumentChecks::problems(), ...self::chargeProblems(), ...self::openingProblems(), ...self::outstandingProblems(), ...self::payablesProblems(), ...self::bankingProblems(), ...self::matchProblems()];
+        return [...$problems, ...FeeDocumentChecks::problems(), ...self::chargeProblems(), ...self::planDiscountProblems(), ...self::openingProblems(), ...self::outstandingProblems(), ...self::payablesProblems(), ...self::bankingProblems(), ...self::matchProblems()];
     }
 
     /**
@@ -448,6 +449,27 @@ final class LedgerChecker
             group by l.id having sum(m.amount) > l.debit_amount + l.credit_amount') as $row) {
             /** @var object{id: string, amount: int, matched: int} $row */
             $problems[] = "Journal line {$row->id} of {$row->amount} is matched {$row->matched}.";
+        }
+
+        return $problems;
+    }
+
+    /**
+     * Every charge with a plan discount offer (pilot plan F2.3, F2.2 review M3): a discount the rule says is due is
+     * given, and one it says is not due is not in force (PlanDiscountRule through PlanDiscountFacts, read as it stands).
+     *
+     * @return list<string>
+     */
+    private static function planDiscountProblems(): array
+    {
+        $problems = [];
+        $offered = FeeCharge::query()->whereNotNull('plan_discount_amount')->orderBy('id')->get(['id'])->map(fn (FeeCharge $charge): string => $charge->id)->all();
+        foreach (Outstanding::planDiscountFacts(array_values($offered)) as $id => $facts) {
+            $due = $facts->shouldBeInForce();
+            if ($facts->discounted !== $due) {
+                $problems[] = "Charge {$id}'s plan discount is ".($facts->discounted ? 'in force' : 'not given').' though the rule says it is '.($due ? 'due' : 'not due')
+                    ." (in time {$facts->inTimePaid->format()}, on it {$facts->allocated->format()}, other adjustments {$facts->otherAdjustments->format()}, amount {$facts->amount->format()}).";
+            }
         }
 
         return $problems;

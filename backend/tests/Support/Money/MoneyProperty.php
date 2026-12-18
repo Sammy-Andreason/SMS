@@ -24,6 +24,7 @@ use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\Posting\AdvanceApplied;
 use App\Modules\Fees\Posting\AllocationReleased;
@@ -219,6 +220,9 @@ final class MoneyProperty
         'plans set for two' => 0,
         'quarterly plans set' => 0,
         'plan discounts given' => 0,
+        'plan discounts taken back' => 0,
+        'in-time money moved back for a discount' => 0,
+        'plan discounts given after a void or release' => 0,
         'split instalments issued' => 0,
         'bills at the limit' => 0,
         'bills approved on submit' => 0,
@@ -665,16 +669,27 @@ final class MoneyProperty
     }
 
     /**
-     * Records the plan discounts given that the run has not seen yet (pilot plan F2.2: a payment or an advance pass
-     * earns them, SettlePlanDiscount): each its P23 journal, off what its student owes.
+     * Records the plan discounts given and taken back that the run has not seen yet (pilot plan F2.2, F2.3: a payment
+     * or an advance pass earns them, a void, a release, a cancellation or a write-off takes them back, and a void or a
+     * release of late money may give one, SettlePlanDiscount): a given one its P23 journal, off what its student owes;
+     * one taken back its P23 reversed (`reversed`), owed again. $after names the operation that may give one after a
+     * void or release, for its count.
      */
-    public function discounts(): void
+    public function discounts(bool $afterUndo = false): void
     {
-        foreach (FeeChargeAdjustment::query()->where('kind', AdjustmentKind::PlanDiscount)->whereNull('reverses_adjustment_id')->whereNotIn('id', array_keys($this->adjustments))->with('charge:id,student_id')->orderBy('id')->get() as $adjustment) {
+        foreach (FeeChargeAdjustment::query()->where('kind', AdjustmentKind::PlanDiscount)->whereNotIn('id', array_keys($this->adjustments))->with('charge:id,student_id')->orderBy('id')->get() as $adjustment) {
             $this->adjustments[$adjustment->id] = true;
+            if ($adjustment->reverses_adjustment_id !== null) {
+                $this->expectedJournals[PlanDiscountGiven::SOURCE_TYPE." {$adjustment->reverses_adjustment_id} ".ReverseAdjustment::EVENT] = 1;
+                $this->subledger->owed[$adjustment->charge->student_id] += $adjustment->amount->chhetrum;
+                $this->counts['plan discounts taken back']++;
+
+                continue;
+            }
             $this->expectedJournals[PlanDiscountGiven::SOURCE_TYPE." {$adjustment->id} ".PlanDiscountGiven::EVENT] = 1;
             $this->subledger->owed[$adjustment->charge->student_id] -= $adjustment->amount->chhetrum;
             $this->counts['plan discounts given']++;
+            $this->counts['plan discounts given after a void or release'] += $afterUndo ? 1 : 0;
         }
     }
 
@@ -764,7 +779,7 @@ final class MoneyProperty
      * deposit voided ($before, beforeVoid()'s read: each journal reversed, each allocation released owed again). Not
      * counted as a payment voided: the required counts of VoidPayment stay its own.
      *
-     * @param  array{journals: list<string>, released: list<array{string, int}>, p8: int, p9: int}|null  $before
+     * @param  array{journals: list<string>, released: list<array{string, int}>, p8: int, p9: int, lines: list<string>}|null  $before
      */
     public function depositReleaseVoided(FeeDepositRelease $release, DepositReleaseStatus $was, ?array $before): void
     {
@@ -787,6 +802,9 @@ final class MoneyProperty
         foreach ($before['released'] ?? [] as [$studentId, $chhetrum]) {
             $this->subledger->owed[$studentId] += $chhetrum;
         }
+        if ($before !== null) {
+            $this->afterVoid($before['lines']);
+        }
     }
 
     /**
@@ -794,14 +812,14 @@ final class MoneyProperty
      * a release made while it stood) as expected-journal keys, and the allocations still in force it releases, as
      * [student id, chhetrum].
      *
-     * @return array{journals: list<string>, released: list<array{string, int}>, p8: int, p9: int}
+     * @return array{journals: list<string>, released: list<array{string, int}>, p8: int, p9: int, lines: list<string>}
      */
     public function beforeVoid(FeePayment $payment): array
     {
         $journals = [PaymentRecorded::SOURCE_TYPE." {$payment->id} "];
         $p8 = 0;
         $p9 = 0;
-        $lines = $payment->lines()->pluck('id')->all();
+        $lines = $payment->lines()->get(['id'])->map(fn (FeePaymentLine $line): string => $line->id)->values()->all();
         foreach (FeeAllocation::query()->whereIn('fee_payment_line_id', $lines)->get() as $allocation) {
             if ($allocation->releases_allocation_id !== null) {
                 $journals[] = AllocationReleased::SOURCE_TYPE." {$allocation->id} ";
@@ -816,14 +834,14 @@ final class MoneyProperty
             $released[] = [$allocation->line->student_id, $allocation->amount->chhetrum];
         }
 
-        return ['journals' => $journals, 'released' => $released, 'p8' => $p8, 'p9' => $p9];
+        return ['journals' => $journals, 'released' => $released, 'p8' => $p8, 'p9' => $p9, 'lines' => array_values($lines)];
     }
 
     /**
      * Records a payment voided (beforeVoid() read what it would do): each journal's reversal (`voided`), and each
      * allocation it released owed again.
      *
-     * @param  array{journals: list<string>, released: list<array{string, int}>, p8: int, p9: int}  $before
+     * @param  array{journals: list<string>, released: list<array{string, int}>, p8: int, p9: int, lines: list<string>}  $before
      */
     public function voided(array $before): void
     {
@@ -833,9 +851,32 @@ final class MoneyProperty
         foreach ($before['released'] as [$studentId, $chhetrum]) {
             $this->subledger->owed[$studentId] += $chhetrum;
         }
+        $this->afterVoid($before['lines']);
         $this->counts['payments voided']++;
         $this->counts['voids reversing a P8'] += $before['p8'] > 0 ? 1 : 0;
         $this->counts['voids reversing a P9'] += $before['p9'] > 0 ? 1 : 0;
+    }
+
+    /**
+     * What a void did to plan discounts (pilot plan F2.3): money of other payments it moved back to advance for a
+     * discount (SettlePlanDiscount::rebalance(): a P9 each, owed again, then put back, P8), and each discount it took
+     * back or gave. $lines are the voided payment's, whose own releases post nothing.
+     *
+     * @param  list<string>  $lines
+     */
+    private function afterVoid(array $lines): void
+    {
+        // A release with a P9 the run has not seen: a void's own releases (of the voided payment's lines, and of any
+        // payment voided before) post none.
+        $posted = DB::table('journals')->where('source_type', AllocationReleased::SOURCE_TYPE)->where('source_event', AllocationReleased::EVENT)->pluck('source_id')->all();
+        foreach (FeeAllocation::query()->whereNotNull('releases_allocation_id')->whereNotIn('fee_payment_line_id', $lines)->whereIn('id', $posted)->orderBy('id')->get() as $release) {
+            if (! isset($this->expectedJournals[AllocationReleased::SOURCE_TYPE." {$release->id} ".AllocationReleased::EVENT])) {
+                $this->released((string) $release->releases_allocation_id);
+                $this->counts['in-time money moved back for a discount']++;
+            }
+        }
+        $this->recordApplied();
+        $this->discounts(afterUndo: true);
     }
 
     /** Records an allocation released while its payment stood: the releasing row's P9, and the amount owed again. */
@@ -881,6 +922,8 @@ final class MoneyProperty
         $putBack = FeeAllocation::query()->where('fee_charge_id', $chargeId)->where('at_receipt', false)->whereNull('releases_allocation_id')->whereNotIn('id', array_keys($this->applied))->count();
         $this->counts['released money put back'] += $putBack > 0 ? 1 : 0;
         $this->recordApplied();
+        // A discount the cancellation took back first (CancellationStepKind::ReverseDiscount), or a re-issue gave again.
+        $this->discounts();
     }
 
     /** Records a refund paid (again, when replayed: then nothing is new): its P10. */
