@@ -128,7 +128,7 @@ final readonly class RecordOpeningBill
                 'created_by_user_id' => $userId,
                 'updated_by_user_id' => $userId,
                 'editor_user_ids' => [$userId],
-                'approval_tier' => BillApprovalTier::for($amount, $this->settings->moneyOrNull(Bill::PRINCIPAL_LIMIT_SETTING)),
+                'approval_tier' => BillApprovalTier::forAmount($amount, $this->settings),
             ]);
             // Above the approval limit, or recorded by whoever last changed it (M9), high, or recorded by whoever last
             // changed the principal's limit, it is paid only once confirmed by someone else (phase E review I1;

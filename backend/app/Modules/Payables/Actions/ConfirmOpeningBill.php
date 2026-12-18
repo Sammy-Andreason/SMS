@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Payables\Actions;
 
 use App\Modules\Payables\Actions\Concerns\LocksBills;
+use App\Modules\Payables\BillApprovalTier;
 use App\Modules\Payables\Models\Bill;
-use App\Modules\Payables\PayablesPermission;
 use App\Platform\Approvals\ApprovalRefused;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
@@ -36,7 +36,7 @@ final readonly class ConfirmOpeningBill
 
     public function handle(Bill $bill): Bill
     {
-        $access = AccessContext::requireAny(PayablesPermission::BILL_APPROVE, PayablesPermission::BILL_APPROVE_HIGH);
+        $access = AccessContext::requireAny(...BillApprovalTier::permissions());
         $userId = $access->userId;
         $this->current->require();
 

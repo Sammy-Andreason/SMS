@@ -8,6 +8,7 @@ use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Payables\Actions\Concerns\LocksBills;
+use App\Modules\Payables\BillApprovalTier;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\PayablesPermission;
@@ -74,7 +75,7 @@ final readonly class VoidBill
     public function handle(Bill $bill, ?string $reason): Bill
     {
         // The door takes a decider of either tier (pilot plan B1.1): the bill's own tier is asked under its lock (decide()).
-        $access = AccessContext::requireAny(PayablesPermission::BILL_MANAGE, PayablesPermission::BILL_APPROVE, PayablesPermission::BILL_APPROVE_HIGH);
+        $access = AccessContext::requireAny(PayablesPermission::BILL_MANAGE, ...BillApprovalTier::permissions());
         $this->current->require();
         $reason = FieldInput::requiredText($reason, new FieldError('reason', 'payables.bill.void_reason_required'), FieldInput::MAX_LONG_TEXT);
 

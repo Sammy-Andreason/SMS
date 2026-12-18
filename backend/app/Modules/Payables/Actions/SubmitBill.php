@@ -68,7 +68,7 @@ final readonly class SubmitBill
             }
             $this->assertSubmittable($locked);
 
-            $tier = BillApprovalTier::for($locked->total_amount, $this->settings->moneyOrNull(Bill::PRINCIPAL_LIMIT_SETTING));
+            $tier = BillApprovalTier::forAmount($locked->total_amount, $this->settings);
             $locked->forceFill(['status' => BillStatus::Submitted, 'submitted_by_user_id' => $userId, 'submitted_at' => now(), 'approval_tier' => $tier])->save();
 
             if (! self::waits($this->guard, $this->settings, $locked)) {

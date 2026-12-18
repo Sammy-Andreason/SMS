@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables;
 
+use App\Modules\Payables\Models\Bill;
 use App\Platform\Money\Money;
+use App\Platform\Settings\Settings;
 
 /**
  * Who decides a bill (pilot spec 3.1, 3.2; plan B1.1): `standard`, a holder of payables.bill.approve (the principal),
@@ -24,6 +26,22 @@ enum BillApprovalTier: string
             self::Standard => PayablesPermission::BILL_APPROVE,
             self::High => PayablesPermission::BILL_APPROVE_HIGH,
         };
+    }
+
+    /**
+     * Every tier's deciding permission, in tier order: whoever holds one of them decides some bill.
+     *
+     * @return list<string>
+     */
+    public static function permissions(): array
+    {
+        return array_map(fn (self $tier): string => $tier->permission(), self::cases());
+    }
+
+    /** The tier of a bill of $amount under the school's `payables.bill.principal_limit` now (SubmitBill, RecordOpeningBill). */
+    public static function forAmount(Money $amount, Settings $settings): self
+    {
+        return self::for($amount, $settings->moneyOrNull(Bill::PRINCIPAL_LIMIT_SETTING));
     }
 
     /** The tier of a bill of $amount: high exactly when the principal's limit is set and $amount is above it. */
