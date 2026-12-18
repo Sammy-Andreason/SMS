@@ -522,6 +522,13 @@ final class BlueprintMacros
             return ["create unique index {$this->wrap($command->string('index')->toString())} on {$this->wrapTable($blueprint)} ({$columns}) where {$command->string('where')->toString()}"];
         });
 
+        PostgresGrammar::macro('compileIndexWhere', function (Blueprint $blueprint, Fluent $command): array {
+            /** @var PostgresGrammar $this */
+            $columns = implode(', ', array_map(fn (string $column): string => $this->wrap($column), BlueprintMacros::columnNames($command->get('columns'))));
+
+            return ["create index {$this->wrap($command->string('index')->toString())} on {$this->wrapTable($blueprint)} ({$columns}) where {$command->string('where')->toString()}"];
+        });
+
         PostgresGrammar::macro('compileEnumCheck', function (Blueprint $blueprint, Fluent $command): array {
             /** @var PostgresGrammar $this */
             $column = $command->string('column')->toString();
@@ -747,6 +754,14 @@ final class BlueprintMacros
         Blueprint::macro('uniqueWhere', function (string $name, array $columns, string $where): void {
             /** @var Blueprint $this */
             $this->addCommand('uniqueWhere', ['index' => $name, 'columns' => $columns, 'where' => $where]);
+        });
+
+        // An index (not unique) over $columns that only covers rows matching $where (SQL written in the migration): a
+        // read that filters on $where finds its rows without scanning the rest. $name is the whole index name, as
+        // uniqueWhere's; $table->dropIndex($name) removes it.
+        Blueprint::macro('indexWhere', function (string $name, array $columns, string $where): void {
+            /** @var Blueprint $this */
+            $this->addCommand('indexWhere', ['index' => $name, 'columns' => $columns, 'where' => $where]);
         });
 
         // A text column limited to the values of a backed enum, or to the subset a static method of the enum
