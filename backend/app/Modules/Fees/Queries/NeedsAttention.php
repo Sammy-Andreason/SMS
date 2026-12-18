@@ -31,7 +31,8 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  *   those with a charge covering a month after the leaving month walked (simplify #1);
  * - readmitted(): fee enrolments of an active enrolment with a settlement's cancellation in force reaching the month
  *   it came back (LeaverCharges::returnMonth(), reissuable()), each with that month and, when the settlement began
- *   before it, the first month away (cancelled again within what the settlement took, ReissueCancelledMonths);
+ *   before it, the first month away (cancelled again within what the settlement took, ReissueCancelledMonths, or
+ *   never reversed: a monthly payer's own marks before the return; browser test I2);
  * - classCorrections(): charges priced from a schedule line for a class other than the enrolment's now (after
  *   ChangeClass, O9; FeeCharge::pricedForAnotherClass), not all cancelled, with no request waiting, not dealt with for
  *   that class (accepted or corrected: FeeClassAcceptance; a correction whose request was rejected is not);
@@ -108,24 +109,34 @@ final class NeedsAttention
             ->with('enrolment.placements')->orderBy('id')->get();
         $marks = LeaverCharges::marks()->join('fee_charges', 'fee_charges.id', '=', 'fee_charge_adjustments.fee_charge_id')
             ->whereIn('fee_charges.enrolment_id', $candidates->pluck('enrolment_id'))
-            ->selectRaw('fee_charges.enrolment_id, fee_charge_adjustments.leaving_from::text as leaving_from, coalesce(fee_charge_adjustments.leaving_to, fee_charges.covers_to)::text as reaches')
+            ->selectRaw('fee_charges.enrolment_id, fee_charge_adjustments.leaving_from::text as leaving_from, coalesce(fee_charge_adjustments.leaving_to, fee_charges.covers_to)::text as reaches, fee_charge_adjustments.left_on::text as left_on')
             ->toBase()->get();
 
         $months = [];
         foreach ($candidates as $fe) {
-            $back = LeaverCharges::returnMonth($fe->enrolment->placements, LeaverCharges::leftOn($fe->enrolment_id));
+            $leftOn = LeaverCharges::leftOn($fe->enrolment_id);
+            $back = LeaverCharges::returnMonth($fe->enrolment->placements, $leftOn);
             if ($back === null) {
                 continue;
             }
+            // Listed while a mark reaches the return (what a re-issue reverses). The months away start at the first
+            // month any such mark took, or that the same settlement's marks before the return took: a monthly payer
+            // has a mark per month, and those before the return are never reversed (browser test I2; display only).
+            $reaching = false;
             $first = null;
             foreach ($marks as $mark) {
-                /** @var object{enrolment_id: string, leaving_from: string, reaches: string} $mark */
-                if ($mark->enrolment_id === $fe->enrolment_id && $mark->reaches >= $back->toDateString()) {
+                /** @var object{enrolment_id: string, leaving_from: string, reaches: string, left_on: string|null} $mark */
+                if ($mark->enrolment_id !== $fe->enrolment_id) {
+                    continue;
+                }
+                $reaches = $mark->reaches >= $back->toDateString();
+                $reaching = $reaching || $reaches;
+                if ($reaches || ($mark->left_on !== null && $mark->left_on === $leftOn?->toDateString())) {
                     $from = CarbonImmutable::parse($mark->leaving_from);
                     $first = $first === null || $from->lessThan($first) ? $from : $first;
                 }
             }
-            if ($first !== null) {
+            if ($reaching && $first !== null) {
                 $months[$fe->id] = ['back' => $back, 'away' => $first->lessThan($back) ? $first : null];
             }
         }
