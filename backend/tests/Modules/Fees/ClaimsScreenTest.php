@@ -101,6 +101,18 @@ function csqAs(User $user, array $granted): void
     app()->instance(AccessContext::class, new AccessContext($user->id, [], null, [], null, app(PermissionRegistry::class), $granted));
 }
 
+it('pins the Actions header with its Check cells, and keeps the columns from being squeezed under them (N2)', function (): void {
+    ['pema' => $pema] = csqSchool();
+    csqClaim($pema, 'Deki Dorji');
+
+    $html = Livewire::test(Index::class)->html();
+    expect(substr_count($html, 'class="ui-pin-end'))->toBe(2)
+        ->and($html)->toContain('<table class="ui-table ui-table-pin-end">')
+        ->and($html)->toMatch('/<th scope="col" class="ui-pin-end">\s*<span class="sr-only">'.preg_quote(__('fees.claims.col.actions'), '/').'/');
+    $css = (string) file_get_contents(resource_path('css/app.css'));
+    expect($css)->toContain('.ui-table .ui-pin-end')->toContain('min-width: max-content');
+});
+
 it('lists waiting claims oldest first with the screenshot link and what the child owes', function (): void {
     ['pema' => $pema, 'dawa' => $dawa, 'section' => $section] = csqSchool();
     $later = csqClaim($dawa, 'Karma Wangmo', ['sent_at' => '2026-11-14 09:00:00', 'amount' => Money::ngultrum(9_000), 'journal_number' => '5555 6666', 'journal_key' => '55556666', 'method' => PaymentMethod::Mpay]);

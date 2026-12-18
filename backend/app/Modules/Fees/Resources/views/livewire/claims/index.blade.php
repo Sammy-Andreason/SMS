@@ -94,7 +94,7 @@
             <p class="ui-note m-0">{{ __('fees.claims.showing', ['shown' => count($rows), 'total' => $total]) }}</p>
         @endif
         <div class="ui-table-wrap">
-            <table class="ui-table">
+            <table class="ui-table ui-table-pin-end">
                 <thead>
                     <tr>
                         <th scope="col">{{ __('fees.claims.col.child') }}</th>
@@ -110,7 +110,7 @@
                         @elseif ($tab === 'rejected')
                             <th scope="col">{{ __('fees.claims.col.reason') }}</th>
                         @else
-                            <th scope="col"><span class="sr-only">{{ __('fees.claims.col.actions') }}</span></th>
+                            <th scope="col" class="ui-pin-end"><span class="sr-only">{{ __('fees.claims.col.actions') }}</span></th>
                         @endif
                     </tr>
                 </thead>
@@ -147,8 +147,8 @@
                                     <span class="block text-muted">{{ $row['checkedAt'] }}</span>
                                 </td>
                             @else
-                                {{-- Kept in view at the right edge, so a phone need not scroll the table to reach Check (browser test M17). --}}
-                                <td class="sticky right-0 bg-surface text-right whitespace-nowrap">
+                                {{-- Kept in view at the right edge, so a phone need not scroll the table to reach Check (browser tests M17, N2: the header is pinned with it). --}}
+                                <td class="ui-pin-end bg-surface text-right whitespace-nowrap">
                                     <button type="button" class="ui-btn ui-btn-sm" wire:click="open('{{ $row['id'] }}')">{{ __('fees.claims.open') }}</button>
                                 </td>
                             @endif

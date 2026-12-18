@@ -220,6 +220,16 @@
         vertical-align: middle;
     }
 
+    /* A column kept in view at the right edge of a table that scrolls sideways (header and cells alike), with a rule on
+       its left edge so it reads as set apart from what slides under it (browser test N2). The table is as wide as its
+       columns want to be, so they are not squeezed under it. */
+    .ui-table-pin-end { min-width: max-content; }
+    .ui-table .ui-pin-end {
+        position: sticky;
+        right: 0;
+        box-shadow: inset 1px 0 0 var(--color-line);
+    }
+
     /* A statement's rows (row_kind, plan M14): a heading and a total stand out; a total has a rule above it. */
     .ui-table tr.ui-row-heading td {
         font-weight: 600;
