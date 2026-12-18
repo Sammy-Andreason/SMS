@@ -107,15 +107,17 @@ final class ChildFees
     }
 
     /**
-     * The child's lines of payments that are not opening credits (no money these books received, no receipt), voided
-     * ones included, each with its payment and that payment's lines loaded (who else it covers). The caller orders it.
+     * The child's lines of payments of money received, voided ones included, each with its payment and that payment's
+     * lines loaded (who else it covers). Left out, as having no receipt: an opening credit (no money these books
+     * received) and a payment from the security deposit (ruling C-16, until the owner answers whether the app lists
+     * it). The caller orders it.
      *
      * @return Builder<FeePaymentLine>
      */
     public static function paymentLines(Student $student): Builder
     {
         return FeePaymentLine::query()->where('fee_payment_lines.student_id', $student->id)
-            ->whereHas('payment', fn (Builder $payment) => $payment->where('method', '!=', PaymentMethod::Opening))
+            ->whereHas('payment', fn (Builder $payment) => $payment->whereNotIn('method', PaymentMethod::notReceived()))
             ->with('payment.lines');
     }
 

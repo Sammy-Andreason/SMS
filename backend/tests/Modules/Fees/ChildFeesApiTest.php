@@ -2,10 +2,14 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Actions\ApproveDepositRelease;
 use App\Modules\Fees\Actions\Input\PaymentLineInput;
+use App\Modules\Fees\Actions\Input\RecordDepositInput;
+use App\Modules\Fees\Actions\RecordDeposit;
 use App\Modules\Fees\Actions\RecordOpeningCredit;
 use App\Modules\Fees\Actions\RenderReceipt;
 use App\Modules\Fees\Actions\VoidPayment;
+use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\ChildFees;
@@ -25,10 +29,12 @@ use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Laravel\Sanctum\Sanctum;
 use Symfony\Component\HttpFoundation\Response;
 use Tests\Support\ActsInSchool;
+use Tests\Support\DepositReleases;
 use Tests\Support\FeeConcessions;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
@@ -186,6 +192,23 @@ it('lists payments newest first, voided ones marked, opening credits left out', 
     $next = $page->json('meta.next_cursor');
     expect($page->json('data.*.payment_id'))->toBe([$voided->id, $cash->id])
         ->and(cfaGet('sonam@example.com', cfaPath($a, $pema, '/payments?limit=2&cursor='.(is_string($next) ? $next : '')))->json('data.*.payment_id'))->toBe([$first->id]);
+});
+
+it('leaves out a payment made from the security deposit, as an opening credit, and answers its receipt as not found (ruling C-16)', function (): void {
+    ['a' => $a, 'accountant' => $accountant, 'pema' => $pema] = cfaSchool();
+    $paid = FeePayments::record([[$pema->id, 14_000]], on: '2026-11-10', ref: 'MB-4031');
+    app(RecordDeposit::class)->handle(new RecordDepositInput((string) Str::uuid7(), $pema->id, Money::ngultrum(12_500), CarbonImmutable::parse('2026-03-12'), PaymentMethod::BankTransfer, FeePayments::account(), 'BT-5031'));
+    $release = DepositReleases::ask($pema->id, 10_500, 0, 2_000);
+    $release = FeeConcessions::decideAs($a, FeeConcessions::userWith($a, Role::Principal), $accountant, fn (): FeeDepositRelease => app(ApproveDepositRelease::class)->handle($release));
+    $fromDeposit = FeePayment::query()->findOrFail($release->fee_payment_id);
+    expect($fromDeposit->method)->toBe(PaymentMethod::Deposit);
+
+    $response = cfaGet('sonam@example.com', cfaPath($a, $pema, '/payments'))->assertOk();
+    expect($response->json('data.*.payment_id'))->toBe([$paid->id]);
+
+    // A standing payment is never answered as voided: it has no receipt, so it is not found under the child.
+    cfaGet('sonam@example.com', cfaPath($a, $pema, "/payments/{$fromDeposit->id}/receipt"))
+        ->assertNotFound()->assertJsonPath('code', 'resource.not_found');
 });
 
 it('gives a signed receipt link that opens the PDF without a token', function (): void {
