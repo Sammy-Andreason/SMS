@@ -7,6 +7,7 @@ namespace App\Modules\Fees\Actions;
 use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeAllocation;
+use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentLine;
@@ -16,6 +17,7 @@ use App\Modules\Fees\Posting\AdvanceApplied;
 use App\Modules\Fees\Posting\AllocationReleased;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Queries\FeeEnrolmentLocks;
+use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\RefundStatus;
 use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\Periods;
@@ -66,7 +68,9 @@ use LogicException;
  * them (R179). A charge whose in-time money the void leaves past its net price with no late money on it has that money
  * released and put back up to the net price (SettlePlanDiscount::rebalance(): its payments locked with this one, in id
  * order, step 6); then the discounts the rule now allows are given (SettlePlanDiscount::handle()), both on the void's
- * last day, so every month it writes in is one the sorted pass locked (R180).
+ * last day, or on the day the money left on the charge was booked or applied when that is later (F2.3 review I1: its
+ * month locked in the same sorted pass), so every month it writes in is one the pass locked and none holds money the
+ * books took in a later month (R180).
  */
 final readonly class VoidPayment
 {
@@ -135,7 +139,15 @@ final readonly class VoidPayment
             throw new FieldError('payment', 'fees.payment.void.refund_held');
         }
 
-        $reversals = $this->inOrder([...$this->reversals($locked, $allocations), ...$this->others($alsoReverse), ...$this->takeBacks($discounts['takeBack'])]);
+        // The day each charge's money now stands from (F2.3 review I1): the newest of its allocations the void leaves
+        // in force (the money a rebalance moves among them). A rebalance or a give on the charge is never dated before
+        // it, so no month holds money the books took in a later one; its month is locked in the sorted pass.
+        $chargeIds = array_values(array_unique($inForce->map(fn (FeeAllocation $a): string => $a->fee_charge_id)->all()));
+        // Only a charge with an offer can have money moved or a discount given after the pass.
+        $offered = array_values(FeeCharge::query()->whereKey($chargeIds)->whereNotNull('plan_discount_amount')->orderBy('id')->get(['id'])->map(fn (FeeCharge $charge): string => $charge->id)->all());
+        $floors = self::floors($offered, self::ids($inForce));
+        $held = [];
+        $reversals = $this->inOrder([...$this->reversals($locked, $allocations), ...$this->others($alsoReverse), ...$this->takeBacks($discounts['takeBack'])], $floors, $held);
         $releasedOn = [];
         foreach ($reversals as $reversal) {
             foreach ($reversal['allocations'] as $allocationId) {
@@ -151,13 +163,16 @@ final readonly class VoidPayment
 
         $this->post($reversals, $reason, $userId);
 
-        // The void's last day, a day the pass locked: surplus in-time money back to advance, then the discounts now
-        // earned given (F2.3; the take-backs were posted in the pass).
+        // The void's last day, or the charge's money's own day when later (both days the pass locked): surplus in-time
+        // money back to advance, then the discounts now earned given (F2.3; the take-backs were posted in the pass).
         $last = $reversals === [] ? $today : $reversals[count($reversals) - 1]['on'];
+        $on = fn (string $chargeId): CarbonImmutable => isset($held[$chargeId]) && $held[$chargeId]->greaterThan($last) ? $held[$chargeId] : $last;
         foreach ($discounts['rebalance'] as $chargeId => $moved) {
-            $this->discounts->rebalance($chargeId, $moved, $last, $userId);
+            $this->discounts->rebalance($chargeId, $moved, $on($chargeId), $userId);
         }
-        $this->discounts->handle(array_values(array_unique($inForce->map(fn (FeeAllocation $a): string => $a->fee_charge_id)->all())), $last, $userId);
+        foreach ($chargeIds as $chargeId) {
+            $this->discounts->handle([$chargeId], $on($chargeId), $userId);
+        }
 
         $locked->markVoided($userId, $reason)->save();
         $this->audit->record(self::AUDIT, $locked, after: [
@@ -292,22 +307,70 @@ final readonly class VoidPayment
      * them before any journal number; each lock then holds that day or, for a month closed meanwhile, today's
      * (Periods::lockReversalDay, review I3), and the reversals post in the order of the days held.
      *
+     * With $floors (a charge's newest allocation left in force, F2.3 review I1), each floor's month is locked in the
+     * same date order, as a reversal of that day would be (that day while its month is open, else today), and the day
+     * held is given back in $held by charge id.
+     *
      * @param  list<array{journal: JournalRef, event: string, allocations: list<string>, discount: FeeChargeAdjustment|null}>  $found
+     * @param  array<string, CarbonImmutable>  $floors
+     * @param  array<string, CarbonImmutable>  $held
+     *
+     * @param-out array<string, CarbonImmutable>  $held
+     *
      * @return list<array{journal: JournalRef, event: string, allocations: list<string>, discount: FeeChargeAdjustment|null, on: CarbonImmutable}>
      */
-    private function inOrder(array $found): array
+    private function inOrder(array $found, array $floors = [], array &$held = []): array
     {
         $reversals = [];
         foreach ($found as $reversal) {
             $reversals[] = [...$reversal, 'on' => $this->periods->reversalDay($reversal['journal']->entryDate)];
         }
         usort($reversals, self::byDay(...));
+        // Every day to lock, the reversals' in their order and the floors after them on a tie (usort is stable).
+        $locks = [];
         foreach ($reversals as $i => $reversal) {
-            $reversals[$i]['on'] = $this->periods->lockReversalDay($reversal['journal']->entryDate);
+            $locks[] = ['day' => $reversal['on'], 'original' => $reversal['journal']->entryDate, 'reversal' => $i, 'charge' => null];
         }
-        usort($reversals, self::byDay(...));
+        foreach ($floors as $chargeId => $day) {
+            $locks[] = ['day' => $this->periods->reversalDay($day), 'original' => $day, 'reversal' => null, 'charge' => $chargeId];
+        }
+        usort($locks, fn (array $a, array $b): int => $a['day']->toDateString() <=> $b['day']->toDateString());
+        $held = [];
+        $days = [];
+        foreach ($locks as $lock) {
+            $day = $this->periods->lockReversalDay($lock['original']);
+            if ($lock['reversal'] !== null) {
+                $days[$lock['reversal']] = $day;
+            } elseif ($lock['charge'] !== null) {
+                $held[$lock['charge']] = $day;
+            }
+        }
+        $locked = [];
+        foreach ($reversals as $i => $reversal) {
+            $locked[] = [...$reversal, 'on' => $days[$i] ?? $reversal['on']];
+        }
+        usort($locked, self::byDay(...));
 
-        return $reversals;
+        return $locked;
+    }
+
+    /**
+     * Of $chargeIds, the day of the newest allocation in force on each, $releasing (this void's own) left out: the day
+     * the money left on the charge was booked or applied (F2.3 review I1). Charges with none left out.
+     *
+     * @param  list<string>  $chargeIds
+     * @param  list<string>  $releasing
+     * @return array<string, CarbonImmutable>
+     */
+    private static function floors(array $chargeIds, array $releasing): array
+    {
+        $floors = [];
+        foreach (Outstanding::allocationsInForce()->whereIn('fee_allocations.fee_charge_id', $chargeIds)->whereNotIn('fee_allocations.id', $releasing)->get(['fee_allocations.fee_charge_id', 'fee_allocations.allocated_on']) as $allocation) {
+            $day = CalendarDay::of($allocation->allocated_on);
+            $floors[$allocation->fee_charge_id] = isset($floors[$allocation->fee_charge_id]) && $floors[$allocation->fee_charge_id]->greaterThanOrEqualTo($day) ? $floors[$allocation->fee_charge_id] : $day;
+        }
+
+        return $floors;
     }
 
     /**
@@ -318,8 +381,9 @@ final readonly class VoidPayment
     private function post(array $reversals, string $reason, ?string $userId): void
     {
         foreach ($reversals as $reversal) {
-            if ($reversal['discount'] !== null && $userId !== null) {
-                $this->discounts->takeBack($reversal['discount'], $reversal['on'], $userId);
+            if ($reversal['discount'] !== null) {
+                // Only a void takes a discount back here, and a void always names its user (F2.3 review M3).
+                $this->discounts->takeBack($reversal['discount'], $reversal['on'], $userId ?? throw new LogicException('A plan discount is taken back only by a void, which names its user.'));
 
                 continue;
             }

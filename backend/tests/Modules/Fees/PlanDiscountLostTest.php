@@ -19,12 +19,14 @@ use App\Modules\Fees\Actions\ReissueCancelledMonths;
 use App\Modules\Fees\Actions\ReleaseAllocation;
 use App\Modules\Fees\Actions\RequestDepositRelease;
 use App\Modules\Fees\Actions\RequestWriteOff;
+use App\Modules\Fees\Actions\SettleAwayMonths;
 use App\Modules\Fees\Actions\SettleLeaver;
 use App\Modules\Fees\Actions\SettlePlanDiscount;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\FeeBasis;
+use App\Modules\Fees\Ledger\FeesCloseChecks;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
@@ -35,8 +37,14 @@ use App\Modules\Fees\Models\FeeScheduleLine;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Posting\AdjustmentJournal;
+use App\Modules\Fees\Posting\ChargeIssued;
+use App\Modules\Fees\Queries\NeedsAttention;
 use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Ledger\Contracts\CloseCheckResult;
+use App\Modules\Ledger\Contracts\PartyBalances;
+use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\SourceJournals;
+use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\People\Actions\ChangeClass;
 use App\Modules\People\Actions\ReadmitStudent;
 use App\Modules\People\Actions\SaveStudent;
@@ -49,6 +57,7 @@ use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
+use App\Platform\Http\FieldError;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SaveSetting;
@@ -65,6 +74,7 @@ use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
 use Tests\Support\FeeRace;
 use Tests\Support\LedgerChart;
+use Tests\Support\Periods;
 use Tests\Support\RaceHolder;
 
 /*
@@ -135,6 +145,17 @@ function pdlDiscounts(FeeCharge $charge): array
 {
     return array_values(FeeChargeAdjustment::query()->where('fee_charge_id', $charge->id)->where('kind', AdjustmentKind::PlanDiscount)->orderBy('id')->get()
         ->map(fn (FeeChargeAdjustment $a): array => [$a->amount->format(), $a->effective_on->toDateString(), $a->reverses_adjustment_id === null ? 'given' : 'taken back'])->all());
+}
+
+/**
+ * The allocations in force on $charge as [amount, allocated on].
+ *
+ * @return list<array{string, string}>
+ */
+function pdlPlacedOn(FeeCharge $charge): array
+{
+    return array_values(Outstanding::allocationsInForce()->where('fee_allocations.fee_charge_id', $charge->id)->orderBy('fee_allocations.id')->get()
+        ->map(fn (FeeAllocation $a): array => [$a->amount->format(), $a->allocated_on->toDateString()])->all());
 }
 
 function pdlOwed(FeeCharge $charge): string
@@ -343,6 +364,48 @@ it('gives it at a release by hand of late money when in-time money is over the n
     DepositReleases::assertTied($pema->student_id);
 });
 
+it('dates the surplus move and the discount at a void no earlier than the in-time money was booked: never in a month before it (F2.3 review I1)', function (): void {
+    // The clock runs forward from the setup, so no journal is made after a close the books record as later.
+    Carbon::setTestNow('2026-04-28 10:00:00');
+    $fixture = pdlSchool();
+    ['pema' => $pema, 'charge' => $charge] = $fixture;
+    // Nu. 5,000 late, entered on 28 April with April open.
+    $late = pdlPay($pema, 5_000, '2026-04-28');
+    // On 3 May, March closed: Nu. 1,50,000 received on 25 March is booked on 3 May; Nu. 1,45,000 placed (R172).
+    Carbon::setTestNow('2026-05-03 10:00:00');
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
+    FeePayments::record([new PaymentLineInput($pema->student_id, Money::ngultrum(150_000))], on: '2026-03-25', ref: 'MB-PDL-I1-0503', postOnToday: true);
+    expect(pdlPlacedOn($charge))->toBe([['Nu. 5,000.00', '2026-04-28'], ['Nu. 145,000.00', '2026-05-03']]);
+
+    // The Nu. 5,000 bounces on 4 May: its release lands on 28 April, its own day; the 3 May money moves on 3 May.
+    Carbon::setTestNow('2026-05-04 10:00:00');
+    pdlAsPrincipal($fixture, fn () => app(VoidPayment::class)->handle($late, 'Bounced'));
+
+    expect(pdlDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-05-03', 'given']])
+        ->and(pdlPlacedOn($charge))->toBe([['Nu. 142,500.00', '2026-05-03']])
+        // Every release of the charge's money: the late Nu. 5,000 on 28 April, the 3 May money on 3 May.
+        ->and(FeeAllocation::query()->where('fee_charge_id', $charge->id)->whereNotNull('releases_allocation_id')->orderBy('allocated_on')->get()
+            ->map(fn (FeeAllocation $a): array => [$a->amount->format(), $a->allocated_on->toDateString()])->all())->toBe([['Nu. 5,000.00', '2026-04-28'], ['Nu. 145,000.00', '2026-05-03']])
+        ->and(pdlOwed($charge))->toBe('Nu. 0.00')
+        ->and(pdlAdvance($pema))->toBe('Nu. 7,500.00');
+    DepositReleases::assertTied($pema->student_id);
+    // April's books hold none of May's money: the student's receivable at the end of April is the full charge.
+    expect(app(PartyBalances::class)->balance(ChargeIssued::RECEIVABLE, PartyKind::Student, $pema->student_id, CarbonImmutable::parse('2026-04-30'))->format())->toBe('Nu. 150,000.00');
+});
+
+it('refuses to take a discount back in a void\'s pass with no user, never falling through to a bare reversal (F2.3 review M3)', function (): void {
+    ['pema' => $pema, 'charge' => $charge] = pdlSchool();
+    pdlPay($pema, 142_500, '2026-03-20');
+    $discount = pdlDiscount($charge);
+    $journal = app(SourceJournals::class)->journal(AdjustmentJournal::SOURCE_TYPE, $discount->id, AdjustmentJournal::EVENT);
+    $post = new ReflectionMethod(VoidPayment::class, 'post');
+
+    expect(fn () => $post->invoke(app(VoidPayment::class), [['journal' => $journal, 'event' => 'reversed', 'allocations' => [], 'discount' => $discount, 'on' => CarbonImmutable::parse('2026-03-20')]], 'Bounced', null))
+        ->toThrow(LogicException::class);
+    expect(pdlDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-03-20', 'given']])
+        ->and(pdlReversedOn($discount))->toBeNull();
+});
+
 it('lets a principal whose custom role holds fees.payment.void but neither fees.charge.adjust nor fees.cancellation.approve void the payment, the discount reversed with it', function (): void {
     ['pema' => $pema, 'charge' => $charge] = pdlSchool();
     $cheque = pdlPay($pema, 142_500, '2026-03-20');
@@ -358,23 +421,45 @@ it('lets a principal whose custom role holds fees.payment.void but neither fees.
         ->and(pdlOwed($charge))->toBe('Nu. 150,000.00');
 });
 
-it('reverses the discount before a leaver\'s later months are cancelled and does not write it again: the months kept are charged in full', function (): void {
+it('settles nothing for a leaver whose year is paid and its discount earned: nothing is owed, so no request and no listing (F2.3 review I2)', function (): void {
     $fixture = pdlSchool();
     ['pema' => $pema, 'charge' => $charge] = $fixture;
     pdlPay($pema, 142_500, '2026-03-20');
 
-    // She leaves on 10 September. What she paid is not refunded (D22): the discount goes (R31), and the Nu. 7,500 of
-    // the last month it leaves unpaid is cancelled; the months kept are charged at the full price.
+    // She leaves on 10 September. What she paid is not refunded (D22), and nothing is owed: the discount counts as
+    // settling the charge, so there is nothing to cancel, no request for the principal, and the discount stays.
     app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-09-10'], Student::query()->findOrFail($pema->student_id));
     $fe = FeeEnrolment::query()->where('enrolment_id', $pema->id)->sole();
-    expect(app(SettleLeaver::class)->handle($fe, 'Left on 10 September'))->toBe(1);
-    pdlApprove($fixture, $charge);
-
-    expect(pdlDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-03-20', 'given'], ['Nu. 7,500.00', '2026-11-15', 'taken back']])
-        ->and(FeeChargeAdjustment::query()->where('fee_charge_id', $charge->id)->where('kind', AdjustmentKind::Cancellation)->sole()->amount->format())->toBe('Nu. 7,500.00')
+    expect(NeedsAttention::leavers())->toBe([])
+        ->and(app(SettleLeaver::class)->handle($fe, 'Left on 10 September'))->toBe(0)
+        ->and(FeeAdjustmentRequest::query()->exists())->toBeFalse()
+        ->and(pdlDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-03-20', 'given']])
+        ->and(FeeChargeAdjustment::query()->where('fee_charge_id', $charge->id)->where('kind', AdjustmentKind::Cancellation)->exists())->toBeFalse()
         ->and(pdlOwed($charge))->toBe('Nu. 0.00')
         ->and(pdlAdvance($pema))->toBe('Nu. 0.00');
     DepositReleases::assertTied($pema->student_id);
+});
+
+it('lists nothing on the Away list for a returning student whose year is paid with its discount, and holds no month close (F2.3 review I2)', function (): void {
+    $fixture = pdlSchool();
+    ['pema' => $pema, 'charge' => $charge] = $fixture;
+    pdlPay($pema, 142_500, '2026-03-20');
+    $student = Student::query()->findOrFail($pema->student_id);
+    $section = Enrolment::query()->with('placements.section')->findOrFail($pema->id)->placements->sortBy('starts_on')->first()->section ?? throw new LogicException('not placed');
+
+    // Away from 10 April, back on 6 July, never settled.
+    app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-04-10'], $student);
+    app(ReadmitStudent::class)->handle($student->refresh(), $section, CarbonImmutable::parse('2026-07-06'));
+    $fe = FeeEnrolment::query()->where('enrolment_id', $pema->id)->sole();
+    $awayCheck = array_values(array_filter(app(FeesCloseChecks::class)->forMonth(CarbonImmutable::parse('2026-04-01')), fn (CloseCheckResult $r): bool => $r->name === FeesCloseChecks::AWAY_WAITING));
+
+    expect(NeedsAttention::away())->toBe([])
+        ->and(NeedsAttention::awaitingSettlement())->toBe([])
+        ->and($awayCheck[0]->passed)->toBeTrue()
+        ->and(app(SettleAwayMonths::class)->handle($fe, 'Away May and June'))->toBe(0)
+        ->and(FeeAdjustmentRequest::query()->exists())->toBeFalse()
+        ->and(pdlDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-03-20', 'given']])
+        ->and(pdlOwed($charge))->toBe('Nu. 0.00');
 });
 
 it('reverses it before a write-off, and a charge with a cancellation or write-off in force earns nothing afterwards', function (): void {
@@ -404,21 +489,19 @@ it('dates the reversal of a release by hand today, in an open month', function (
     expect(pdlReversedOn(pdlDiscount($charge)))->toBe('2026-11-15');
 });
 
-it('gives it again on a re-issue that brings the charge back as it was, and never writes it in the re-issue\'s own steps', function (): void {
+it('keeps it through a leaving and a return when the year was paid in time: nothing settled, nothing re-issued (F2.3 review I2)', function (): void {
     $fixture = pdlSchool();
     ['pema' => $pema, 'charge' => $charge, 'section' => $section] = $fixture;
     pdlPay($pema, 142_500, '2026-03-20');
-    // Left on 10 September and settled (the discount taken back, Nu. 7,500 of February cancelled).
+    // Left on 10 September: the settlement finds nothing owed (the discount counts), so it asks nothing.
     app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-09-10'], Student::query()->findOrFail($pema->student_id));
-    app(SettleLeaver::class)->handle(FeeEnrolment::query()->where('enrolment_id', $pema->id)->sole(), 'Left on 10 September');
-    pdlApprove($fixture, $charge);
+    expect(app(SettleLeaver::class)->handle(FeeEnrolment::query()->where('enrolment_id', $pema->id)->sole(), 'Left on 10 September'))->toBe(0);
 
-    // Back on 20 September, no month away: the re-issue reverses the settlement and cancels nothing again, so the
-    // charge is as before she left, and the rule gives the discount again (R181).
+    // Back on 20 September: there is nothing to re-issue, and the discount given on 20 March stands.
     app(ReadmitStudent::class)->handle(Student::query()->findOrFail($pema->student_id), $section, CarbonImmutable::parse('2026-09-20'));
-    app(ReissueCancelledMonths::class)->handle(FeeEnrolment::query()->where('enrolment_id', $pema->id)->sole(), CarbonImmutable::parse('2026-09-01'), 'Came back');
-
-    expect(pdlDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-03-20', 'given'], ['Nu. 7,500.00', '2026-11-15', 'taken back'], ['Nu. 7,500.00', '2026-11-15', 'given']])
+    expect(fn () => app(ReissueCancelledMonths::class)->handle(FeeEnrolment::query()->where('enrolment_id', $pema->id)->sole(), CarbonImmutable::parse('2026-09-01'), 'Came back'))
+        ->toThrow(FieldError::class, 'fees.reissue.nothing');
+    expect(pdlDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-03-20', 'given']])
         ->and(pdlOwed($charge))->toBe('Nu. 0.00');
     DepositReleases::assertTied($pema->student_id);
 });
