@@ -117,10 +117,8 @@ final class GivenPlanDiscounts
      */
     private static function completing(Builder $allocations, array $chargeIds, bool $byReleaseDay = false): array
     {
-        $group = $byReleaseDay ? 'fee_allocations.fee_charge_id, r.allocated_on' : 'fee_allocations.fee_charge_id';
-        $select = $byReleaseDay
-            ? 'distinct on (fee_allocations.fee_charge_id, r.allocated_on) fee_allocations.fee_charge_id, r.allocated_on::text as released_on, p.receipt_no, p.received_on, p.recorded_at, p.voided_at, u.display_name'
-            : 'distinct on (fee_allocations.fee_charge_id) fee_allocations.fee_charge_id, null as released_on, p.receipt_no, p.received_on, p.recorded_at, p.voided_at, u.display_name';
+        $key = 'fee_allocations.fee_charge_id'.($byReleaseDay ? ', r.allocated_on' : '');
+        $releasedOn = $byReleaseDay ? 'r.allocated_on::text' : 'null';
         $payments = DB::query()->fromSub(
             $allocations->whereIn('fee_allocations.fee_charge_id', $chargeIds)
                 ->join('fee_payment_lines as l', 'l.id', '=', 'fee_allocations.fee_payment_line_id')
@@ -128,8 +126,8 @@ final class GivenPlanDiscounts
                 ->join('fee_charges as c', 'c.id', '=', 'fee_allocations.fee_charge_id')
                 ->leftJoin('users as u', 'u.id', '=', 'p.recorded_by_user_id')
                 ->whereColumn('p.received_on', '<=', 'c.plan_discount_by')
-                ->selectRaw($select)
-                ->orderByRaw($group)->orderByDesc('p.recorded_at')->orderByDesc('p.id')->toBase(),
+                ->selectRaw("distinct on ({$key}) fee_allocations.fee_charge_id, {$releasedOn} as released_on, p.receipt_no, p.received_on, p.recorded_at, p.voided_at, u.display_name")
+                ->orderByRaw($key)->orderByDesc('p.recorded_at')->orderByDesc('p.id')->toBase(),
             'x',
         )->get();
 
