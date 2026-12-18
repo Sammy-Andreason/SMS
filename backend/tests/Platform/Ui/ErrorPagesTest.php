@@ -86,3 +86,25 @@ it('keeps the staff 404 page, with its sign-in way back, for a missing staff pag
     http()->get('/no-such-page')->assertNotFound()->assertSee(__('ui.error.404_title'))->assertSee(__('ui.error.sign_in'))
         ->assertSee(route('login'), escape: false);
 });
+
+it('names the school and offers its home to a signed-in user on an unknown page under it (N3)', function (): void {
+    [$a, $b] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+
+    $page = http()->actingAs($admin, 'web')->get("/s/{$a->slug}/no-such-page")->assertNotFound();
+    $page->assertSee(__('ui.error.404_title'))->assertSee($a->name)->assertSee(__('ui.error.school_home'))
+        ->assertSee(route('school.home', ['school' => $a]), escape: false)
+        ->assertSee(__('ui.error.your_schools'))->assertDontSee(__('ui.error.sign_in'))->assertDontSee($b->name);
+
+    // Another school's slug, or none that exists: no name, and a signed-in user is offered their schools, never sign-in.
+    foreach ([$b->slug, 'no-such-school'] as $slug) {
+        http()->actingAs($admin, 'web')->get("/s/{$slug}/no-such-page")->assertNotFound()
+            ->assertDontSee($a->name)->assertDontSee($b->name)->assertDontSee(__('ui.error.school_home'))
+            ->assertSee(__('ui.error.your_schools'))->assertDontSee(__('ui.error.sign_in'));
+    }
+});
+
+it('starts the session on a missing page, so a signed-in user is known on it (N3)', function (): void {
+    http()->get('/no-such-page')->assertNotFound()->assertCookie(app('session')->getName());
+    http()->get('/s/anything/no-such-page')->assertNotFound()->assertSee(__('ui.error.sign_in'));
+});
