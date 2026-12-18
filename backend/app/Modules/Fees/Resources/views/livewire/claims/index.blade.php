@@ -23,6 +23,24 @@
         <section class="flex flex-col gap-4 rounded-ui border border-line bg-surface p-4" aria-labelledby="claim-panel-title" wire:key="claim-panel-{{ $openId }}">
             <h2 id="claim-panel-title" class="m-0 text-lg">{{ __('fees.claims.panel_title', ['name' => $opened['child']]) }}</h2>
 
+            {{-- What is checked against the statement (browser test M17): one label and value a row, so it reads on a phone. --}}
+            <dl class="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5">
+                <dt class="text-muted">{{ __('fees.claims.col.amount') }}</dt>
+                <dd class="m-0 font-semibold">{{ $opened['amount'] }} <span class="font-normal text-muted">{{ $opened['method'] }}</span></dd>
+                <dt class="text-muted">{{ __('fees.claims.col.journal') }}</dt>
+                <dd class="m-0 break-words">{{ $opened['journal'] }}</dd>
+                <dt class="text-muted">{{ __('fees.claims.col.paid_on') }}</dt>
+                <dd class="m-0">{{ $opened['paidOn'] }}</dd>
+                <dt class="text-muted">{{ __('fees.claims.col.sent_by') }}</dt>
+                <dd class="m-0">{{ $opened['sentBy'] }} <span class="block text-muted">{{ $opened['sentAt'] }}</span></dd>
+                @if ($opened['note'] !== null)
+                    <dt class="text-muted">{{ __('fees.claims.col.note') }}</dt>
+                    <dd class="m-0 break-words">{{ $opened['note'] }}</dd>
+                @endif
+                <dt class="text-muted">{{ __('fees.claims.col.screenshot') }}</dt>
+                <dd class="m-0"><button type="button" class="text-accent hover:underline" wire:click="openScreenshot('{{ $opened['id'] }}')">{{ __('fees.claims.view_screenshot') }}</button></dd>
+            </dl>
+
             <x-ui::field.select name="account" :label="__('fees.claims.account')" :options="$opened['accountOptions']" live required />
 
             @if ($opened['refusal'] !== null || $opened['elsewhere'] !== null)
@@ -45,20 +63,28 @@
             @endif
 
             <x-ui::field.post-on-today :offer="$offerPostOnToday" :label="__('fees.payments.record.post_on_today')" :hint="__('fees.payments.record.post_on_today_hint')" />
-            <x-ui::field.textarea name="reason" :label="__('fees.claims.reason_label')" :hint="__('fees.claims.reason_hint')" :rows="2" />
-
             @error('formError')
                 <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
             @enderror
 
             <div class="flex flex-wrap justify-end gap-2">
                 <button type="button" class="ui-btn" wire:click="close">{{ __('fees.claims.close') }}</button>
-                <button type="button" class="ui-btn" wire:click="reject" wire:loading.attr="disabled">{{ __('fees.claims.reject') }}</button>
+                <button type="button" class="ui-btn" wire:click="askReject" wire:loading.attr="disabled">{{ __('fees.claims.reject') }}</button>
                 @if ($mayConfirm)
-                    <button type="button" class="ui-btn ui-btn-primary" wire:click="confirm" wire:loading.attr="disabled">{{ __('fees.claims.confirm') }}</button>
+                    <button type="button" class="ui-btn ui-btn-primary" wire:click="askConfirm" wire:loading.attr="disabled">{{ __('fees.claims.confirm') }}</button>
                 @endif
             </div>
         </section>
+
+        {{-- Confirm and Reject ask first (browser test M18): Confirm posts a receipt; Reject's reason is read by the parent. --}}
+        @if ($asking === 'confirm' && $opened['question'] !== null)
+            <x-ui::confirm-dialog :message="$opened['question']" :warning="__('fees.claims.confirm_warning')"
+                confirm="confirm" cancel="stopAsking" :confirm-label="__('fees.claims.confirm')" />
+        @elseif ($asking === 'reject' && $opened['question'] !== null)
+            <x-ui::confirm-dialog :message="$opened['question']" :warning="__('fees.claims.reject_warning')" reason danger
+                :reason-label="__('fees.claims.reason_label')" :reason-hint="__('fees.claims.reason_hint')" :max-reason="\App\Modules\Fees\Actions\RejectPaymentClaim::MAX_REASON"
+                confirm="reject" cancel="stopAsking" :confirm-label="__('fees.claims.reject')" />
+        @endif
     @endif
 
     @if ($rows === [])
@@ -121,7 +147,8 @@
                                     <span class="block text-muted">{{ $row['checkedAt'] }}</span>
                                 </td>
                             @else
-                                <td class="text-right whitespace-nowrap">
+                                {{-- Kept in view at the right edge, so a phone need not scroll the table to reach Check (browser test M17). --}}
+                                <td class="sticky right-0 bg-surface text-right whitespace-nowrap">
                                     <button type="button" class="ui-btn ui-btn-sm" wire:click="open('{{ $row['id'] }}')">{{ __('fees.claims.open') }}</button>
                                 </td>
                             @endif
