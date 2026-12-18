@@ -40,7 +40,8 @@
         @if ($awaitsConfirmation)
             <div class="ui-note ui-note-warn m-0" role="status">
                 <p class="m-0 font-semibold">{{ __('payables.opening.waiting_confirmation') }}</p>
-                <p class="m-0">{{ __('payables.opening.waiting_confirmation_hint') }}</p>
+                {{-- Above the principal's limit, a director confirms it (final review A, m7). --}}
+                <p class="m-0">{{ __($bill->approval_tier === \App\Modules\Payables\BillApprovalTier::High ? 'payables.opening.waiting_confirmation_high_hint' : 'payables.opening.waiting_confirmation_hint') }}</p>
             </div>
         @endif
 

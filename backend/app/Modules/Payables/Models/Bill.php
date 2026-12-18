@@ -152,13 +152,27 @@ class Bill extends Model implements Approvable
     protected function awaitingDecisionBy(Builder $query, string $userId, array $tiers): void
     {
         $query->whereIn('bills.approval_tier', array_map(fn (BillApprovalTier $tier): string => $tier->value, $tiers))
-            ->where(fn (Builder $waiting) => $waiting
-                ->where(fn (Builder $submitted) => $submitted->where('bills.status', BillStatus::Submitted)->where('bills.submitted_by_user_id', '!=', $userId))
-                ->orWhere(fn (Builder $opening) => $opening->where('bills.status', BillStatus::Approved)->where('bills.is_opening', true)
-                    ->where('bills.confirmation_required', true)->whereNull('bills.confirmed_at')))
+            ->waitingForDecision($userId)
             ->where(fn (Builder $mine) => $mine->whereNull('bills.created_by_user_id')->orWhere('bills.created_by_user_id', '!=', $userId))
             ->where(fn (Builder $mine) => $mine->whereNull('bills.updated_by_user_id')->orWhere('bills.updated_by_user_id', '!=', $userId))
             ->whereJsonDoesntContain('bills.editor_user_ids', $userId);
+    }
+
+    /**
+     * Submitted and waiting for a decision (one $notSubmittedBy did not submit, when given), or an opening bill waiting
+     * to be confirmed (awaitsConfirmation()): the one statement of "waiting" for awaitingDecisionBy() and
+     * BillApprovals::highWaiting() (final review A, m6).
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function waitingForDecision(Builder $query, ?string $notSubmittedBy = null): void
+    {
+        $query->where(fn (Builder $waiting) => $waiting
+            ->where(fn (Builder $submitted) => $submitted->where('bills.status', BillStatus::Submitted)
+                ->when($notSubmittedBy !== null, fn (Builder $other) => $other->where('bills.submitted_by_user_id', '!=', $notSubmittedBy)))
+            ->orWhere(fn (Builder $opening) => $opening->where('bills.status', BillStatus::Approved)->where('bills.is_opening', true)
+                ->where('bills.confirmation_required', true)->whereNull('bills.confirmed_at')));
     }
 
     /** @return HasMany<BillLine, $this> */

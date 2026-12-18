@@ -316,3 +316,25 @@ it('warns on the bills list when a high bill waits and nobody live can approve i
     ActsInSchool::signedIn($school, $accountant);
     Livewire::test(BillsIndex::class)->assertSee($warning);
 });
+
+it('says on a high opening bill\'s page that a director confirms it, and refuses the accountant the high page and its row actions (final review A, m7, m8)', function (): void {
+    [$school, $accountant, $druk] = hbBooks();
+    ActsInSchool::signedIn($school, $accountant);
+    $opening = app(RecordOpeningBill::class)->handle($druk->id, 'OLD-1', CarbonImmutable::parse('2026-10-12'), CarbonImmutable::parse('2026-11-11'), Money::ngultrum(80_000), 'Owed in the old books');
+    $small = app(RecordOpeningBill::class)->handle($druk->id, 'OLD-2', CarbonImmutable::parse('2026-10-12'), CarbonImmutable::parse('2026-11-11'), Money::ngultrum(20_000), 'Owed in the old books');
+    hbDirector($school);
+
+    Bills::principal($school);
+    Livewire::test(BillShow::class, ['bill' => $opening])->assertOk()->assertSee(__('payables.opening.waiting_confirmation_high_hint'))
+        ->assertDontSee(__('payables.opening.waiting_confirmation_hint'));
+    Livewire::test(BillShow::class, ['bill' => $small])->assertOk()->assertSee(__('payables.opening.waiting_confirmation_hint'))
+        ->assertDontSee(__('payables.opening.waiting_confirmation_high_hint'));
+
+    // The accountant: no high page, and no row action reaches the high bill there.
+    ActsInSchool::signedIn($school, $accountant);
+    http()->actingAs($accountant)->get("/s/{$school->slug}/payables/approvals/high")->assertForbidden();
+    foreach (['approve_bill', 'reject_bill', 'confirm_opening_bill'] as $key) {
+        Livewire::test(BillApprovalsScreen::class, ['tier' => 'high'])->call('runRowAction', $key, $opening->id, 'Not for the accountant')->assertForbidden();
+    }
+    expect($opening->fresh()?->confirmed_at)->toBeNull();
+});

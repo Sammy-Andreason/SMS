@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Payables\Queries;
 
 use App\Modules\Payables\BillApprovalTier;
-use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Platform\Authorization\AccessContext;
 use Illuminate\Database\Eloquent\Builder;
@@ -47,15 +46,11 @@ final class BillApprovals
 
     /**
      * Whether any bill above the principal's limit waits for a decision in the current school: submitted, or an opening
-     * bill waiting to be confirmed (as Bill::awaitingDecisionBy reads waiting), whoever made it. The bills list warns
+     * bill waiting to be confirmed (Bill::waitingForDecision(), as awaitingDecisionBy reads it), whoever made it. The bills list warns
      * on it while nobody live may decide such a bill (pilot plan B1.3).
      */
     public static function highWaiting(): bool
     {
-        return Bill::query()->where('approval_tier', BillApprovalTier::High)
-            ->where(fn (Builder $waiting) => $waiting->where('status', BillStatus::Submitted)
-                ->orWhere(fn (Builder $opening) => $opening->where('status', BillStatus::Approved)->where('is_opening', true)
-                    ->where('confirmation_required', true)->whereNull('confirmed_at')))
-            ->exists();
+        return Bill::query()->where('bills.approval_tier', BillApprovalTier::High)->waitingForDecision()->exists();
     }
 }

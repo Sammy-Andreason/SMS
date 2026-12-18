@@ -301,3 +301,13 @@ it('refuses every one of these to a user without settings.money.manage', functio
     expect(fn () => blSave($other, $plain, [BL_PRINCIPAL => 50_000_00]))->toThrow(AuthorizationException::class)
         ->and(blPrincipalLimit($other))->toBeNull();
 });
+
+it('refuses the principal lowering it from Nu. 50,000 to Nu. 30,000 while no live director exists, and takes clearing it only from one who may raise it (final review A, m3; R18 as built)', function (): void {
+    $school = blBooks();
+    blStore($school, BL_PRINCIPAL, 50_000);
+    $principal = ActsInSchool::userWithRole($school, Role::Principal);
+
+    // Nobody live may approve a bill above a lower limit either, so lowering is refused as setting it is.
+    expect(blSave($school, $principal, [BL_PRINCIPAL => 30_000_00]))->toBe(BL_NO_HIGH)
+        ->and(blPrincipalLimit($school))->toBe(50_000_00);
+});
