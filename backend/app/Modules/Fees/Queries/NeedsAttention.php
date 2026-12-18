@@ -160,12 +160,14 @@ final class NeedsAttention
         // The leaver rule once, and each year's half-years once, under the half-year rule only (pilot plan F3.2).
         $rule = LeaverCharges::rule();
         $halfYears = [];
+        // The first month away each leaving day was already settled from (F3.2 review I1), in one read.
+        $decided = LeaverCharges::decided(array_values($candidates->map(fn (FeeEnrolment $fe): string => $fe->enrolment_id)->all()));
         $away = [];
         foreach ($candidates as $fe) {
             $year = $fe->enrolment->academic_year_id;
             $halfYears[$year] ??= $rule === LeaverChargedThrough::HalfYear ? LeaverCharges::halfYears($year) : [];
             $listed = [];
-            foreach (LeaverCharges::aways($fe->enrolment->placements, $rule, $halfYears[$year]) as $months) {
+            foreach (LeaverCharges::aways($fe->enrolment->placements, $rule, $halfYears[$year], $decided[$fe->enrolment_id] ?? []) as $months) {
                 $charges = LeaverCharges::awayCharges($fe->enrolment, $months['from'], $months['back'])->get();
                 foreach (ChargeFactsReader::factsOf($charges) as $id => $facts) {
                     if (LeaverSettlement::away($id, $facts, $months['from'], $months['back']) !== null) {

@@ -223,18 +223,21 @@ final class LeaverCharges
      * who came back and left again has an earlier gap): the day they left (`left`), the first month away (`from`, the
      * month after the one they are charged through as they left that day: under $rule the month they left in, or the
      * half-year that holds it in $halfYears, pilot plan F3.2) and the month they came back (`back`); a gap with no
-     * month between those two (a return inside the month, or inside the half-year they left in) is left out.
+     * month between those two (a return inside the month, or inside the half-year they left in) is left out. A leaving
+     * day already settled ($decided, decided(): a settlement's or a months-away settlement's first month) keeps the
+     * first month away it was settled from, whatever the rule says now (F3.2 review I1, ruling R213).
      *
      * @param  Collection<int, EnrolmentPlacement>  $placements  one enrolment's
      * @param  list<array{from: CarbonImmutable, to: CarbonImmutable}>  $halfYears  that enrolment's year's (halfYears())
+     * @param  array<string, CarbonImmutable>  $decided  leaving day => the first month away a settlement took (decided())
      * @return list<array{left: CarbonImmutable, from: CarbonImmutable, back: CarbonImmutable}>
      */
-    public static function aways(Collection $placements, LeaverChargedThrough $rule, array $halfYears): array
+    public static function aways(Collection $placements, LeaverChargedThrough $rule, array $halfYears, array $decided = []): array
     {
         $aways = [];
         foreach (self::gaps($placements) as [$before, $after]) {
             $left = CalendarDay::of(CarbonImmutable::parse((string) $before->ends_on?->toDateString()));
-            $from = LeaverSettlement::chargedThrough($left, $rule, $halfYears)->startOfMonth()->addMonth();
+            $from = $decided[$left->toDateString()] ?? LeaverSettlement::chargedThrough($left, $rule, $halfYears)->startOfMonth()->addMonth();
             $back = CalendarDay::of(CarbonImmutable::parse($after->starts_on->toDateString()))->startOfMonth();
             if ($from->lessThan($back)) {
                 $aways[] = ['left' => $left, 'from' => $from, 'back' => $back];
@@ -258,7 +261,38 @@ final class LeaverCharges
         }
         $rule = self::rule();
 
-        return self::aways($placements, $rule, $rule === LeaverChargedThrough::HalfYear ? self::halfYears($enrolment->academic_year_id) : []);
+        return self::aways($placements, $rule, $rule === LeaverChargedThrough::HalfYear ? self::halfYears($enrolment->academic_year_id) : [],
+            self::decided([$enrolment->id])[$enrolment->id] ?? []);
+    }
+
+    /**
+     * For each of $enrolmentIds, by leaving day, the first month away a settlement already took for it (F3.2 review I1,
+     * ruling R213): the earliest `leaving_from` of the cancellations a leaver's settlement or a months-away settlement
+     * wrote with that `left_on`, those a re-issue later reversed included (the return undid them, not the rule). So a
+     * change of `fees.leaver.charged_through` never reopens months a settlement charged or cancelled under the rule then.
+     *
+     * @param  list<string>  $enrolmentIds
+     * @return array<string, array<string, CarbonImmutable>> enrolment id => leaving day => first month away
+     */
+    public static function decided(array $enrolmentIds): array
+    {
+        if ($enrolmentIds === []) {
+            return [];
+        }
+        $rows = FeeChargeAdjustment::query()->join('fee_charges', 'fee_charges.id', '=', 'fee_charge_adjustments.fee_charge_id')
+            ->whereIn('fee_charges.enrolment_id', $enrolmentIds)
+            ->where('fee_charge_adjustments.kind', AdjustmentKind::Cancellation)->whereNull('fee_charge_adjustments.reverses_adjustment_id')
+            ->whereNotNull('fee_charge_adjustments.leaving_from')->whereNotNull('fee_charge_adjustments.left_on')
+            ->groupBy('fee_charges.enrolment_id', 'fee_charge_adjustments.left_on')
+            ->selectRaw('fee_charges.enrolment_id, fee_charge_adjustments.left_on::text as left_on, min(fee_charge_adjustments.leaving_from)::text as leaving_from')
+            ->toBase()->get();
+        $decided = [];
+        foreach ($rows as $row) {
+            /** @var object{enrolment_id: string, left_on: string, leaving_from: string} $row */
+            $decided[$row->enrolment_id][$row->left_on] = CarbonImmutable::parse($row->leaving_from);
+        }
+
+        return $decided;
     }
 
     /**

@@ -376,8 +376,78 @@ it('re-issues as the settlement took when the rule changed between the settlemen
         ->and(app(ReissueCancelledMonths::class)->handle($fe, CarbonImmutable::parse('2026-11-01'), 'Back from 2 November'))->toBe(1)
         ->and(lrtCancelled($pema))->toBe([['Nu. 75,000.00', '2026-05-01', '2026-10-01', null]])
         ->and(lrtOwed($pema))->toBe('Nu. 75,000.00')
-        // The gap reads September on under today's rule, but the charge the re-issue dealt with is never offered.
-        ->and(lrtAways($pema))->toBe([['2026-04-14', '2026-09-01', '2026-11-01']])
+        // The gap keeps the first month away the settlement took, May, whatever today's rule (F3.2 review I1).
+        ->and(lrtAways($pema))->toBe([['2026-04-14', '2026-05-01', '2026-11-01']])
         ->and(lrtAway($fe))->toBe([])
         ->and(lrtAwayCheckPasses('2026-04-01'))->toBeTrue();
 });
+
+it('keeps the months a half-year settlement charged when the school then moves to the month rule: a settled and re-issued returner is offered nothing (F3.2 review I1)', function (string $plan, string $owed): void {
+    $fixture = lrtSchool($plan);
+    lrtRule(LeaverChargedThrough::HalfYear);
+    // Charged through November before the leaving is recorded (on 14 April, entered late), so the settlement has the
+    // second half-year's charges to cancel from September.
+    $pema = FeeEnrolments::enrol($fixture['section'], 'Pema');
+    FeeDues::generate($pema, '2026-11-15');
+    $fe = lrtLeave($pema, '2026-04-14');
+    lrtSettle($fixture, $fe);
+    lrtBack($pema, '2026-11-02');
+    app(ReissueCancelledMonths::class)->handle($fe, CarbonImmutable::parse('2026-11-01'), 'Back from 2 November');
+    FeeDues::generate($pema, '2026-11-15');
+    expect(lrtOwed($pema))->toBe($owed);
+
+    // The school moves to the month rule. May to August were charged under the rule the principal approved: they are
+    // not offered as months away, and April's close is not held for them.
+    lrtRule(LeaverChargedThrough::Month);
+    expect(lrtAways($pema))->toBe([['2026-04-14', '2026-09-01', '2026-11-01']])
+        ->and(lrtAway($fe))->toBe([])
+        ->and(lrtAwayCheckPasses('2026-04-01'))->toBeTrue()
+        ->and(lrtOwed($pema))->toBe($owed);
+})->with([
+    // March to August, then November to February (Nu. 1,25,000); monthly, March to August and November (Nu. 87,500).
+    'half-yearly' => ['half_yearly', 'Nu. 125,000.00'],
+    'monthly' => ['monthly', 'Nu. 87,500.00'],
+]);
+
+it('keeps September as the one month away of a returner settled as away under the half-year rule, after a move to the month rule, and May after a move the other way (F3.2 review I1)', function (): void {
+    $fixture = lrtSchool();
+    lrtRule(LeaverChargedThrough::HalfYear);
+    $pema = lrtAnnual($fixture['section'], 'Pema');
+    $fe = lrtLeave($pema, '2026-04-14');
+    lrtBack($pema, '2026-10-05');
+    app(SettleAwayMonths::class)->handle($fe, 'Away in September');
+    lrtApproveAll($fixture);
+
+    lrtRule(LeaverChargedThrough::Month);
+    expect(lrtAways($pema))->toBe([['2026-04-14', '2026-09-01', '2026-10-01']])
+        ->and(lrtAway($fe))->toBe([])
+        ->and(lrtAwayCheckPasses('2026-04-01'))->toBeTrue()
+        ->and(lrtOwed($pema))->toBe('Nu. 137,500.00');
+
+    // Settled as away under the month rule (May to September), then the school moves to the half-year rule.
+    $karma = lrtAnnual($fixture['section'], 'Karma');
+    $other = lrtLeave($karma, '2026-04-14');
+    lrtBack($karma, '2026-10-05');
+    app(SettleAwayMonths::class)->handle($other, 'Away May to September');
+    lrtApproveAll($fixture);
+    lrtRule(LeaverChargedThrough::HalfYear);
+    expect(lrtAways($karma))->toBe([['2026-04-14', '2026-05-01', '2026-10-01']])
+        ->and(lrtAway($other))->toBe([])
+        ->and(lrtOwed($karma))->toBe('Nu. 87,500.00');
+});
+
+it('cancels September\'s share only for a quarterly or half-yearly payer who left on 14 April and came back in October, never settled', function (string $plan): void {
+    $fixture = lrtSchool($plan);
+    lrtRule(LeaverChargedThrough::HalfYear);
+    $pema = FeeEnrolments::enrol($fixture['section'], 'Pema');
+    FeeDues::generate($pema, '2026-04-01');
+    $fe = lrtLeave($pema, '2026-04-14');
+    lrtBack($pema, '2026-10-05');
+    FeeDues::generate($pema, '2026-11-15');
+
+    expect(lrtAway($fe))->toBe([['2026-04-14', '2026-09-01', '2026-10-01']])
+        ->and(app(SettleAwayMonths::class)->handle($fe, 'Away in September'))->toBe(1);
+    lrtApproveAll($fixture);
+    expect(lrtCancelled($pema))->toBe([['Nu. 12,500.00', '2026-09-01', '2026-09-01', '2026-04-14']])
+        ->and(lrtAway($fe))->toBe([]);
+})->with(['quarterly', 'half_yearly']);
