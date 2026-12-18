@@ -21,7 +21,8 @@ use Livewire\Component;
 
 /**
  * `/staff/create` and `/staff/{staff}/edit`: a staff member's name, number, contacts and roles (SaveStaff; the
- * last-admin rule shows under roles; removing your own admin role asks first, O19), and their profile (P2): the
+ * last-admin rule shows under roles; removing your own admin role asks first, O19; saving with no role at all asks
+ * first too, browser test M13), and their profile (P2): the
  * employment type (optional, T6), the joining date (browser test I1), the contract and probation end dates and the qualifications. Whatever the contacts
  * match elsewhere, this screen answers the same way: it never says whether the person already has a login.
  *
@@ -72,6 +73,10 @@ class Form extends Component
     #[Locked]
     public bool $confirmingOwnRole = false;
 
+    /** The "save with no role?" question is open (browser test M13). Set only by save(). */
+    #[Locked]
+    public bool $confirmingNoRole = false;
+
     public function mount(?Staff $staff = null): void
     {
         $this->requirePermission('people.staff.manage');
@@ -110,6 +115,12 @@ class Form extends Component
             return;
         }
 
+        if ($this->roles === []) {
+            $this->confirmingNoRole = true;
+
+            return;
+        }
+
         $this->persist();
     }
 
@@ -121,9 +132,22 @@ class Form extends Component
         $this->persist();
     }
 
+    /** The "save with no role?" question's confirm; with no question open it does nothing. */
+    public function confirmNoRole(): void
+    {
+        $this->requirePermission('people.staff.manage');
+        if (! $this->confirmingNoRole) {
+            return;
+        }
+        $this->confirmingNoRole = false;
+
+        $this->persist();
+    }
+
     public function cancelSave(): void
     {
         $this->confirmingOwnRole = false;
+        $this->confirmingNoRole = false;
     }
 
     /** Whether the CID field is the form's to show and send now: loaded at mount, and the permission still held. */

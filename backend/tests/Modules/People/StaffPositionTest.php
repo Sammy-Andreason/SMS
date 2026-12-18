@@ -79,7 +79,7 @@ it('records a position and shows the one in force today, keeping the history', f
         ->assertSee(__('people.staff.position.title'))
         ->assertSee('Head of Science')
         ->assertSee(__('people.staff.position.history'))
-        ->assertSeeInOrder(['Vice Principal', '2027-08-01', 'Head of Science', '2027-03-01', 'Facilitator', '2025-02-01'])
+        ->assertSeeInOrder(['Vice Principal', '1 Aug 2027', 'Head of Science', '1 Mar 2027', 'Facilitator', '1 Feb 2025'])
         ->assertSeeHtml('href="'.route('people.staff.position', ['school' => $a, 'staff' => $staff]).'"');
 
     // A viewer sees the position but no Change.

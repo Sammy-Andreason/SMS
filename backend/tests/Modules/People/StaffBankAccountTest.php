@@ -116,7 +116,7 @@ it('stores a bank account number encrypted and shows only its last four digits',
     http()->actingAs($admin, 'web')->get("/s/{$a->slug}/staff/{$staff->id}")->assertOk()
         ->assertSee(__('people.staff.bank.title'))
         ->assertSee('Bank of Bhutan')
-        ->assertSeeInOrder(['T Bank', '•••• 3322', '2027-09-01', 'Bank of Bhutan', '•••• 7890', '2027-03-01', 'Bhutan National Bank', '•••• 6789', '2026-01-01'])
+        ->assertSeeInOrder(['T Bank', '•••• 3322', '1 Sep 2027', 'Bank of Bhutan', '•••• 7890', '1 Mar 2027', 'Bhutan National Bank', '•••• 6789', '1 Jan 2026'])
         ->assertSee('href="'.route('people.staff.bank', ['school' => $a, 'staff' => $staff]).'"', false)
         ->assertDontSee('101234567890')
         ->assertDontSee('200123456789');

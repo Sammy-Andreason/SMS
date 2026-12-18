@@ -99,6 +99,33 @@ it('sets the joining date on add and corrects it on edit, and shows a bad one un
     expect($staff->fresh()?->joined_on)->toBeNull();
 });
 
+it('asks before saving a staff member with no role, and saves once confirmed (browser test M13)', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::setupAdmin($a);
+
+    // With no role: the question, nothing saved; Cancel goes back to the form.
+    $form = Livewire::test(StaffForm::class)->set('name', 'Dawa Noroles')->call('save')
+        ->assertSet('confirmingNoRole', true)->assertSee(__('people.staff.no_role_confirm', ['name' => 'Dawa Noroles']))->assertNoRedirect();
+    expect(Staff::query()->where('name', 'Dawa Noroles')->exists())->toBeFalse();
+    $form->call('cancelSave')->assertSet('confirmingNoRole', false);
+    expect(Staff::query()->where('name', 'Dawa Noroles')->exists())->toBeFalse();
+
+    // Confirmed: saved with no role. A confirm with no question open does nothing.
+    Livewire::test(StaffForm::class)->set('name', 'Dawa Noroles')->call('confirmNoRole')->assertNoRedirect();
+    expect(Staff::query()->where('name', 'Dawa Noroles')->exists())->toBeFalse();
+    $form->call('save')->call('confirmNoRole')->assertRedirect(route('people.staff', ['school' => $a]));
+    $staff = Staff::query()->where('name', 'Dawa Noroles')->firstOrFail();
+    expect(staffScreenRoles($staff))->toBe([]);
+
+    // With a role: no question.
+    Livewire::test(StaffForm::class, ['staff' => $staff])->set('roles', [staffScreenRoleId($a, Role::Librarian)])->call('save')
+        ->assertSet('confirmingNoRole', false)->assertRedirect(route('people.staff', ['school' => $a]));
+    expect(staffScreenRoles($staff))->toBe(['librarian']);
+
+    // A refusal after confirming still shows under its field.
+    Livewire::test(StaffForm::class)->set('name', '')->call('save')->call('confirmNoRole')->assertHasErrors(['name'])->assertNoRedirect();
+});
+
 it('shows the same result for a contact known elsewhere and an unknown one', function (): void {
     [$a, $b] = twoSchools();
     $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
@@ -179,6 +206,8 @@ it('archives a staff member with a reason recorded in the audit event, and their
     expect($staff->fresh()?->archived_at)->toBeNull();
 
     $index->set('reason', '  Moved to another school  ')->call('confirmRowAction')->assertHasNoErrors();
+    // It says so (browser test M11).
+    $index->assertSee(__('ui.table.archived'));
     expect($staff->fresh()?->archived_at)->not->toBeNull()
         ->and(dbRows('select action, reason from audit_events where subject_id = ? and action = ?', [$staff->id, 'people.staff.archived']))
         ->toBe([['action' => 'people.staff.archived', 'reason' => 'Moved to another school']]);
@@ -325,6 +354,8 @@ it('restores an archived staff member with a reason on the audit event, and they
     expect($staff->fresh()?->archived_at)->not->toBeNull();
 
     $index->set('reason', 'Archived by mistake')->call('confirmRowAction')->assertHasNoErrors();
+    // It says so (browser test M11).
+    $index->assertSee(__('ui.table.restored'));
     expect($staff->fresh()?->archived_at)->toBeNull()
         ->and(dbRows('select action, reason from audit_events where subject_id = ? order by occurred_at, id', [$staff->id]))->toBe([
             ['action' => 'people.staff.created', 'reason' => null],

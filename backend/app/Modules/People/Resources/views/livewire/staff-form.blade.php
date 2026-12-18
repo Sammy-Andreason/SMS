@@ -27,4 +27,9 @@
         <x-ui::confirm-dialog :message="__('people.staff.own_role_confirm')" :warning="__('people.staff.own_role_warning')"
             confirm="confirmSave" cancel="cancelSave" :confirm-label="__('people.staff.own_role_confirm_label')" danger />
     @endif
+
+    @if ($confirmingNoRole)
+        <x-ui::confirm-dialog :message="__('people.staff.no_role_confirm', ['name' => $name])" :warning="__('people.staff.no_role_warning')"
+            confirm="confirmNoRole" cancel="cancelSave" :confirm-label="__('people.staff.no_role_confirm_label')" />
+    @endif
 </div>

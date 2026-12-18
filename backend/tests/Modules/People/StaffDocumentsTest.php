@@ -127,9 +127,9 @@ it('uploads a PDF and an image as staff documents, the image re-encoded', functi
     $page = Livewire::test(Show::class, ['staff' => $staff]);
     $page->assertSee(__('people.staff.document.title'))
         ->assertSeeInOrder(['CID card', __('people.staff.document.kind.cid_copy'), 'Appointment letter 2027', __('people.staff.document.kind.appointment_letter')])
-        ->assertSee('2027-03-01')
+        ->assertSee('1 Mar 2027')
         ->assertSee('href="'.route('people.staff.document', ['school' => $a, 'staff' => $staff]).'"', false);
-    expect($page->html())->toMatch('/class="[^"]*text-bad[^"]*"[^>]*>\s*2027-02-28/');
+    expect($page->html())->toMatch('/class="[^"]*text-bad[^"]*"[^>]*>\s*28 Feb 2027/');
 
     // An expiry on the school's today is not yet past.
     Carbon::setTestNow('2027-02-27 20:00:00');
