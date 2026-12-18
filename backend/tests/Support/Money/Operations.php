@@ -1391,7 +1391,9 @@ final class Operations
 
     /**
      * The run's charges (of $source only, when given) with something left, by id: `open` (not cancelled or written off:
-     * CancellationPlan::open) or `owed` (Queries\Outstanding); those at nothing left out.
+     * CancellationPlan::open) or `owed` (Queries\Outstanding); those at nothing left out. In the charges' id order
+     * either way, so a pick by position is the same every run: Outstanding::of() answers in no order (its read has no
+     * ORDER BY), which let seed 143 write off a different charge from one run to the next.
      *
      * @return array<string, Money>
      */
@@ -1400,7 +1402,10 @@ final class Operations
         $charges = FeeCharge::query()->whereIn('id', array_keys($run->charges))->when($source !== null, fn ($query) => $query->where('source', $source))->orderBy('id')->get();
         $left = [];
         if ($what === 'owed') {
-            $left = Outstanding::of($charges);
+            $owed = Outstanding::of($charges);
+            foreach ($charges as $charge) {
+                $left[$charge->id] = $owed[$charge->id] ?? Money::zero();
+            }
         } else {
             foreach ($charges as $charge) {
                 $left[$charge->id] = CancellationPlan::open(ChargeFactsReader::facts($charge));
