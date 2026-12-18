@@ -27,6 +27,7 @@ use App\Modules\Fees\Support\ClaimsHomeCard;
 use App\Modules\Fees\Support\DefaultPlanGuard;
 use App\Modules\Fees\Support\FeesReady;
 use App\Modules\Fees\Support\FeesSourceLink;
+use App\Modules\Fees\Support\NumberFormatsGuard;
 use App\Modules\Fees\Support\ReminderSettings;
 use App\Modules\Fees\Support\ReminderText;
 use App\Platform\Authorization\PermissionRegistry;
@@ -165,7 +166,7 @@ return [
         'fees.claims.mpay_account' => ['type' => 'string', 'default' => null, 'nullable' => true, 'rules' => ['nullable', 'uuid'], 'permission' => FeesPermission::SETUP],
     ],
     // The default plan is never one a running year's calendar cannot bill (F1.2 review F1).
-    'settingGuards' => [DefaultPlanGuard::class],
+    'settingGuards' => [DefaultPlanGuard::class, NumberFormatsGuard::class],
     // The overdue reminder (design 9.2) by SMS, and (Stage 2 part 3, P24) by the app, as fees.reminders.channel says.
     // To the guardians: a parent's payment proof confirmed or not matched.
     'notifications' => [
