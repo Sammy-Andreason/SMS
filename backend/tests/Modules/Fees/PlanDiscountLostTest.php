@@ -22,6 +22,7 @@ use App\Modules\Fees\Actions\RequestWriteOff;
 use App\Modules\Fees\Actions\SettleAwayMonths;
 use App\Modules\Fees\Actions\SettleLeaver;
 use App\Modules\Fees\Actions\SettlePlanDiscount;
+use App\Modules\Fees\Actions\VoidDepositRelease;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\ChargeSource;
@@ -38,6 +39,7 @@ use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Posting\AdjustmentJournal;
 use App\Modules\Fees\Posting\ChargeIssued;
+use App\Modules\Fees\Queries\DepositsHeld;
 use App\Modules\Fees\Queries\NeedsAttention;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\Reports\FeeReports;
@@ -78,6 +80,7 @@ use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
 use Tests\Support\FeeRace;
 use Tests\Support\LedgerChart;
+use Tests\Support\LockOrder;
 use Tests\Support\Periods;
 use Tests\Support\RaceHolder;
 
@@ -673,5 +676,101 @@ it('caps a release\'s fees part at what in-time deposit money may settle while t
     expect(pdlDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-03-20', 'given']])
         ->and(pdlOwed($charge))->toBe('Nu. 0.00')
         ->and(pdlAdvance($pema))->toBe('Nu. 0.00');
+    DepositReleases::assertTied($pema->student_id);
+});
+
+// Ledger m41 and m46 (final reviews B and A): the take-back paths traced by hand, now run.
+
+it('takes the discount back on today when the month it was given in is closed at the void', function (): void {
+    $fixture = pdlSchool();
+    ['pema' => $pema, 'charge' => $charge] = $fixture;
+    $cheque = pdlPay($pema, 142_500, '2026-03-20');
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
+
+    pdlAsPrincipal($fixture, fn () => app(VoidPayment::class)->handle($cheque, 'Bounced'));
+
+    expect(pdlDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-03-20', 'given'], ['Nu. 7,500.00', '2026-11-15', 'taken back']])
+        ->and(pdlReversedOn(pdlDiscount($charge)))->toBe('2026-11-15')
+        ->and(pdlOwed($charge))->toBe('Nu. 150,000.00');
+    DepositReleases::assertTied($pema->student_id);
+});
+
+it('moves the surplus of two in-time payments back newest first at the void of late money, in the documented lock order', function (): void {
+    $fixture = pdlSchool();
+    ['pema' => $pema, 'charge' => $charge] = $fixture;
+    $late = pdlPay($pema, 5_000, '2026-04-05');
+    // In time, while the late money stands: Nu. 1,00,000 and then Nu. 45,000 of Nu. 50,000 placed (R172).
+    pdlPay($pema, 100_000, '2026-03-20');
+    pdlPay($pema, 50_000, '2026-03-25');
+    expect(pdlPlacedOn($charge))->toBe([['Nu. 5,000.00', '2026-04-05'], ['Nu. 100,000.00', '2026-03-20'], ['Nu. 45,000.00', '2026-03-25']]);
+
+    $locks = LockOrder::record(fn () => pdlAsPrincipal($fixture, fn () => app(VoidPayment::class)->handle($late, 'Bounced')));
+
+    // The newest (Nu. 45,000) released and Nu. 42,500 of it put back; the older Nu. 1,00,000 stands.
+    expect(pdlDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-04-05', 'given']])
+        ->and(array_map(fn (array $placed): string => $placed[0], pdlPlacedOn($charge)))->toBe(['Nu. 100,000.00', 'Nu. 42,500.00'])
+        ->and(pdlOwed($charge))->toBe('Nu. 0.00')
+        ->and(pdlAdvance($pema))->toBe('Nu. 7,500.00')
+        ->and(AuditEvent::query()->where('action', SettlePlanDiscount::SURPLUS_MOVED)->sole()->after)->toMatchArray(['released' => 4_500_000, 'put_back' => 4_250_000])
+        // Design 5.5: the student, the fee enrolments, then the payments (the voided one and those the surplus move
+        // takes money from) in one id-sorted lock, before any month.
+        ->and(array_slice($locks, 0, 3))->toBe(['students key share', 'fee_enrolments update', 'fee_payments update']);
+    DepositReleases::assertTied($pema->student_id);
+});
+
+it('takes both discounts back in one void of a payment for two children', function (): void {
+    $fixture = pdlSchool();
+    ['pema' => $pema, 'charge' => $charge, 'section' => $section] = $fixture;
+    $karma = FeeEnrolments::enrol($section, 'Karma');
+    FeeDues::generate($karma, '2026-03-01');
+    $both = FeePayments::record([[$pema->student_id, 142_500], [$karma->student_id, 142_500]], on: '2026-03-20', ref: 'MB-PDL-SIB');
+    expect(pdlDiscounts(pdlCharge($karma)))->toBe([['Nu. 7,500.00', '2026-03-20', 'given']]);
+
+    pdlAsPrincipal($fixture, fn () => app(VoidPayment::class)->handle($both, 'Bounced'));
+
+    foreach ([$charge, pdlCharge($karma)] as $one) {
+        expect(pdlDiscounts($one))->toBe([['Nu. 7,500.00', '2026-03-20', 'given'], ['Nu. 7,500.00', '2026-03-20', 'taken back']])
+            ->and(pdlOwed($one))->toBe('Nu. 150,000.00');
+    }
+    DepositReleases::assertTied($pema->student_id);
+    DepositReleases::assertTied($karma->student_id);
+});
+
+it('takes the discount back on the release\'s own day when a release whose fees part earned it is voided', function (): void {
+    $fixture = pdlSchool();
+    ['pema' => $pema, 'charge' => $charge] = $fixture;
+    app(RecordDeposit::class)->handle(new RecordDepositInput((string) Str::uuid7(), $pema->student_id, Money::ngultrum(150_000), CarbonImmutable::parse('2026-03-02'), PaymentMethod::BankTransfer, FeePayments::account(), 'BT-PDL-M46'));
+    Carbon::setTestNow('2026-03-20 10:00:00');
+    $release = app(RequestDepositRelease::class)->handle($pema->student_id, Money::ngultrum(7_500), Money::zero(), Money::ngultrum(142_500), 'Paid from the deposit');
+    pdlAsPrincipal($fixture, fn () => app(ApproveDepositRelease::class)->handle($release));
+
+    Carbon::setTestNow('2026-11-15 10:00:00');
+    pdlAsPrincipal($fixture, fn () => app(VoidDepositRelease::class)->handle($release, 'Asked by mistake'));
+
+    expect(pdlDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-03-20', 'given'], ['Nu. 7,500.00', '2026-03-20', 'taken back']])
+        ->and(pdlOwed($charge))->toBe('Nu. 150,000.00')
+        ->and(DepositsHeld::perStudent()[$pema->student_id]->format())->toBe('Nu. 150,000.00');
+    DepositReleases::assertTied($pema->student_id);
+});
+
+it('moves the surplus and gives the discount on today when the month the in-time money was booked in is closed at the void', function (): void {
+    Carbon::setTestNow('2026-04-28 10:00:00');
+    $fixture = pdlSchool();
+    ['pema' => $pema, 'charge' => $charge] = $fixture;
+    $late = pdlPay($pema, 5_000, '2026-04-28');
+    Carbon::setTestNow('2026-05-03 10:00:00');
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
+    FeePayments::record([new PaymentLineInput($pema->student_id, Money::ngultrum(150_000))], on: '2026-03-25', ref: 'MB-PDL-M46-0503', postOnToday: true);
+
+    // April and May closed by 4 June, when the Nu. 5,000 bounces.
+    Carbon::setTestNow('2026-06-04 10:00:00');
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-04-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-05-01')->sole());
+    pdlAsPrincipal($fixture, fn () => app(VoidPayment::class)->handle($late, 'Bounced'));
+
+    expect(pdlDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-06-04', 'given']])
+        ->and(pdlPlacedOn($charge))->toBe([['Nu. 142,500.00', '2026-06-04']])
+        ->and(pdlOwed($charge))->toBe('Nu. 0.00')
+        ->and(pdlAdvance($pema))->toBe('Nu. 7,500.00');
     DepositReleases::assertTied($pema->student_id);
 });
