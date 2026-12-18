@@ -157,7 +157,8 @@ final class NeedsAttention
                 ->whereColumn('p1.enrolment_id', 'enrolments.id')->whereRaw("p2.starts_on >= date_trunc('month', p1.ends_on) + interval '2 months'")))
             ->with('enrolment.placements')->orderBy('id')->get();
 
-        // The leaver rule once, and each year's half-years once, under the half-year rule only (pilot plan F3.2).
+        // The leaver rule once, and each year's half-years once, under the half-year rule or for a gap already settled
+        // (pilot plan F3.2, R213).
         $rule = LeaverCharges::rule();
         $halfYears = [];
         // The first month away each leaving day was already settled from (F3.2 review I1), in one read.
@@ -165,9 +166,12 @@ final class NeedsAttention
         $away = [];
         foreach ($candidates as $fe) {
             $year = $fe->enrolment->academic_year_id;
-            $halfYears[$year] ??= $rule === LeaverChargedThrough::HalfYear ? LeaverCharges::halfYears($year) : [];
+            $needed = $rule === LeaverChargedThrough::HalfYear || isset($decided[$fe->enrolment_id]);
+            if ($needed) {
+                $halfYears[$year] ??= LeaverCharges::halfYears($year);
+            }
             $listed = [];
-            foreach (LeaverCharges::aways($fe->enrolment->placements, $rule, $halfYears[$year], $decided[$fe->enrolment_id] ?? []) as $months) {
+            foreach (LeaverCharges::aways($fe->enrolment->placements, $rule, $needed ? $halfYears[$year] : [], $decided[$fe->enrolment_id] ?? []) as $months) {
                 $charges = LeaverCharges::awayCharges($fe->enrolment, $months['from'], $months['back'])->get();
                 foreach (ChargeFactsReader::factsOf($charges) as $id => $facts) {
                     if (LeaverSettlement::away($id, $facts, $months['from'], $months['back']) !== null) {

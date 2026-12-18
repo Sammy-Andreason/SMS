@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\PublishSchedule;
 use App\Modules\Fees\Actions\ReissueCancelledMonths;
+use App\Modules\Fees\Actions\RejectAdjustmentRequest;
 use App\Modules\Fees\Actions\SettleAwayMonths;
 use App\Modules\Fees\Actions\SettleLeaver;
 use App\Modules\Fees\AdjustmentKind;
@@ -451,3 +452,27 @@ it('cancels September\'s share only for a quarterly or half-yearly payer who lef
     expect(lrtCancelled($pema))->toBe([['Nu. 12,500.00', '2026-09-01', '2026-09-01', '2026-04-14']])
         ->and(lrtAway($fe))->toBe([]);
 })->with(['quarterly', 'half_yearly']);
+
+it('keeps offering a month the principal refused to cancel, under an unchanged rule: a part settled gap starts at its first month asked (R213)', function (): void {
+    $fixture = lrtSchool('monthly');
+    // Each month charged on its own first day before the leaving is recorded (on 14 April, entered late); back on 2
+    // November.
+    $pema = FeeEnrolments::enrol($fixture['section'], 'Pema');
+    foreach (range(3, 11) as $month) {
+        FeeDues::generate($pema, sprintf('2026-%02d-01', $month));
+    }
+    $fe = lrtLeave($pema, '2026-04-14');
+    lrtBack($pema, '2026-11-02');
+    expect(lrtAway($fe))->toBe([['2026-04-14', '2026-05-01', '2026-11-01']])
+        ->and(app(SettleAwayMonths::class)->handle($fe, 'Away May to October'))->toBe(6);
+
+    // Each month was issued in an earlier month, so each waits for the principal, who refuses May and approves the rest.
+    $may = FeeAdjustmentRequest::query()->where('status', AdjustmentRequestStatus::Submitted)->where('leaving_from', '2026-05-01')->sole();
+    FeeConcessions::decideAs($fixture['school'], $fixture['principal'], $fixture['accountant'], fn (): FeeAdjustmentRequest => app(RejectAdjustmentRequest::class)->handle($may, 'She attended in May'));
+    lrtApproveAll($fixture);
+
+    // The gap still starts in May: May is offered again (its close held), never silently dropped.
+    expect(lrtAways($pema))->toBe([['2026-04-14', '2026-05-01', '2026-11-01']])
+        ->and(lrtAway($fe))->toBe([['2026-04-14', '2026-05-01', '2026-11-01']])
+        ->and(lrtAwayCheckPasses('2026-04-01'))->toBeFalse();
+});
