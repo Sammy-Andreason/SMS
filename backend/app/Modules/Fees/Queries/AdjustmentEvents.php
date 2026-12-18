@@ -23,8 +23,8 @@ use Illuminate\Support\Facades\DB;
 final class AdjustmentEvents
 {
     /**
-     * Every event from $from to $to, in day order: day, kind (`concession`, `cancellation`, `write_off`, each
-     * `…_reversed`; `refund_requested`, `refund_approved`, `refund_rejected`, `refund_paid`, `refund_voided`), the
+     * Every event from $from to $to, in day order: day, kind (`concession`, `cancellation`, `write_off`,
+     * `plan_discount`, each `…_reversed`, a discount's take-back being `plan_discount_reversed`; `refund_requested`, `refund_approved`, `refund_rejected`, `refund_paid`, `refund_voided`), the
      * student, the charge or voucher, the amount and the reason. The adjustments (a row per charge a concession
      * touches: many) are read as a stream with their students' names; the range's refund events (few) are merged in by
      * day.

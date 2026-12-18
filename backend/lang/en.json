@@ -2553,6 +2553,7 @@
     "fees.reports.adjustments.write_off": "Write-off",
     "fees.reports.adjustments.write_off_reversed": "Write-off reversed",
     "fees.reports.adjustments.plan_discount": "Discount for paying in time",
+    "fees.reports.adjustments.plan_discount_reversed": "Discount for paying in time taken back",
     "fees.reports.adjustments.refund_requested": "Refund asked for",
     "fees.reports.adjustments.refund_approved": "Refund approved",
     "fees.reports.adjustments.refund_rejected": "Refund rejected",

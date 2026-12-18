@@ -40,6 +40,7 @@ use App\Modules\Fees\Posting\AdjustmentJournal;
 use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Queries\NeedsAttention;
 use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Fees\Reports\FeeReports;
 use App\Modules\Ledger\Contracts\CloseCheckResult;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
@@ -60,12 +61,14 @@ use App\Platform\Authorization\Role;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
+use App\Platform\Reporting\ReportRegistry;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Lang;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\DepositReleases;
@@ -629,4 +632,20 @@ it('serialises a void and a new payment of one student: the discount ends given 
             ->and(Outstanding::ofCharge($charge)->format())->toBe('Nu. 14,000.00')
             ->and($facts->allocated->plus($facts->otherAdjustments)->compare($facts->amount))->toBeLessThanOrEqual(0);
     });
+});
+
+it('labels a discount taken back on the report "Concessions, refunds and write-offs": no row or total prints a raw key (final review C, B1)', function (): void {
+    ['pema' => $pema] = pdlSchool();
+    $cheque = pdlPay($pema, 142_500, '2026-03-20');
+    app(VoidPayment::class)->handle($cheque, 'Bounced');
+
+    $rows = [...app(ReportRegistry::class)->get(FeeReports::ADJUSTMENTS)->rows(['from' => '2026-03-01', 'to' => '2026-11-30'])];
+    $kinds = array_values(array_filter(array_map(fn (array $row): mixed => $row['kind'] ?? null, $rows), 'is_string'));
+    expect($kinds)->toContain('Discount for paying in time')->toContain('Discount for paying in time taken back')
+        ->and(array_filter($kinds, fn (string $kind): bool => str_starts_with($kind, 'fees.')))->toBe([]);
+
+    // Every kind the report can build has its label: each adjustment kind, given and reversed, and each refund event.
+    $built = [...array_merge(...array_map(fn (AdjustmentKind $kind): array => [$kind->value, $kind->value.'_reversed'], AdjustmentKind::cases())),
+        'refund_requested', 'refund_approved', 'refund_rejected', 'refund_paid', 'refund_voided'];
+    expect(array_values(array_filter($built, fn (string $kind): bool => ! Lang::has('fees.reports.adjustments.'.$kind))))->toBe([]);
 });
