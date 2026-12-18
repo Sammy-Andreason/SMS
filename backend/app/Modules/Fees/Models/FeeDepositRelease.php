@@ -92,6 +92,12 @@ class FeeDepositRelease extends Model implements Approvable
         return null;
     }
 
+    /** The three parts together: what the release takes of the deposits (DepositsHeld::available() sums the same). */
+    public function total(): Money
+    {
+        return $this->refund_amount->plus($this->damages_amount)->plus($this->fees_amount);
+    }
+
     /** @return BelongsTo<Student, $this> */
     public function student(): BelongsTo
     {

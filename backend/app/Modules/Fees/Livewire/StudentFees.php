@@ -687,7 +687,7 @@ class StudentFees extends Component
         $standing = $deposits->filter(fn (FeeDeposit $row): bool => $row->voided_at === null)->sortBy([['received_on', 'asc'], ['id', 'asc']])->values();
         $holding = $releases->filter(fn (FeeDepositRelease $row): bool => in_array($row->status, DepositReleaseStatus::holding(), true))
             ->sortBy([['requested_on', 'asc'], ['id', 'asc']])->values();
-        $parts = array_map(fn (FeeDepositRelease $row): array => [$row, $row->refund_amount->plus($row->damages_amount)->plus($row->fees_amount)], $holding->all());
+        $parts = array_map(fn (FeeDepositRelease $row): array => [$row, $row->total()], $holding->all());
 
         $statuses = [];
         foreach ($standing as $deposit) {
