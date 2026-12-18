@@ -118,9 +118,21 @@ final readonly class ExpectedCharge
      */
     public static function offerStands(Money $amount, array $concessions, Money $discount): bool
     {
-        $left = $amount->minusAllowingNegative(Money::sum(array_map(fn (ExpectedConcession $written): Money => $written->amount, $concessions)));
+        $left = $amount->minusAllowingNegative(self::totalOf($concessions));
 
         return $discount->isPositive() && $left->compare($discount) > 0;
+    }
+
+    /** What the concessions written with the charge take off it, together. */
+    public function concessionTotal(): Money
+    {
+        return self::totalOf($this->concessions);
+    }
+
+    /** @param  list<ExpectedConcession>  $concessions */
+    private static function totalOf(array $concessions): Money
+    {
+        return Money::sum(array_map(fn (ExpectedConcession $written): Money => $written->amount, $concessions));
     }
 
     /** The last day to pay by to earn the offer: the issue day plus the days (R29); null with no offer. */

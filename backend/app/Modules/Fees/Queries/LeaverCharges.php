@@ -8,7 +8,6 @@ use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\Calculation\ExpectedCharge;
-use App\Modules\Fees\Calculation\ExpectedConcession;
 use App\Modules\Fees\Calculation\LeaverCancellation;
 use App\Modules\Fees\Calculation\LeaverSettlement;
 use App\Modules\Fees\ChargeSource;
@@ -17,11 +16,11 @@ use App\Modules\Fees\Jobs\GenerateDuesJob;
 use App\Modules\Fees\LeaverChargedThrough;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
+use App\Modules\Fees\Support\MonthLabels;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Platform\Money\Money;
-use App\Platform\Settings\Settings;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -82,13 +81,7 @@ final class LeaverCharges
      */
     public static function chargedThrough(Enrolment $enrolment, bool $lock = false): ?CarbonImmutable
     {
-        if ($enrolment->left_on === null) {
-            return null;
-        }
-        $rule = self::rule();
-
-        return LeaverSettlement::chargedThrough(CarbonImmutable::parse($enrolment->left_on->toDateString()), $rule,
-            $rule === LeaverChargedThrough::HalfYear ? self::halfYears($enrolment->academic_year_id, $lock) : []);
+        return LeaverSettlement::chargedThroughOf($enrolment->left_on, self::rule(), fn (): array => self::halfYears($enrolment->academic_year_id, $lock));
     }
 
     /**
@@ -119,9 +112,9 @@ final class LeaverCharges
         $inputs = DuesInputs::forMany($leavers, $context);
         $still = [];
         foreach ($leavers as $enrolment) {
-            $through = LeaverSettlement::chargedThrough(CarbonImmutable::parse((string) $enrolment->left_on?->toDateString()), $context->leaverRule(),
-                LeaverSettlement::halfYears($context->calendar($enrolment->academic_year_id)));
-            $amount = Money::sum(array_map(fn (ExpectedCharge $charge): Money => $charge->amount->minus(Money::sum(array_map(fn (ExpectedConcession $c): Money => $c->amount, $charge->concessions))),
+            $through = LeaverSettlement::chargedThroughOf($enrolment->left_on, $context->leaverRule(), fn (): array => LeaverSettlement::halfYears($context->calendar($enrolment->academic_year_id)))
+                ?? throw new LogicException('A leaver read whereNotNull(left_on) has a leaving day.');
+            $amount = Money::sum(array_map(fn (ExpectedCharge $charge): Money => $charge->amount->minus($charge->concessionTotal()),
                 ($inputs[$enrolment->id] ?? null)?->charges($through) ?? []));
             if ($amount->isPositive()) {
                 $before = $still[$enrolment->student_id] ?? null;
@@ -142,13 +135,13 @@ final class LeaverCharges
     {
         $one = $still[$studentId] ?? null;
 
-        return $one === null ? null : (string) __('fees.deposit.still_to_bill', ['month' => $one['through']->translatedFormat('F Y'), 'amount' => $one['amount']->format()]);
+        return $one === null ? null : (string) __('fees.deposit.still_to_bill', ['month' => MonthLabels::month($one['through']), 'amount' => $one['amount']->format()]);
     }
 
     /** The school's leaver rule, `fees.leaver.charged_through` (pilot plan F3.1). */
     public static function rule(): LeaverChargedThrough
     {
-        return LeaverChargedThrough::from(app(Settings::class)->string(LeaverChargedThrough::SETTING));
+        return LeaverChargedThrough::current();
     }
 
     /**
@@ -178,13 +171,13 @@ final class LeaverCharges
             ->orderBy('covers_from')->orderBy('id');
     }
 
-    /** @return list<LeaverCancellation> */
-    public static function plan(Enrolment $enrolment): array
+    /** @return list<LeaverCancellation> what a settlement of $enrolment would write, charged through $through (chargedThrough() when not given) */
+    public static function plan(Enrolment $enrolment, ?CarbonImmutable $through = null): array
     {
         if ($enrolment->left_on === null) {
             return [];
         }
-        $through = self::chargedThrough($enrolment) ?? throw new LogicException('A leaving day gives a charged-through day.');
+        $through ??= self::chargedThrough($enrolment) ?? throw new LogicException('A leaving day gives a charged-through day.');
         $facts = [];
         foreach (self::toSettle($enrolment, $through)->get() as $charge) {
             $facts[$charge->id] = ChargeFactsReader::facts($charge);
@@ -376,7 +369,7 @@ final class LeaverCharges
             /** @var object{enrolment_id: string, left_on: string, leaving_from: string} $row */
             $from = CarbonImmutable::parse($row->leaving_from);
             $known = $decided[$row->enrolment_id][$row->left_on] ?? null;
-            $decided[$row->enrolment_id][$row->left_on] = $known !== null && $known->lessThan($from) ? $known : $from;
+            $decided[$row->enrolment_id][$row->left_on] = $known === null ? $from : $known->min($from);
         }
 
         return $decided;

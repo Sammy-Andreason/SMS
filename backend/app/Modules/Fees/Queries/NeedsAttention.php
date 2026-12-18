@@ -89,9 +89,16 @@ final class NeedsAttention
                 ->whereRaw("fee_charges.covers_to >= date_trunc('month', enrolments.left_on) + interval '1 month'")))
             ->with('enrolment')->orderBy('id')->get();
 
+        // The leaver rule once, and each year's half-years once, only under the half-year rule.
+        $rule = LeaverCharges::rule();
+        $halfYears = [];
         $ids = [];
         foreach ($candidates as $fe) {
-            if (LeaverCharges::plan($fe->enrolment) !== []) {
+            $year = $fe->enrolment->academic_year_id;
+            $through = LeaverSettlement::chargedThroughOf($fe->enrolment->left_on, $rule, function () use (&$halfYears, $year): array {
+                return $halfYears[$year] ??= LeaverCharges::halfYears($year);
+            });
+            if (LeaverCharges::plan($fe->enrolment, $through) !== []) {
                 $ids[] = $fe->id;
             }
         }

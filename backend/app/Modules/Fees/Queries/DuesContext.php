@@ -116,7 +116,7 @@ final class DuesContext
     /** How far a leaver is charged (pilot plan F3.1), as read at the run's start. */
     public function leaverRule(): LeaverChargedThrough
     {
-        return $this->leaverRule ??= LeaverChargedThrough::from(app(Settings::class)->string(LeaverChargedThrough::SETTING));
+        return $this->leaverRule ??= LeaverChargedThrough::current();
     }
 
     public function defaultPlan(): FeePlan
