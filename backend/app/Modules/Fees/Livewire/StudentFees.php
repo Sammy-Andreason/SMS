@@ -641,7 +641,7 @@ class StudentFees extends Component
             // Payment proof from a parent waiting with the number typed (pilot browser test, Minor 17; the payment form's R174).
             'claimWaiting' => $this->depositing && $method !== null && DuplicateReference::claimWaiting($method, $this->depositRef),
             'deposits' => array_values($deposits->map(fn (FeeDeposit $row): array => [
-                'status' => ($statuses[$row->id] ?? null)['status'] ?? (string) __('fees.student.deposits.status.voided'),
+                'status' => $statuses[$row->id]['status'] ?? (string) __('fees.student.deposits.status.voided'),
                 'id' => $row->id,
                 'number' => $row->receipt_no,
                 'kind' => (string) __('fees.student.deposits.kind.'.$row->kind->value),
@@ -651,8 +651,9 @@ class StudentFees extends Component
                 'voided' => $row->voided_at !== null,
                 'printUrl' => $row->kind === DepositKind::Received ? route('fees.deposits.print', ['school' => $school, 'deposit' => $row]) : null,
                 // Only while none of this deposit is asked back or released, as its status says (browser fix review m2);
-                // VoidDeposit refuses on the pool (available below its amount), which a held deposit always passes.
-                'canVoid' => $row->voided_at === null && ($statuses[$row->id]['held'] ?? false) && $available->compare($row->amount) >= 0 && $void->allows($row),
+                // VoidDeposit refuses on the pool (available below its amount), which a held deposit always passes: the
+                // releases holding were all laid on older deposits.
+                'canVoid' => $row->voided_at === null && ($statuses[$row->id]['held'] ?? false) && $void->allows($row),
             ])->all()),
             'releases' => array_values($releases->map(fn (FeeDepositRelease $row): array => [
                 'asked' => $row->requested_on->translatedFormat(Column::DATE_FORMAT),
@@ -661,7 +662,7 @@ class StudentFees extends Component
                 'fees' => $row->fees_amount->format(),
                 'status' => (string) __('fees.student.deposits.release_status.'.$row->status->value),
                 // The principal's reason beside a rejected one (browser test, Minor 12): the reject dialog says the accountant sees it.
-                'rejectedBecause' => $row->status === DepositReleaseStatus::Rejected && $row->decision_reason !== null ? $row->decision_reason : null,
+                'rejectedBecause' => $row->status === DepositReleaseStatus::Rejected ? $row->decision_reason : null,
                 'number' => $row->refund_no ?? '',
                 'reason' => $row->reason,
             ])->all()),
