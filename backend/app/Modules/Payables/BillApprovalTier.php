@@ -29,6 +29,16 @@ enum BillApprovalTier: string
     }
 
     /**
+     * The words of $key for a bill of this tier (pilot browser test, Major 4): `$key` names the principal, the standard
+     * tier's approver; a high bill's are `$key` plus `_high`, naming a director. The one place a bill's page, its flash
+     * and its status line choose whom to name.
+     */
+    public function wordsKey(string $key): string
+    {
+        return $this === self::High ? $key.'_high' : $key;
+    }
+
+    /**
      * Every tier's deciding permission, in tier order: whoever holds one of them decides some bill.
      *
      * @return list<string>

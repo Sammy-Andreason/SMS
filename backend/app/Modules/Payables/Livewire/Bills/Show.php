@@ -63,7 +63,7 @@ class Show extends Component
         $this->openFileInTab($photo);
     }
 
-    /** Submits a draft (approved at once at or below the limit, else sent to the principal). */
+    /** Submits a draft (approved at once at or below the limit, else sent to whoever decides its tier). */
     public function submit(): void
     {
         $this->requirePermission(PayablesPermission::BILL_MANAGE);
@@ -71,7 +71,7 @@ class Show extends Component
 
         $submitted = $this->handleFieldErrors(fn (): Bill => app(SubmitBill::class)->handle($bill));
         if ($submitted !== null) {
-            $this->finishSave(__($submitted->status->submittedMessageKey()), 'payables.bills.show', ['bill' => $bill->id]);
+            $this->finishSave(__($submitted->status->submittedMessageKey($submitted->approval_tier)), 'payables.bills.show', ['bill' => $bill->id]);
         }
     }
 

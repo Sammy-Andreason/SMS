@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Payables\Actions\ApproveBill;
 use App\Modules\Payables\Actions\RecordOpeningBill;
+use App\Modules\Payables\Actions\RejectBill;
 use App\Modules\Payables\Actions\SubmitBill;
 use App\Modules\Payables\Approvals\HighBillsQueue;
 use App\Modules\Payables\BillApprovalTier;
@@ -337,4 +338,33 @@ it('says on a high opening bill\'s page that a director confirms it, and refuses
         Livewire::test(BillApprovalsScreen::class, ['tier' => 'high'])->call('runRowAction', $key, $opening->id, 'Not for the accountant')->assertForbidden();
     }
     expect($opening->fresh()?->confirmed_at)->toBeNull();
+});
+
+it('names the tier that decides a bill on its page: sent to a director, and rejected by a director, above the principal\'s limit (pilot browser test, Major 4)', function (): void {
+    [$school, $accountant, $druk] = hbBooks();
+
+    // Submitted from its page: the flash names who it went to.
+    ActsInSchool::signedIn($school, $accountant);
+    $high = Bills::draft($druk, [Bills::line('5120', 55_000)], number: 'INV-H', description: 'Library books');
+    $standard = Bills::draft($druk, [Bills::line('5120', 32_000)], number: 'INV-S', description: 'Roof repairs');
+    Livewire::test(BillShow::class, ['bill' => $high])->call('submit');
+    expect(session('status'))->toBe(__('payables.bills.submitted_high'))
+        ->and(__('payables.bills.submitted_high'))->toBe('The bill is sent to a director for approval.');
+    Livewire::test(BillShow::class, ['bill' => $standard])->call('submit');
+    expect(session('status'))->toBe(__('payables.bills.submitted'));
+
+    // Rejected by the director: "Rejected by a director", never "the principal".
+    ActsInSchool::signedIn($school, hbDirector($school));
+    app(RejectBill::class)->handle($high->refresh(), 'Not budgeted');
+    ActsInSchool::signedIn($school, $accountant);
+    session()->forget('status'); // the standard bill's submit flash, above, is not this page's
+    Livewire::test(BillShow::class, ['bill' => $high->refresh()])->assertSee(__('payables.bill.state.rejected_high'))
+        ->assertDontSee(__('payables.bill.state.rejected'))->assertDontSee('the principal');
+    expect(__('payables.bill.state.rejected_high'))->toStartWith('Rejected by a director.');
+
+    // The principal's rejection keeps its words.
+    Bills::principal($school);
+    app(RejectBill::class)->handle($standard->refresh(), 'Too dear');
+    ActsInSchool::signedIn($school, $accountant);
+    Livewire::test(BillShow::class, ['bill' => $standard->refresh()])->assertSee(__('payables.bill.state.rejected'));
 });

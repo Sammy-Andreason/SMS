@@ -14,7 +14,7 @@
             <p class="ui-note m-0" role="status">{{ __('payables.bill.state.draft') }}</p>
         @elseif ($status === \App\Modules\Payables\BillStatus::Submitted)
             {{-- Above the principal's limit it waits for a director (pilot plan B1.3). --}}
-            <p class="ui-note ui-note-warn m-0" role="status">{{ $bill->approval_tier === \App\Modules\Payables\BillApprovalTier::High ? __('payables.bill.status.waiting_high') : __('payables.bill.state.submitted') }}</p>
+            <p class="ui-note ui-note-warn m-0" role="status">{{ __($bill->approval_tier->wordsKey('payables.bill.state.submitted')) }}</p>
         @elseif ($status === \App\Modules\Payables\BillStatus::Approved)
             <p class="ui-note ui-note-good m-0" role="status">
                 @if ($journal !== null && $journalUrl !== null)
@@ -25,7 +25,7 @@
             </p>
         @elseif ($status === \App\Modules\Payables\BillStatus::Rejected)
             <div class="ui-note ui-note-bad m-0" role="status">
-                <p class="m-0">{{ __('payables.bill.state.rejected') }}</p>
+                <p class="m-0">{{ __($bill->approval_tier->wordsKey('payables.bill.state.rejected')) }}</p>
                 <p class="m-0">{{ __('payables.bill.state.rejected_reason', ['reason' => $bill->decision_reason ?? '']) }}</p>
             </div>
         @else

@@ -162,7 +162,7 @@ class Form extends Component
             $submitted = $bill === null ? null : $this->handleFieldErrors(fn (): Bill => app(SubmitBill::class)->handle($bill), fields: self::FIELDS);
         }
         if ($submitted !== null) {
-            $this->finishSave(__($submitted->status->submittedMessageKey()), 'payables.bills.show', ['bill' => $submitted->id]);
+            $this->finishSave(__($submitted->status->submittedMessageKey($submitted->approval_tier)), 'payables.bills.show', ['bill' => $submitted->id]);
         }
     }
 
