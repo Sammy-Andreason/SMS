@@ -7,7 +7,6 @@ namespace App\Modules\Fees\Queries;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentLine;
-use App\Modules\Fees\PaymentMethod;
 use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
 use App\Modules\School\Models\AcademicYear;
@@ -117,7 +116,7 @@ final class ChildFees
     public static function paymentLines(Student $student): Builder
     {
         return FeePaymentLine::query()->where('fee_payment_lines.student_id', $student->id)
-            ->whereHas('payment', fn (Builder $payment) => $payment->whereNotIn('method', PaymentMethod::notReceived()))
+            ->whereIn('fee_payment_lines.fee_payment_id', FeeCollections::received()->select('fee_payments.id'))
             ->with('payment.lines');
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Queries;
 
+use App\Modules\Fees\Calculation\Allocator;
 use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\Calculation\Input\PlanDiscountFacts;
 use App\Modules\Fees\Calculation\OpenCharge;
@@ -40,7 +41,7 @@ final class PlanDiscountOffers
     {
         $today = CalendarDay::of($today);
         $open = Outstanding::openCharges([$studentId])[$studentId] ?? [];
-        usort($open, fn (OpenCharge $a, OpenCharge $b): int => [$a->dueOn->toDateString(), $a->headPosition, $a->chargeId] <=> [$b->dueOn->toDateString(), $b->headPosition, $b->chargeId]);
+        $open = Allocator::inOrder($open);
         $rates = FeeCharge::query()->whereKey(array_map(fn (OpenCharge $charge): string => $charge->chargeId, $open))->whereNotNull('plan_discount_rate')->get(['id', 'plan_discount_rate'])->keyBy('id');
 
         // Each group's last position in the Allocator's order, and what its own charges may still take.
@@ -74,10 +75,10 @@ final class PlanDiscountOffers
 
     /**
      * The live offers on the charges of $studentIds (null: every student) still owed, by charge id, in the charges'
-     * id order: whose student and enrolment, the discount, and its last day.
+     * id order: whose student and enrolment, the enrolment's class (byClass()), the discount, and its last day.
      *
      * @param  list<string>|null  $studentIds
-     * @return array<string, array{studentId: string, enrolmentId: string, description: string, offer: Money, by: CarbonImmutable}>
+     * @return array<string, array{studentId: string, enrolmentId: string, classId: string, description: string, offer: Money, by: CarbonImmutable}>
      */
     public static function live(?array $studentIds, CarbonImmutable $today): array
     {
@@ -86,7 +87,8 @@ final class PlanDiscountOffers
         }
         $charges = FeeCharge::query()->whereNotNull('plan_discount_amount')->where('plan_discount_by', '>=', CalendarDay::of($today)->toDateString())
             ->when($studentIds !== null, fn ($query) => $query->whereIn('student_id', $studentIds ?? []))
-            ->orderBy('id')->get(['id', 'enrolment_id']);
+            ->select(['id', 'enrolment_id'])->addSelect(['class_id' => Enrolment::query()->select('class_id')->whereColumn('enrolments.id', 'fee_charges.enrolment_id')])
+            ->orderBy('id')->get();
         if ($charges->isEmpty()) {
             return [];
         }
@@ -98,7 +100,7 @@ final class PlanDiscountOffers
             if (! $fact instanceof PlanDiscountFacts || ! $fact->live() || $fact->offer === null || $fact->offerBy === null || ! $fact->owed()->isPositive()) {
                 continue;
             }
-            $live[$charge->id] = ['studentId' => $fact->studentId, 'enrolmentId' => $charge->enrolment_id, 'description' => $fact->description, 'offer' => $fact->offer, 'by' => $fact->offerBy];
+            $live[$charge->id] = ['studentId' => $fact->studentId, 'enrolmentId' => $charge->enrolment_id, 'classId' => is_string($class = $charge->getAttribute('class_id')) ? $class : '', 'description' => $fact->description, 'offer' => $fact->offer, 'by' => $fact->offerBy];
         }
 
         return $live;
@@ -122,10 +124,7 @@ final class PlanDiscountOffers
      */
     public static function byClass(CarbonImmutable $today): array
     {
-        $live = self::live(null, $today);
-        $classes = Enrolment::query()->whereKey(array_values(array_unique(array_column($live, 'enrolmentId'))))->get(['id', 'class_id'])->keyBy('id');
-
-        return self::lines($live, fn (array $offer): string => $classes->get($offer['enrolmentId'])->class_id ?? '');
+        return self::lines(self::live(null, $today), fn (array $offer): string => $offer['classId']);
     }
 
     /**
@@ -148,6 +147,16 @@ final class PlanDiscountOffers
     }
 
     /**
+     * text() of the live offer on $chargeId among $live (live()'s answer), or null when it has none.
+     *
+     * @param  array<string, array{offer: Money, by: CarbonImmutable}>  $live
+     */
+    public static function textFor(array $live, string $chargeId): ?string
+    {
+        return isset($live[$chargeId]) ? self::text($live[$chargeId]['offer'], $live[$chargeId]['by']) : null;
+    }
+
+    /**
      * "Pay Nu. 1,42,500.00 by 31 Mar 2026 to get the 5% discount." (`fees.discount.hint`): one of forStudent()'s.
      *
      * @param  array{pay: Money, by: CarbonImmutable, percent: string}  $offer
@@ -166,8 +175,8 @@ final class PlanDiscountOffers
     /**
      * $live grouped by $key, each group's offers summed by last day, earliest first, worded and joined.
      *
-     * @param  array<string, array{studentId: string, enrolmentId: string, description: string, offer: Money, by: CarbonImmutable}>  $live
-     * @param  callable(array{studentId: string, enrolmentId: string, description: string, offer: Money, by: CarbonImmutable}): string  $key
+     * @param  array<string, array{studentId: string, enrolmentId: string, classId: string, description: string, offer: Money, by: CarbonImmutable}>  $live
+     * @param  callable(array{studentId: string, enrolmentId: string, classId: string, description: string, offer: Money, by: CarbonImmutable}): string  $key
      * @return array<string, string>
      */
     private static function lines(array $live, callable $key): array

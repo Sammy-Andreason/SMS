@@ -205,6 +205,9 @@ class Record extends Component
     /** @var array{string, list<Student>}|null this request's search results, with the search */
     private ?array $foundMemo = null;
 
+    /** @var array{string, array<string, list<OpenCharge>>}|null this request's open charges, with the students they are of (nothing is written between a hook and the render) */
+    private ?array $openMemo = null;
+
     public function mount(): void
     {
         $this->requirePermission(FeesPermission::PAYMENT_RECORD);
@@ -640,7 +643,7 @@ class Record extends Component
     private function recompute(bool $fromDues): void
     {
         $ids = $this->studentIds();
-        $open = Outstanding::openCharges($ids);
+        $open = $this->openCharges($ids);
         $totals = Outstanding::totals($open, $this->receivedDay());
         $owed = [];
         foreach ($ids as $id) {
@@ -753,6 +756,22 @@ class Record extends Component
     }
 
     /**
+     * Outstanding::openCharges() of $ids, read once a request for the same students (recompute() and the render).
+     *
+     * @param  list<string>  $ids
+     * @return array<string, list<OpenCharge>>
+     */
+    private function openCharges(array $ids): array
+    {
+        $key = implode(',', $ids);
+        if ($this->openMemo === null || $this->openMemo[0] !== $key) {
+            $this->openMemo = [$key, Outstanding::openCharges($ids)];
+        }
+
+        return $this->openMemo[1];
+    }
+
+    /**
      * The students on the form with their open charges, each with what it owes and its allocation field, and what the
      * student already holds in advance and may use (null: nothing; review I1, so the clerk sees it before taking more).
      *
@@ -764,7 +783,7 @@ class Record extends Component
         if ($ids === []) {
             return [];
         }
-        $open = Outstanding::openCharges($ids);
+        $open = $this->openCharges($ids);
         $day = $this->receivedDay();
         $totals = Outstanding::totals($open, $day);
         $held = Outstanding::usableAdvance($ids);

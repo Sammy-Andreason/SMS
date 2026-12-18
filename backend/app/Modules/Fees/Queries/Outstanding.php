@@ -123,12 +123,14 @@ final class Outstanding
      * what is owed now. With $issuedBy, only the charges issued on or before that day (advance applied as of a day
      * settles nothing the books do not yet hold). A charge whose plan discount offer is live (pilot plan F2.2) carries
      * the offer, its amount, its concessions in force and the in-time money on it (planDiscountFacts()), so the
-     * Allocator caps money received in time at its net price (OpenCharge::openFor()).
+     * Allocator caps money received in time at its net price (OpenCharge::openFor()). With $withOffers false (a caller
+     * that reads only whether anything is open, or the outstanding amounts) the offers are not read and every charge
+     * carries none.
      *
      * @param  list<string>  $studentIds
      * @return array<string, list<OpenCharge>>
      */
-    public static function openCharges(array $studentIds, ?CarbonImmutable $issuedBy = null): array
+    public static function openCharges(array $studentIds, ?CarbonImmutable $issuedBy = null, bool $withOffers = true): array
     {
         $rows = DB::query()->fromSub(
             self::owed($studentIds)->whereIn('fee_charges.student_id', $studentIds)->join('fee_heads', 'fee_heads.id', '=', 'fee_charges.fee_head_id')
@@ -138,7 +140,7 @@ final class Outstanding
         )->where('owed', '>', 0)->orderBy('id')->get();
 
         $offered = [];
-        foreach ($rows as $row) {
+        foreach ($withOffers ? $rows : [] as $row) {
             /** @var object{id: string, plan_discount_amount: int|string|null} $row */
             if ($row->plan_discount_amount !== null) {
                 $offered[] = $row->id;
@@ -326,9 +328,8 @@ final class Outstanding
         if ($studentIds === []) {
             return [];
         }
-        $held ??= self::nonZero(self::advanceLines(null, RefundStatus::holding())->whereIn('fee_payment_lines.student_id', $studentIds)
-            ->where('fee_payments.entry_date', '<=', $on->toDateString())->whereRaw(self::HELD.' > 0')
-            ->selectRaw('fee_payment_lines.student_id, sum('.self::HELD.')::bigint as amount')->groupBy('fee_payment_lines.student_id')->toBase()->get());
+        $held ??= self::nonZero(self::advanceByStudent(RefundStatus::holding())->whereIn('fee_payment_lines.student_id', $studentIds)
+            ->where('fee_payments.entry_date', '<=', $on->toDateString())->whereRaw(self::HELD.' > 0')->toBase()->get());
         $owed = [];
         foreach (self::totals(self::openCharges($studentIds, $on), $on) as $studentId => $open) {
             $advance = $held[$studentId] ?? Money::zero();

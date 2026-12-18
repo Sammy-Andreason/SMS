@@ -15,6 +15,7 @@ use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\RefundStatus;
 use App\Platform\Authorization\AccessContext;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 
 /**
  * What waits for a fee decision (plan N5, design 6.3), a plain read for the Fees approvals screen: the documents the
@@ -32,15 +33,7 @@ final class FeeApprovals
      */
     public static function concessions(): Builder
     {
-        $query = FeeConcession::query()->where('fee_concessions.status', ConcessionStatus::Submitted);
-        $access = AccessContext::current();
-        $permission = (new FeeConcession)->approvalRule()->permission;
-
-        if ($access === null || ! AccessContext::currentCan($permission)) {
-            return $query->whereKey([]);
-        }
-
-        return $query->where('fee_concessions.submitted_by_user_id', '!=', $access->userId);
+        return self::waiting(FeeConcession::query()->where('fee_concessions.status', ConcessionStatus::Submitted), (new FeeConcession)->approvalRule()->permission, 'fee_concessions');
     }
 
     /**
@@ -74,14 +67,7 @@ final class FeeApprovals
      */
     public static function refunds(): Builder
     {
-        $query = FeeRefund::query()->where('fee_refunds.status', RefundStatus::Submitted);
-        $access = AccessContext::current();
-
-        if ($access === null || ! AccessContext::currentCan((new FeeRefund)->approvalRule()->permission)) {
-            return $query->whereKey([]);
-        }
-
-        return $query->where('fee_refunds.submitted_by_user_id', '!=', $access->userId);
+        return self::waiting(FeeRefund::query()->where('fee_refunds.status', RefundStatus::Submitted), (new FeeRefund)->approvalRule()->permission, 'fee_refunds');
     }
 
     /**
@@ -92,13 +78,25 @@ final class FeeApprovals
      */
     public static function depositReleases(): Builder
     {
-        $query = FeeDepositRelease::query()->where('fee_deposit_releases.status', DepositReleaseStatus::Requested);
-        $access = AccessContext::current();
+        return self::waiting(FeeDepositRelease::query()->where('fee_deposit_releases.status', DepositReleaseStatus::Requested), (new FeeDepositRelease)->approvalRule()->permission, 'fee_deposit_releases');
+    }
 
-        if ($access === null || ! AccessContext::currentCan((new FeeDepositRelease)->approvalRule()->permission)) {
+    /**
+     * $query (a document's waiting rows, in $table) as the current user may decide them: none without $permission,
+     * never their own.
+     *
+     * @template TModel of Model
+     *
+     * @param  Builder<TModel>  $query
+     * @return Builder<TModel>
+     */
+    private static function waiting(Builder $query, string $permission, string $table): Builder
+    {
+        $access = AccessContext::current();
+        if ($access === null || ! AccessContext::currentCan($permission)) {
             return $query->whereKey([]);
         }
 
-        return $query->where('fee_deposit_releases.submitted_by_user_id', '!=', $access->userId);
+        return $query->where("{$table}.submitted_by_user_id", '!=', $access->userId);
     }
 }

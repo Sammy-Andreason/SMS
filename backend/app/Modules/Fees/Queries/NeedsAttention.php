@@ -257,7 +257,7 @@ final class NeedsAttention
     public static function advance(): array
     {
         $holding = Outstanding::advancePerStudent();
-        $open = $holding === [] ? [] : Outstanding::openCharges(array_map(strval(...), array_keys($holding)), app(SchoolClock::class)->today());
+        $open = $holding === [] ? [] : Outstanding::openCharges(array_map(strval(...), array_keys($holding)), app(SchoolClock::class)->today(), withOffers: false);
         $advance = [];
         foreach ($holding as $studentId => $held) {
             if (($open[(string) $studentId] ?? []) !== []) {

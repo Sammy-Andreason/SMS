@@ -68,10 +68,24 @@ final class Allocator
         return $applied;
     }
 
+    /**
+     * $open in the order money is placed on it by default: by due day, then the head's position, then the charge
+     * (older dues first). PlanDiscountOffers reads offers in the same order.
+     *
+     * @param  list<OpenCharge>  $open
+     * @return list<OpenCharge>
+     */
+    public static function inOrder(array $open): array
+    {
+        usort($open, fn (OpenCharge $a, OpenCharge $b): int => [$a->dueOn->toDateString(), $a->headPosition, $a->chargeId] <=> [$b->dueOn->toDateString(), $b->headPosition, $b->chargeId]);
+
+        return $open;
+    }
+
     /** @param  list<OpenCharge>  $open */
     private static function byDefault(Money $amount, array $open, CarbonImmutable $receivedOn): AllocationResult
     {
-        usort($open, fn (OpenCharge $a, OpenCharge $b): int => [$a->dueOn->toDateString(), $a->headPosition, $a->chargeId] <=> [$b->dueOn->toDateString(), $b->headPosition, $b->chargeId]);
+        $open = self::inOrder($open);
 
         $allocations = [];
         $left = $amount;

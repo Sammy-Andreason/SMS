@@ -173,7 +173,7 @@ final readonly class SaveScheduleDraft
             $term = $terms[$plan->value] ?? null;
             $days = array_key_exists($plan->value, $payBy) ? $payBy[$plan->value] : $term?->pay_by_days;
             $rate = DiscountRate::normalise($rates[$plan->value] ?? $term->discount_rate ?? '0');
-            if ($days !== null && $rate === DiscountRate::normalise('0')) {
+            if ($days !== null && DiscountRate::isNone($rate)) {
                 throw new FieldError("plan_pay_by.{$plan->value}", 'fees.schedule.pay_by_needs_rate');
             }
         }

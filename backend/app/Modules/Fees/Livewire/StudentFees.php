@@ -556,7 +556,7 @@ class StudentFees extends Component
         $overdue = Money::sum(array_map(fn (array $row): Money => $row['overdue'], $charges));
         // Only for whoever may apply it (simplify #14): the advance free to use today, and whether a charge is owed.
         $held = $this->may(FeesPermission::CHARGE_ADJUST) ? Money::sum(array_map(fn (HeldAdvance $line): Money => $line->held, Outstanding::heldAdvance($student->id, $today))) : Money::zero();
-        $canApplyAdvance = $held->isPositive() && (Outstanding::openCharges([$student->id], $today)[$student->id] ?? []) !== [];
+        $canApplyAdvance = $held->isPositive() && (Outstanding::openCharges([$student->id], $today, withOffers: false)[$student->id] ?? []) !== [];
         // The books' figure is the headline (review I3, carry 1): what the student may use plus what refunds asked for
         // or approved still hold; what is free to use beside it when they differ.
         $books = $payments['advance']->plus($payments['asked']);
@@ -703,7 +703,7 @@ class StudentFees extends Component
                 'due' => $charge->due_on->translatedFormat(Column::DATE_FORMAT),
                 'amount' => $charge->amount->format(),
                 'owed' => $outstanding->format(),
-                'offer' => isset($offers[$charge->id]) ? PlanDiscountOffers::text($offers[$charge->id]['offer'], $offers[$charge->id]['by']) : null,
+                'offer' => PlanDiscountOffers::textFor($offers, $charge->id),
             ];
             $byEnrolment[$charge->enrolment_id]['owed'] = ($byEnrolment[$charge->enrolment_id]['owed'] ?? Money::zero())->plus($outstanding);
             $byEnrolment[$charge->enrolment_id]['overdue'] = ($byEnrolment[$charge->enrolment_id]['overdue'] ?? Money::zero())->plus($status === ChargeState::Overdue ? $outstanding : Money::zero());

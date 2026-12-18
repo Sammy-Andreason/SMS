@@ -228,7 +228,7 @@ final class ExpectedCharges
         foreach (MonthRange::runs($chargeable, $alike) as $run) {
             $price = $priced[$run->first->toDateString()];
             $rate = $prices->discountRate($instalment->plan, $run->first);
-            $payBy = DiscountRate::normalise($rate) === DiscountRate::normalise('0') ? null : $prices->payByDays($instalment->plan, $run->first);
+            $payBy = DiscountRate::isNone($rate) ? null : $prices->payByDays($instalment->plan, $run->first);
             $amount = InstalmentAmount::of($price->amount, $run->months, $rate, $rounding);
             // Nothing after rounding, no charge, the discount to earn or not (F2.1 review F2).
             if (! $amount->isPositive()) {

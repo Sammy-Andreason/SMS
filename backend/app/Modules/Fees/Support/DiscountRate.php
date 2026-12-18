@@ -65,4 +65,10 @@ final class DiscountRate
     {
         return is_numeric($rate) ? bcadd($rate, '0', self::PLACES) : $rate;
     }
+
+    /** Whether $rate is no discount at all (0, however it is written). */
+    public static function isNone(string $rate): bool
+    {
+        return self::normalise($rate) === self::normalise('0');
+    }
 }

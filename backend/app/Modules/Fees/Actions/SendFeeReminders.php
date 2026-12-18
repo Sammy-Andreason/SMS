@@ -277,9 +277,12 @@ final readonly class SendFeeReminders
     private function notifyByApp(array $guardians, ReminderDue $one, string $firstName, CarbonImmutable $today): ReminderOutcome
     {
         $outcome = ReminderOutcome::Failed;
+        // The notice is the same for every guardian, so its offer is read once (made inside the try, as before).
+        $notice = null;
         foreach ($guardians as $guardian) {
             try {
-                $this->notifier->notify(self::APP_TYPE, new Recipient(SubjectKind::Guardian->value, $guardian->id, null, $guardian->email), $this->notice($one, $firstName, $today));
+                $notice ??= $this->notice($one, $firstName, $today);
+                $this->notifier->notify(self::APP_TYPE, new Recipient(SubjectKind::Guardian->value, $guardian->id, null, $guardian->email), $notice);
                 $outcome = ReminderOutcome::Notified;
             } catch (Throwable $e) {
                 report(ScrubbedFailure::of("Fee reminder notice for student [{$one->studentId}]", $e));

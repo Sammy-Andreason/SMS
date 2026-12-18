@@ -11,6 +11,7 @@ use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\PaymentMethod;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\SchoolClock;
+use App\Platform\Ui\Table\Column;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
@@ -121,7 +122,7 @@ final class ClaimJournal
 
         return $deposit === null ? null : new FieldError('bank_ref', 'fees.claim.journal_on_deposit', [
             'receipt' => $deposit->receipt_no,
-            'date' => $deposit->received_on->format('j M Y'),
+            'date' => $deposit->received_on->translatedFormat(Column::DATE_FORMAT),
         ]);
     }
 
