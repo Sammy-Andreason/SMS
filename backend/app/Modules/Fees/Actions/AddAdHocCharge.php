@@ -254,12 +254,11 @@ final readonly class AddAdHocCharge
         try {
             $this->ensure->handle($enrolment);
         } catch (FieldError $refused) {
-            throw match ($refused->messageKey) {
+            throw EnsureFeeEnrolment::refusedAs($refused, [
                 'fees.calendar.missing' => new FieldError('enrolment_id', 'fees.adhoc.no_fee_calendar'),
                 'fees.start.not_started' => new FieldError('enrolment_id', 'fees.adhoc.fees_not_started'),
                 'fees.enrolment.void' => new FieldError('enrolment_id', 'fees.adhoc.enrolment_void'),
-                default => $refused,
-            };
+            ], 'enrolment_id');
         }
     }
 }

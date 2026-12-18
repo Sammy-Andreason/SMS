@@ -272,10 +272,7 @@ final readonly class RecordPayment
                     'fees.start.not_started' => new FieldError($field, 'fees.payment.fees_not_started'),
                     // Voided while this waited for its share lock: no enrolment to take fees for now.
                     'fees.enrolment.void' => new FieldError($field, 'fees.payment.student_not_enrolled'),
-                    // The default plan has no rows in the year's calendar (an ended year's opening arrears, R41): said
-                    // on the student's line, the form having no plan field (final review B, M10).
-                    'fees.enrolment.plan_not_in_calendar' => new FieldError($field, 'fees.enrolment.plan_not_in_calendar', $refused->replace),
-                ]);
+                ], $field);
             }
         }
     }

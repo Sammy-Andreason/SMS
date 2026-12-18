@@ -40,7 +40,7 @@ trait RecordsOpeningBalance
             'fees.calendar.missing' => new FieldError($field, 'fees.opening.no_fee_calendar'),
             'fees.start.not_started' => new FieldError('form', 'fees.opening.fees_not_started'),
             'fees.enrolment.void' => new FieldError($field, 'fees.opening.no_enrolment'),
-        ]);
+        ], $field);
     }
 
     private static function checkAmount(Money $amount): void

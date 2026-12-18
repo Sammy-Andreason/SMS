@@ -106,15 +106,18 @@ final readonly class EnsureFeeEnrolment
     }
 
     /**
-     * One of this Action's refusals said as its caller says it (simplify C15 #7): $as maps its message keys
-     * (`fees.calendar.missing`, `fees.start.not_started`, `fees.enrolment.void`) to the caller's own; any other is
-     * $refused as it is.
+     * One of this Action's refusals said as its caller says it (simplify C15 #7), the one map every caller uses: $as
+     * maps its message keys (`fees.calendar.missing`, `fees.start.not_started`, `fees.enrolment.void`) to the caller's
+     * own; a default plan the year cannot bill (`fees.enrolment.plan_not_in_calendar`, R41) not in $as is said in the
+     * same words on $field, the caller's student (or enrolment) field, since no form has a `plan` field for it; any
+     * other is $refused as it is.
      *
      * @param  array<string, FieldError>  $as
      */
-    public static function refusedAs(FieldError $refused, array $as): FieldError
+    public static function refusedAs(FieldError $refused, array $as, string $field): FieldError
     {
-        return $as[$refused->messageKey] ?? $refused;
+        return $as[$refused->messageKey]
+            ?? ($refused->messageKey === 'fees.enrolment.plan_not_in_calendar' ? new FieldError($field, $refused->messageKey, $refused->replace) : $refused);
     }
 
     private static function existing(Enrolment $enrolment): ?FeeEnrolment

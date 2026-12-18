@@ -2,8 +2,12 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Actions\AddAdHocCharge;
 use App\Modules\Fees\Actions\AddPlanToCalendar;
 use App\Modules\Fees\Actions\GenerateDues;
+use App\Modules\Fees\Actions\Input\RecordDepositInput;
+use App\Modules\Fees\Actions\RecordDeposit;
+use App\Modules\Fees\Actions\RecordOpeningArrears;
 use App\Modules\Fees\Actions\RecreateFeeCalendar;
 use App\Modules\Fees\Actions\SaveInstalment;
 use App\Modules\Fees\Actions\SetFeePlan;
@@ -13,6 +17,7 @@ use App\Modules\Fees\Livewire\Calendar;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
 use App\Modules\Fees\Models\FeePlanInstalment;
+use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\DuesContext;
 use App\Modules\Fees\Support\CalendarUse;
 use App\Modules\People\Models\Enrolment;
@@ -22,6 +27,7 @@ use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\Models\User;
+use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Settings\Settings;
@@ -30,6 +36,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeDues;
@@ -249,6 +256,25 @@ it('refuses making a fee enrolment on a default plan the year has no rows for', 
     FeeDues::generate($karma, '2026-11-15');
     expect(FeeEnrolmentPlan::query()->where('fee_enrolment_id', FeeEnrolment::query()->where('enrolment_id', $karma->id)->sole()->id)->sole()->plan)->toBe(FeePlan::Quarterly)
         ->and(count(array_filter(FeeDues::rows($karma), fn (array $row): bool => $row[0] === 'TUI')))->toBe(3);
+});
+
+it('says a default plan the year cannot bill on the student of the deposit, opening and ad hoc forms too, as the payment form does', function (): void {
+    ['section' => $section] = apcOldYear();
+    SchoolSetting::query()->create(['key' => 'fees.default_plan', 'value' => 'quarterly']);
+    app(Settings::class)->forget();
+    $karma = FeeEnrolments::enrol($section, 'Karma');
+    $message = 'fees.enrolment.plan_not_in_calendar: The 2026 fee calendar has no quarterly instalments. Add the plan on the Calendar screen first.';
+
+    // Each form's own student field (the ad hoc form picks an enrolment), never a form-level error.
+    expect(apcRefused(fn () => app(RecordDeposit::class)->handle(new RecordDepositInput((string) Str::uuid7(), $karma->student_id, Money::ngultrum(5_000), CarbonImmutable::parse('2026-11-15'), PaymentMethod::BankTransfer, FeePayments::account(), 'BT-APC-1'))))
+        ->toBe("student_id|{$message}")
+        ->and(apcRefused(fn () => app(RecordOpeningArrears::class)->handle($karma->student_id, null, Money::ngultrum(1_000), CarbonImmutable::parse('2026-02-10'), 'Owed in the old books')))
+        ->toBe("student_id|{$message}")
+        ->and(apcRefused(fn () => app(RecordOpeningArrears::class)->handle($karma->student_id, $karma->id, Money::ngultrum(1_000), CarbonImmutable::parse('2026-02-10'), 'Owed in the old books')))
+        ->toBe("enrolment_id|{$message}")
+        ->and(apcRefused(fn () => app(AddAdHocCharge::class)->handle($karma->student_id, $karma->id, FeeDues::head('TUI')->id, Money::ngultrum(1_000), CarbonImmutable::parse('2026-11-30'), 'Lost library book')))
+        ->toBe("enrolment_id|{$message}")
+        ->and(FeeEnrolment::query()->where('enrolment_id', $karma->id)->exists())->toBeFalse();
 });
 
 it('offers "Add the quarterly plan to this year" on the Calendar screen only for a plan with no rows, and only with fees.setup.manage', function (): void {

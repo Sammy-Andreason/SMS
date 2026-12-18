@@ -285,7 +285,7 @@ final readonly class RecordDeposit
                 'fees.calendar.missing' => new FieldError('student_id', 'fees.deposit.no_fee_calendar'),
                 'fees.start.not_started' => new FieldError('student_id', 'fees.deposit.fees_not_started'),
                 'fees.enrolment.void' => new FieldError('student_id', 'fees.deposit.student_not_enrolled'),
-            ]);
+            ], 'student_id');
         }
     }
 }

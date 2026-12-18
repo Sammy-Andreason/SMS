@@ -99,7 +99,7 @@ final readonly class SetPlanForMany
         } catch (FieldError $refused) {
             throw EnsureFeeEnrolment::refusedAs($refused, [
                 'fees.enrolment.plan_not_in_calendar' => new FieldError('plan', 'fees.setup.default_plan_not_in_calendar_for', [...$refused->replace, 'name' => $enrolment->student->fullName()]),
-            ]);
+            ], 'plan');
         }
     }
 }
