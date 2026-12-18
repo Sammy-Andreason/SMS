@@ -135,7 +135,7 @@ final class LeaverSettlement
         }
         // The later months cannot all go and still cover what is paid. A plan discount in force settles the rest
         // (F2.3 review I2): nothing is owed, so nothing is cancelled and the discount stays.
-        if (self::discounted($charge)->isPositive() && ! self::left($charge)->minusAllowingNegative(self::discounted($charge))->minusAllowingNegative($paid)->isPositive()) {
+        if (self::discounted($charge)->isPositive() && ! self::owedCountingDiscount($charge, $paid)->isPositive()) {
             return null;
         }
 
@@ -279,7 +279,7 @@ final class LeaverSettlement
         // Owed with a plan discount in force counted (F2.3 review I2): it settles the charge as money does, so a charge
         // paid less its discount owes nothing, and nothing is cancelled, asked or listed for it. Only when the months
         // can be cancelled whole (above) is the discount taken back with them (R31).
-        $owed = self::left($charge)->minusAllowingNegative(self::discounted($charge))->minusAllowingNegative($paid);
+        $owed = self::owedCountingDiscount($charge, $paid);
         if (! $owed->isPositive()) {
             return null;
         }
@@ -375,6 +375,15 @@ final class LeaverSettlement
         }
 
         return $left;
+    }
+
+    /**
+     * What is owed on the charge with a plan discount in force counted (F2.3 review I2): what is left less the discount
+     * less $paid. The one statement of "owes nothing once the discount is counted" for forCharge() and fitting().
+     */
+    private static function owedCountingDiscount(ChargeFacts $charge, Money $paid): Money
+    {
+        return self::left($charge)->minusAllowingNegative(self::discounted($charge))->minusAllowingNegative($paid);
     }
 
     /** A plan discount in force on the charge (pilot plan F2.2), or nothing. */

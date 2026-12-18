@@ -8,8 +8,9 @@ use App\Platform\Money\Money;
 
 /**
  * Whether a charge has earned its plan discount (pilot plan F2.2; spec 6.1; rulings R28, R32), pure: the one
- * statement of the rule, which OpenCharge::openFor() (what in-time money may still place on the charge) and
- * Actions\SettlePlanDiscount (whether the discount should be in force) both ask; neither restates a condition.
+ * statement of the rule and its arithmetic, which OpenCharge::openFor() (what in-time money may still place on the
+ * charge), Input\PlanDiscountFacts (the figures SettlePlanDiscount and PlanDiscountOffers read) and through them
+ * Actions\SettlePlanDiscount (whether the discount should be in force) all ask; none restates a condition.
  *
  * The net price is the charge's amount less its concessions in force less the offer. In-time money is what is
  * allocated in force on the charge from payments received on or before the offer's last day.
@@ -32,6 +33,16 @@ final class PlanDiscountRule
     }
 
     /**
+     * How far the charge's allocations in force plus its other adjustments in force plus the offer are past its amount
+     * (below nothing while they fit): the fourth condition of shouldBeInForce(), and what must go back to advance for
+     * the discount to fit.
+     */
+    public static function overAmount(Money $amount, Money $allocated, Money $otherAdjustments, Money $offer): Money
+    {
+        return $allocated->plus($otherAdjustments)->plus($offer)->minusAllowingNegative($amount);
+    }
+
+    /**
      * Whether the charge's plan discount should be in force (R32), the four conditions and nothing else: it has an
      * offer; nothing ended the offer ($ended: a cancellation or a write-off in force); the in-time money is at least the
      * net price; and its allocations in force ($allocated) plus its adjustments in force other than the discount itself
@@ -43,6 +54,6 @@ final class PlanDiscountRule
         return $offer !== null
             && ! $ended
             && $inTimePaid->compare(self::netPrice($amount, $concessions, $offer)) >= 0
-            && $allocated->plus($otherAdjustments)->plus($offer)->compare($amount) <= 0;
+            && ! self::overAmount($amount, $allocated, $otherAdjustments, $offer)->isPositive();
     }
 }

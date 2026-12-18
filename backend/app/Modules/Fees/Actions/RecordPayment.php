@@ -183,11 +183,11 @@ final readonly class RecordPayment
         $this->poster->post(PaymentRecorded::request($record->id, $payment->depositAccountId, $record->amount, $entryDate, (string) __('fees.payment.journal', ['receipt' => $receiptNo]), $allocations));
         // A plan discount earned by this money (pilot plan F2.2: P23 on the entry date, under the locks held here), on the
         // charges it placed money on and every charge of its students with an offer (F2.2 review I1).
-        $settled = SettlePlanDiscount::offeredTo(array_keys($allocations));
+        $placed = [];
         foreach ($allocations as $result) {
-            array_push($settled, ...array_column($result->allocations, 'chargeId'));
+            array_push($placed, ...array_column($result->allocations, 'chargeId'));
         }
-        $this->discounts->handle($settled, $entryDate, $userId);
+        $this->discounts->handleForStudents(array_keys($allocations), $placed, $entryDate, $userId);
         $this->audit->record(self::AUDIT, $record, after: [
             'receipt_no' => $receiptNo, 'amount' => $record->amount->chhetrum, 'method' => $payment->method->value, 'received_on' => $payment->receivedOn->toDateString(), 'entry_date' => $entryDate->toDateString(),
             'students' => count($payment->lines), 'advance' => Money::sum(array_map(fn (AllocationResult $result): Money => $result->advance, $allocations))->chhetrum,

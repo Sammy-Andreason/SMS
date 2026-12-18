@@ -110,7 +110,7 @@ final readonly class VoidDepositRelease
             $own[] = ['sourceType' => DepositKept::SOURCE_TYPE, 'sourceId' => $locked->id, 'event' => DepositKept::EVENT, 'reversalEvent' => self::KEPT_VOIDED];
         }
         if ($locked->fee_payment_id === null) {
-            $this->payments->reverseWithin($own, $reason);
+            $this->payments->reverseWithin($own, $reason, $userId);
 
             return;
         }

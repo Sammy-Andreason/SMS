@@ -11,6 +11,7 @@ use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\Posting\AdvanceApplied;
 use App\Modules\Fees\Posting\AllocationReleased;
 use App\Modules\Fees\Posting\PlanDiscountGiven;
@@ -20,6 +21,7 @@ use App\Platform\Audit\AuditWriter;
 use App\Platform\Database\Transactions;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use LogicException;
 
 /**
@@ -33,8 +35,8 @@ use LogicException;
  * that day; `fees.discount.taken_back` written. Nobody approves either (R48). So one call makes a charge right in
  * either direction. Returns how many it changed.
  *
- * Its callers: RecordPayment (after its P6) and ApplyAdvance (after its P8s) on the charges they placed money on and
- * every charge of their students with an offer (offeredTo(), F2.2 review I1); VoidPayment (its take-backs planned with
+ * Its callers: RecordPayment (after its P6) and ApplyAdvance (after its P8s) through handleForStudents(), on the
+ * charges they placed money on and every charge of their students with an offer (F2.2 review I1); VoidPayment (its take-backs planned with
  * its reversals, its gives on its last day) and ReleaseAllocation::handle() (today, after its P9), never the inner
  * ReleaseAllocation::release() a cancellation calls (the cancellation takes the discount back as a planned step,
  * CancelCharge, through takeBack()); ReissueCancelledMonths (today, after its re-issue: a re-issue that reverses a
@@ -65,14 +67,18 @@ final readonly class SettlePlanDiscount
         sort($chargeIds);
 
         $changed = 0;
-        foreach (Outstanding::planDiscountFacts($chargeIds) as $facts) {
+        $all = Outstanding::planDiscountFacts($chargeIds);
+        // The charges (each audit's subject) and their heads (a discount's concession account) read once, not per charge.
+        $charges = $all === [] ? [] : FeeCharge::query()->whereKey(array_keys($all))->get()->keyBy('id')->all();
+        $heads = $all === [] ? [] : FeeHead::query()->whereKey(array_values(array_unique(array_map(fn (PlanDiscountFacts $facts): string => $facts->headId, $all))))->get(['id', 'concession_account_id'])->keyBy('id')->all();
+        foreach ($all as $facts) {
             $due = $facts->shouldBeInForce();
             if ($facts->discounted && ! $due) {
                 $discount = self::inForce($facts->chargeId);
-                $this->takeBack($discount, $on->max($discount->effective_on), $userId ?? $discount->by_user_id);
+                $this->takeBack($discount, $on->max($discount->effective_on), $userId ?? $discount->by_user_id, $charges[$facts->chargeId] ?? null);
                 $changed++;
             } elseif (! $facts->discounted && $due && $facts->offer !== null) {
-                $this->give($facts, $facts->offer, $on, $userId ?? self::recorder($facts->chargeId));
+                $this->give($facts, $facts->offer, $on, $userId ?? self::recorder($facts->chargeId), $charges[$facts->chargeId] ?? null, $heads[$facts->headId] ?? null);
                 $changed++;
             }
         }
@@ -81,17 +87,31 @@ final readonly class SettlePlanDiscount
     }
 
     /**
+     * handle() on the charges $placed money went on and every charge of $studentIds with an offer (offeredTo()): what a
+     * payment or an advance pass settles, so a charge whose in-time money reached its net price by another change is
+     * given its discount too. handle() sorts and de-duplicates the union.
+     *
+     * @param  list<string>  $studentIds
+     * @param  list<string>  $placed
+     */
+    public function handleForStudents(array $studentIds, array $placed, CarbonImmutable $on, ?string $userId = null): int
+    {
+        return $this->handle([...self::offeredTo($studentIds), ...$placed], $on, $userId);
+    }
+
+    /**
      * $discount reversed (ReverseAdjustment::reverseWithin(): its row and the mirror of its P23) on $on, by $userId,
      * and `fees.discount.taken_back` written. $on is never before the discount's own day (LedgerPoster refuses that)
-     * and its month is the caller's, locked. Returns the reversing row.
+     * and its month is the caller's, locked. $charge: the discount's charge when the caller has read it already.
+     * Returns the reversing row.
      */
-    public function takeBack(FeeChargeAdjustment $discount, CarbonImmutable $on, string $userId): FeeChargeAdjustment
+    public function takeBack(FeeChargeAdjustment $discount, CarbonImmutable $on, string $userId, ?FeeCharge $charge = null): FeeChargeAdjustment
     {
         if ($discount->kind !== AdjustmentKind::PlanDiscount) {
             throw new LogicException('Only a plan discount is taken back.');
         }
         $reversal = $this->reverse->reverseWithin($discount, $on, (string) __('fees.discount.taken_back'), $userId);
-        $this->audit->record(self::TAKEN_BACK, FeeCharge::query()->findOrFail($discount->fee_charge_id), after: [
+        $this->audit->record(self::TAKEN_BACK, $charge ?? FeeCharge::query()->findOrFail($discount->fee_charge_id), after: [
             'adjustment' => $discount->id, 'reversal' => $reversal->id, 'amount' => $discount->amount->chhetrum, 'effective_on' => $on->toDateString(),
         ]);
 
@@ -113,7 +133,7 @@ final readonly class SettlePlanDiscount
     public static function afterRelease(array $chargeIds, array $releasing): array
     {
         $takeBack = [];
-        $rebalance = [];
+        $overs = [];
         foreach (Outstanding::planDiscountFacts(array_values(array_unique($chargeIds)), $releasing) as $id => $facts) {
             if ($facts->discounted && ! $facts->shouldBeInForce()) {
                 $takeBack[] = self::inForce($id);
@@ -121,11 +141,21 @@ final readonly class SettlePlanDiscount
                 continue;
             }
             $over = self::over($facts);
-            if (! $over->isPositive()) {
-                continue;
+            if ($over->isPositive()) {
+                $overs[$id] = $over;
             }
+        }
+        // The over charges' allocations in force, newest first, in one read.
+        $inForce = [];
+        if ($overs !== []) {
+            foreach (Outstanding::allocationsInForce()->whereIn('fee_allocations.fee_charge_id', array_map(strval(...), array_keys($overs)))->whereNotIn('fee_allocations.id', $releasing)->orderByDesc('fee_allocations.id')->get() as $allocation) {
+                $inForce[$allocation->fee_charge_id][] = $allocation;
+            }
+        }
+        $rebalance = [];
+        foreach ($overs as $id => $over) {
             $release = [];
-            foreach (Outstanding::allocationsInForce()->where('fee_allocations.fee_charge_id', $id)->whereNotIn('fee_allocations.id', $releasing)->orderByDesc('fee_allocations.id')->get() as $allocation) {
+            foreach ($inForce[$id] ?? [] as $allocation) {
                 if (! $over->isPositive()) {
                     break;
                 }
@@ -158,7 +188,7 @@ final readonly class SettlePlanDiscount
         }
         $facts = Outstanding::planDiscountFacts([$chargeId])[$chargeId] ?? throw new LogicException('A rebalanced charge has an offer.');
         $putBack = Money::zero();
-        $room = $facts->amount->minusAllowingNegative($facts->allocated)->minusAllowingNegative($facts->otherAdjustments)->minusAllowingNegative($facts->offer ?? Money::zero());
+        $room = $facts->owed()->minusAllowingNegative($facts->offer ?? Money::zero());
         foreach ($allocations as $allocation) {
             $amount = $allocation->amount->min($room);
             if (! $amount->isPositive()) {
@@ -184,10 +214,43 @@ final readonly class SettlePlanDiscount
      * @param  list<string>  $studentIds
      * @return list<string>
      */
-    public static function offeredTo(array $studentIds): array
+    private static function offeredTo(array $studentIds): array
     {
-        return $studentIds === [] ? [] : array_values(FeeCharge::query()->whereIn('student_id', $studentIds)->whereNotNull('plan_discount_amount')->orderBy('id')->get(['id'])
-            ->map(fn (FeeCharge $charge): string => $charge->id)->all());
+        return $studentIds === [] ? [] : self::offered(FeeCharge::query()->whereIn('student_id', $studentIds));
+    }
+
+    /**
+     * Of $chargeIds, those that carry a plan discount offer, in id order: the only ones a void can move money on or give
+     * a discount to after its reversals.
+     *
+     * @param  list<string>  $chargeIds
+     * @return list<string>
+     */
+    public static function offeredAmong(array $chargeIds): array
+    {
+        return self::offered(FeeCharge::query()->whereKey($chargeIds));
+    }
+
+    /**
+     * The payments whose money $allocations (afterRelease()'s rebalance) moves: the caller locks them with its own, in
+     * id order (FeeEnrolmentLocks::payments(), step 6), before the rebalance writes.
+     *
+     * @param  list<FeeAllocation>  $allocations
+     * @return list<string>
+     */
+    public static function paymentsOf(array $allocations): array
+    {
+        return array_values(FeePaymentLine::query()->whereIn('id', array_map(fn (FeeAllocation $a): string => $a->fee_payment_line_id, $allocations))->get(['fee_payment_id'])
+            ->map(fn (FeePaymentLine $line): string => $line->fee_payment_id)->all());
+    }
+
+    /**
+     * @param  Builder<FeeCharge>  $charges
+     * @return list<string>
+     */
+    private static function offered(Builder $charges): array
+    {
+        return array_values($charges->whereNotNull('plan_discount_amount')->orderBy('id')->get(['id'])->map(fn (FeeCharge $charge): string => $charge->id)->all());
     }
 
     /**
@@ -197,11 +260,11 @@ final readonly class SettlePlanDiscount
     private static function over(PlanDiscountFacts $facts): Money
     {
         if (! $facts->live() || $facts->offer === null || ! $facts->allocated->equals($facts->inTimePaid)
-            || $facts->inTimePaid->compare($facts->amount->minusAllowingNegative($facts->concessions)->minusAllowingNegative($facts->offer)) < 0) {
+            || $facts->inTimePaid->compare($facts->netPrice()) < 0) {
             return Money::zero();
         }
 
-        return $facts->allocated->plus($facts->otherAdjustments)->plus($facts->offer)->minusAllowingNegative($facts->amount)->max(Money::zero());
+        return $facts->overAmount()->max(Money::zero());
     }
 
     private static function inForce(string $chargeId): FeeChargeAdjustment
@@ -209,13 +272,13 @@ final readonly class SettlePlanDiscount
         return Outstanding::inForce()->where('fee_charge_adjustments.fee_charge_id', $chargeId)->where('fee_charge_adjustments.kind', AdjustmentKind::PlanDiscount)->sole();
     }
 
-    private function give(PlanDiscountFacts $facts, Money $offer, CarbonImmutable $on, string $userId): void
+    private function give(PlanDiscountFacts $facts, Money $offer, CarbonImmutable $on, string $userId, ?FeeCharge $charge, ?FeeHead $head): void
     {
         $adjustment = FeeChargeAdjustment::record($facts->chargeId, AdjustmentKind::PlanDiscount, $offer, $on, (string) __('fees.adjustment.kind.plan_discount'), $userId);
-        $head = FeeHead::query()->whereKey($facts->headId)->firstOrFail(['id', 'concession_account_id']);
+        $head ??= FeeHead::query()->whereKey($facts->headId)->firstOrFail(['id', 'concession_account_id']);
         $this->poster->post(PlanDiscountGiven::request($adjustment->id, $facts->studentId, $head->concession_account_id, $offer, $on,
             (string) __('fees.discount.journal', ['charge' => $facts->description])));
-        $this->audit->record(self::AUDIT, FeeCharge::query()->findOrFail($facts->chargeId), after: [
+        $this->audit->record(self::AUDIT, $charge ?? FeeCharge::query()->findOrFail($facts->chargeId), after: [
             'adjustment' => $adjustment->id, 'amount' => $offer->chhetrum, 'effective_on' => $on->toDateString(),
             'by' => $facts->offerBy?->toDateString(), 'in_time' => $facts->inTimePaid->chhetrum,
         ]);

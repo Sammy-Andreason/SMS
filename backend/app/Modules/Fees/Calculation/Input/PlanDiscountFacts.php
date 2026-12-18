@@ -67,6 +67,27 @@ final readonly class PlanDiscountFacts
         return $this->offer !== null && ! $this->discounted && ! $this->ended;
     }
 
+    /** The net price (PlanDiscountRule::netPrice()): the amount less the concessions in force less the offer. */
+    public function netPrice(): Money
+    {
+        return PlanDiscountRule::netPrice($this->amount, $this->concessions, $this->offer ?? Money::zero());
+    }
+
+    /**
+     * What is still owed on the charge before any discount: its amount less its adjustments in force other than the
+     * discount (`otherAdjustments`, which holds the concessions already) and its allocations in force.
+     */
+    public function owed(): Money
+    {
+        return $this->amount->minusAllowingNegative($this->otherAdjustments)->minusAllowingNegative($this->allocated);
+    }
+
+    /** How far what is on the charge plus the offer is past its amount (PlanDiscountRule::overAmount(); below nothing while it fits). */
+    public function overAmount(): Money
+    {
+        return PlanDiscountRule::overAmount($this->amount, $this->allocated, $this->otherAdjustments, $this->offer ?? Money::zero());
+    }
+
     /** Whether the discount should be in force now (PlanDiscountRule, the one statement of the rule). */
     public function shouldBeInForce(): bool
     {

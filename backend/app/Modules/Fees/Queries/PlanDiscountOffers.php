@@ -95,7 +95,7 @@ final class PlanDiscountOffers
         $live = [];
         foreach ($charges as $charge) {
             $fact = $facts[$charge->id] ?? null;
-            if (! $fact instanceof PlanDiscountFacts || ! $fact->live() || $fact->offer === null || $fact->offerBy === null || ! self::owed($fact)->isPositive()) {
+            if (! $fact instanceof PlanDiscountFacts || ! $fact->live() || $fact->offer === null || $fact->offerBy === null || ! $fact->owed()->isPositive()) {
                 continue;
             }
             $live[$charge->id] = ['studentId' => $fact->studentId, 'enrolmentId' => $charge->enrolment_id, 'description' => $fact->description, 'offer' => $fact->offer, 'by' => $fact->offerBy];
@@ -148,15 +148,6 @@ final class PlanDiscountOffers
     private static function day(CarbonImmutable $day): string
     {
         return $day->translatedFormat(Column::DATE_FORMAT);
-    }
-
-    /**
-     * What is still owed on an offered charge: its amount less its adjustments in force other than the discount
-     * (`otherAdjustments`, which holds the concessions already: final review B, I2) and its allocations in force.
-     */
-    private static function owed(PlanDiscountFacts $fact): Money
-    {
-        return $fact->amount->minusAllowingNegative($fact->otherAdjustments)->minusAllowingNegative($fact->allocated);
     }
 
     /**

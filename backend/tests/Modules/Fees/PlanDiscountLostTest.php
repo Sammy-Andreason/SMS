@@ -19,6 +19,7 @@ use App\Modules\Fees\Actions\ReissueCancelledMonths;
 use App\Modules\Fees\Actions\ReleaseAllocation;
 use App\Modules\Fees\Actions\RequestDepositRelease;
 use App\Modules\Fees\Actions\RequestWriteOff;
+use App\Modules\Fees\Actions\Reversal;
 use App\Modules\Fees\Actions\SettleAwayMonths;
 use App\Modules\Fees\Actions\SettleLeaver;
 use App\Modules\Fees\Actions\SettlePlanDiscount;
@@ -410,8 +411,9 @@ it('refuses to take a discount back in a void\'s pass with no user, never fallin
     $journal = app(SourceJournals::class)->journal(AdjustmentJournal::SOURCE_TYPE, $discount->id, AdjustmentJournal::EVENT);
     $post = new ReflectionMethod(VoidPayment::class, 'post');
 
-    expect(fn () => $post->invoke(app(VoidPayment::class), [['journal' => $journal, 'event' => 'reversed', 'allocations' => [], 'discount' => $discount, 'on' => CarbonImmutable::parse('2026-03-20')]], 'Bounced', null))
-        ->toThrow(LogicException::class);
+    // post() takes its user as a string (simplify pass 1): a pass with no user is refused before anything posts.
+    expect(fn () => $post->invoke(app(VoidPayment::class), [new Reversal($journal ?? throw new LogicException('The discount has its journal.'), 'reversed', discount: $discount, on: CarbonImmutable::parse('2026-03-20'))], 'Bounced', null))
+        ->toThrow(TypeError::class);
     expect(pdlDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-03-20', 'given']])
         ->and(pdlReversedOn($discount))->toBeNull();
 });

@@ -66,8 +66,7 @@ final readonly class ReleaseAllocation
             // advance, as a void does (SettlePlanDiscount::rebalance()); those payments are locked with this one, in
             // id order (step 6).
             $rebalance = SettlePlanDiscount::afterRelease([$allocation->fee_charge_id], [$allocation->id])['rebalance'][$allocation->fee_charge_id] ?? [];
-            FeeEnrolmentLocks::payments([$line->fee_payment_id, ...array_values(FeePaymentLine::query()->whereIn('id', array_map(fn (FeeAllocation $a): string => $a->fee_payment_line_id, $rebalance))->get(['fee_payment_id'])
-                ->map(fn (FeePaymentLine $other): string => $other->fee_payment_id)->all())]);
+            FeeEnrolmentLocks::payments([$line->fee_payment_id, ...SettlePlanDiscount::paymentsOf($rebalance)]);
             $today = CalendarDay::of($this->clock->today());
             $this->periods->lockOpen($today);
             $this->release($allocation, $line, $allocation->charge, $today, $userId, $reason);
