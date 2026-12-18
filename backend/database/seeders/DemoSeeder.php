@@ -80,6 +80,7 @@ use Database\Seeders\Demo\DemoBooks;
 use Database\Seeders\Demo\PilotChart;
 use Illuminate\Database\Seeder;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
@@ -103,14 +104,18 @@ use LogicException;
  *    above the principal's limit and sees the bills; pilot plan B1.3) and one invented director holding it.
  *  - Demo Pilot School only (the fees side, end to end; task 21 carry 1): Books set up
  *    from 1 January (switched over on 1 March, two bank accounts); fees switched on from March; the default fee
- *    calendar; the schedule published at the pilot school's own prices (PILOT_FEES: tuition Nu. 12,500 a month, no
- *    plan discount, so Nu. 37,500 a quarter, Nu. 75,000 a half-year and Nu. 150,000 a year; admission Nu. 2,000
- *    once; the additional learning resource fee Nu. 2,000 a year), its quarterly instalments issued on 1 March,
+ *    calendar; the schedule published at the pilot school's own prices (PILOT_FEES: tuition Nu. 12,500 a month, so
+ *    Nu. 37,500 a quarter, Nu. 75,000 a half-year and Nu. 150,000 a year; admission Nu. 2,000 once; the additional
+ *    learning resource fee Nu. 2,000 a year) with the annual plan 5% off if paid within 30 days (pilot plan F2.4,
+ *    spec R4; quarterly and half-yearly no discount), its quarterly instalments issued on 1 March,
  *    1 April, 1 July and 1 October and its second half-yearly one on 1 July (each due on the 10th; pilot plan F1.2);
- *    one student quarterly, three half-yearly and two annual, the rest monthly; one 25%
- *    scholarship (proposed by the accountant, approved by the principal); one opening arrears and one opening
- *    credit; dues generated to today; payments by mBoB, MPay and cash, one shared by a sibling pair and one that
- *    leaves money in advance; and two parents' payment proof waiting in the accountant's queue, each sent from the
+ *    one student quarterly, three half-yearly and three annual, the rest monthly; one 25% scholarship and one 5%
+ *    Sibling concession for a second child on annual (each proposed by the accountant, approved by the principal);
+ *    one opening arrears and one opening credit; the annual payers' year charged on 1 March, the rest of the dues
+ *    generated to today; the year paid in time in March by a lump-sum payer (Nu. 1,42,500, the discount of Nu. 7,500
+ *    earned) and by the second child (Nu. 1,35,000), each entered on the day received, and late on 1 April by the
+ *    third annual payer (Nu. 1,42,500, the Nu. 7,500 still owed); payments by mBoB, MPay and cash, one shared by a
+ *    sibling pair and one that leaves money in advance; and two parents' payment proof waiting in the accountant's queue, each sent from the
  *    app (SendPaymentClaim) by the child's guardian, signed in, with a generated screenshot. They post nothing until
  *    confirmed. Second Demo School has no fees (Books set up the same way, fees off).
  *  - Both schools (accounting plan G6, Demo\DemoBooks): Payables and Banking on, the opening figures and journal, a
@@ -187,7 +192,18 @@ class DemoSeeder extends Seeder
     /** The pilot's students (by index, in admission order) on each plan other than monthly, and given a concession or an opening balance. */
     private const array HALF_YEARLY = [4, 5, 6];
 
-    private const array ANNUAL = [7, 8];
+    private const array ANNUAL = [3, 7, 8];
+
+    /**
+     * The annual payers (pilot plan F2.4): the second child of a sibling pair, with a 5% Sibling concession, who pays
+     * the year less both in March; the lump-sum payer, who pays Nu. 1,42,500 in March; and the one who pays it on
+     * 1 April, too late for the discount.
+     */
+    private const int SIBLING_SECOND = 3;
+
+    private const int LUMP_SUM = 7;
+
+    private const int LATE_ANNUAL = 8;
 
     /** The pilot's one quarterly payer (pilot plan F1.2), from the first fee month. */
     private const int QUARTERLY = 18;
@@ -205,7 +221,7 @@ class DemoSeeder extends Seeder
 
     private const int OPENING_CREDIT = 11;
 
-    /** The pilot's waiting payment proof: [student index, method, journal number as typed], Nu. 14,000 each, paid today. */
+    /** The pilot's waiting payment proof: [student index, method, journal number as typed], Nu. 12,500 each (a month's tuition), paid today. */
     private const array CLAIMS = [[16, 'mbob', '7729 0415'], [17, 'mpay', '8831-0522']];
 
     /** @var list<string> invented names */
@@ -380,7 +396,7 @@ class DemoSeeder extends Seeder
             $shot = self::screenshot();
             try {
                 $this->as($school, $parents[$n], fn (): FeePaymentClaim => app(SendPaymentClaim::class)->handle($students[$index],
-                    ['amount' => '14000', 'method' => $method, 'journal_number' => $journal, 'paid_on' => $today->toDateString(), 'note' => null],
+                    ['amount' => '12500', 'method' => $method, 'journal_number' => $journal, 'paid_on' => $today->toDateString(), 'note' => null],
                     new UploadedFile($shot, 'payment.png', 'image/png', null, true)));
             } finally {
                 @unlink($shot);
@@ -425,12 +441,22 @@ class DemoSeeder extends Seeder
         foreach (self::PILOT_FEES as $code => $ngultrum) {
             $lines[] = ['head_id' => ($heads[$code] ?? throw new LogicException("no fee head {$code}"))->id, 'class_id' => null, 'amount' => Money::ngultrum($ngultrum)];
         }
-        app(PublishSchedule::class)->handle($draft, $start, $lines, $draft->rates());
-
+        // The annual payers and the second child's Sibling concession (5% off tuition, spec 6.2) are set before the
+        // schedule is published, so no charge is made for them yet (saving a plan or a concession makes the dues as of
+        // today): their year is charged on 1 March below, the concession written with the charge on the full fee, so
+        // Nu. 1,50,000 less 7,500 less the 7,500 to earn is Nu. 1,35,000.
         $enrolments = Enrolment::query()->select('enrolments.*')->join('students', 'students.id', '=', 'enrolments.student_id')->orderBy('students.admission_no')->get()->all();
         $ids = fn (array $indexes): array => array_map(fn (int $i): string => $enrolments[$i]->id, $indexes);
-        app(SetPlanForMany::class)->handle($ids(self::HALF_YEARLY), FeePlan::HalfYearly, $start);
         app(SetPlanForMany::class)->handle($ids(self::ANNUAL), FeePlan::Annual, $start);
+        $sibling = app(ProposeConcession::class)->handle($enrolments[self::SIBLING_SECOND], FeeConcessionType::query()->where('name', 'Sibling')->firstOrFail(),
+            $heads['TUI'] ?? throw new LogicException('no tuition head'), ConcessionMethod::Percent, '0.05', null, $start, null, 'Second child in the school');
+        $this->as($school, $principal, fn (): FeeConcession => app(ApproveConcession::class)->handle($sibling));
+        $this->actAs($school, $accountant);
+        // The annual plan 5% off when paid within 30 days of issue (spec R4), set on the draft before it is published (a
+        // published term is frozen); quarterly and half-yearly keep the draft's, no discount.
+        app(PublishSchedule::class)->handle($draft, $start, $lines, [...$draft->rates(), FeePlan::Annual->value => '0.05'], [FeePlan::Annual->value => 30]);
+
+        app(SetPlanForMany::class)->handle($ids(self::HALF_YEARLY), FeePlan::HalfYearly, $start);
         app(SetPlanForMany::class)->handle($ids([self::QUARTERLY]), FeePlan::Quarterly, $start);
 
         // A quarter off tuition for one student, the accountant's proposal and the principal's approval.
@@ -444,6 +470,10 @@ class DemoSeeder extends Seeder
         app(RecordOpeningArrears::class)->handle($arrears->student_id, $arrears->id, Money::ngultrum(7_500), $start->subDays(10), 'Unpaid fees from the old books');
         app(RecordOpeningCredit::class)->handle($enrolments[self::OPENING_CREDIT]->student_id, Money::ngultrum(3_000), $enrolments[self::OPENING_CREDIT]->id);
 
+        // The annual payers' year charged on its own day, 1 March, as the nightly job would have: its offer runs to 31 March.
+        foreach (self::ANNUAL as $index) {
+            app(GenerateDues::class)->handle($enrolments[$index]->id, $start);
+        }
         // One run's reads (heads, prices, calendar, settings) for every enrolment, as the nightly job shares them.
         $context = new DuesContext;
         foreach ($enrolments as $enrolment) {
@@ -455,6 +485,7 @@ class DemoSeeder extends Seeder
         $bank = $accounts['1100'] ?? throw new LogicException('no school bank account');
         $enrichment = $accounts['1110'] ?? throw new LogicException('no enrichment program bank account');
         $cash = $accounts['1010'] ?? throw new LogicException('no cash on hand account');
+        $this->annualPayments($enrolments, $start, $today, $bank);
         $owed = Outstanding::perStudent();
         $pay = fn (PaymentMethod $method, string $account, ?string $ref, array $lines) => app(RecordPayment::class)->handle(new RecordPaymentInput(
             (string) Str::uuid7(), $today, $method, $account, $ref, null, null,
@@ -470,6 +501,34 @@ class DemoSeeder extends Seeder
         $this->deposits($school, $enrolments, $today, $bank, $accountant, $principal);
         // Everything owed and Nu. 4,000 more: held in advance. Written last: it marks the seed finished (seeded()).
         $pay(PaymentMethod::Mpay, $bank, self::LAST_PAYMENT_REF, [[15, ($owed[$enrolments[15]->student_id] ?? Money::zero())->plus(Money::ngultrum(4_000))]]);
+    }
+
+    /**
+     * The annual payers' payments (pilot plan F2.4), each entered on the day it was received, as the office would have
+     * (the clock moved to that day, so "Plan discounts given" flags none: R189): the sibling and the lump-sum payer on
+     * 20 March, in time; the third on 1 April, too late. On a seed day before those days, a payment in time is received
+     * today and the late one is not made.
+     *
+     * @param  array<int, Enrolment>  $enrolments  in admission order
+     */
+    private function annualPayments(array $enrolments, CarbonImmutable $start, CarbonImmutable $today, string $bank): void
+    {
+        $inTime = $start->addDays(19)->min($today);
+        $late = $start->addMonthNoOverflow();
+        $payments = [[self::SIBLING_SECOND, 135_000, $inTime, 'MB-DEMO-1004'], [self::LUMP_SUM, 142_500, $inTime, 'MB-DEMO-1005']];
+        if (! $late->greaterThan($today)) {
+            $payments[] = [self::LATE_ANNUAL, 142_500, $late, 'MB-DEMO-1006'];
+        }
+        $now = Carbon::getTestNow();
+        try {
+            foreach ($payments as [$index, $ngultrum, $on, $ref]) {
+                Carbon::setTestNow(CarbonImmutable::parse($on->toDateString().' 10:00:00', 'UTC'));
+                app(RecordPayment::class)->handle(new RecordPaymentInput((string) Str::uuid7(), $on, PaymentMethod::Mbob, $bank, $ref, null, null,
+                    [new PaymentLineInput($enrolments[$index]->student_id, Money::ngultrum($ngultrum))]));
+            }
+        } finally {
+            Carbon::setTestNow($now);
+        }
     }
 
     /**

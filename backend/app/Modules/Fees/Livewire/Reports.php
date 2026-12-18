@@ -8,6 +8,7 @@ use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Queries\FeeCollections;
 use App\Modules\Fees\Queries\ReceiptRegister as Register;
 use App\Modules\Fees\Reports\FeeReports;
+use App\Modules\Fees\Reports\PlanDiscountsGiven;
 use App\Modules\Fees\Reports\SecurityDepositsHeld;
 use App\Platform\Reporting\Contracts\Report;
 use App\Platform\Reporting\ReportFormat;
@@ -64,6 +65,10 @@ class Reports extends Component
     #[Url]
     public string $show = '';
 
+    /** Plan discounts given: `all` or `late` (PlanDiscountsGiven::flagged()). */
+    #[Url]
+    public string $flagged = '';
+
     public function mount(): void
     {
         $this->requirePermission(FeesPermission::REPORT_VIEW);
@@ -89,7 +94,7 @@ class Reports extends Component
      */
     protected function reportParams(): array
     {
-        return FeeReports::resolve($this->report, ['day' => $this->day, 'from' => $this->from, 'to' => $this->to, 'by' => $this->by, 'year' => $this->year, 'show' => $this->show]);
+        return FeeReports::resolve($this->report, ['day' => $this->day, 'from' => $this->from, 'to' => $this->to, 'by' => $this->by, 'year' => $this->year, 'show' => $this->show, 'flagged' => $this->flagged]);
     }
 
     /**
@@ -117,6 +122,7 @@ class Reports extends Component
                 'by' => $this->by = $value,
                 'year' => $this->year = $value,
                 'show' => $this->show = $value,
+                'flagged' => $this->flagged = $value,
                 default => throw new LogicException("FeeReports::resolve() gave [{$param}], which the screen does not hold."),
             };
         }
@@ -146,6 +152,7 @@ class Reports extends Component
             'tooLong' => $tooLong,
             'groupings' => array_combine(FeeCollections::BY, array_map(fn (string $by): string => (string) __('fees.reports.by.'.$by), FeeCollections::BY)),
             'shows' => $this->report === FeeReports::DEPOSITS_HELD ? array_intersect_key(['held' => (string) __('fees.reports.deposits_held.show.held'), 'none' => (string) __('fees.reports.deposits_held.show.none')], array_flip(SecurityDepositsHeld::choices())) : [],
+            'flags' => [PlanDiscountsGiven::ALL => (string) __('fees.reports.plan_discounts_given.flagged.all'), PlanDiscountsGiven::LATE => (string) __('fees.reports.plan_discounts_given.flagged.late')],
             'years' => $this->report === FeeReports::RECEIPT_REGISTER ? Register::years() : [],
             'export' => $chosen === null ? null : $this->exportState(),
         ])->title(__($chosen?->title() ?? 'fees.reports.title'));

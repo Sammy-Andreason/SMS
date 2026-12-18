@@ -8,7 +8,9 @@
     and one holding advance offers Request refund (fees.refund.request) in the same dialog. At the top (C12): what is
     owed, what of it is overdue, and what is held in advance (with what refunds asked for hold of it); each charge's
     status word; Record payment and Propose concession by permission; the statement as a PDF for all who see the page;
-    and, with fees.charge.adjust, "advance could be applied" with Apply when free advance meets a charge owed.
+    and, with fees.charge.adjust, "advance could be applied" with Apply when free advance meets a charge owed. While a
+    plan discount can still be earned (pilot plan F2.4): what to pay by when under the balance, and beside each charge
+    with a live offer what it would be less (ruling C-10).
     The security deposit ($deposit, pilot plan B2.6), while shown: what is held beside the balance; Record deposit and
     Release deposit (fees.deposit.record) with their forms; the history of deposits (print, Void where allowed) and
     releases; and the void dialog.
@@ -58,6 +60,10 @@
                 <div><dt class="text-muted">{{ __('fees.student.balance.deposit') }}</dt><dd class="m-0 text-[20px] font-semibold tabular-nums">{{ $deposit['held'] }}</dd></div>
             @endif
         </dl>
+        @foreach ($hints as $hint)
+            {{-- What to pay by when for a plan discount, while it can still be earned (pilot plan F2.4). --}}
+            <p class="ui-note m-0 mt-3" role="status">{{ $hint }}</p>
+        @endforeach
         @if ($canApplyAdvance)
             <div class="mt-3 flex flex-wrap items-center gap-2">
                 <p class="ui-note ui-note-warn m-0" role="status">{{ __('fees.student.advance_could_apply', ['amount' => $freeAdvance]) }}</p>
@@ -222,7 +228,13 @@
                                     <td>{{ $charge['issued'] }}</td>
                                     <td>{{ $charge['due'] }}</td>
                                     <td class="text-right tabular-nums">{{ $charge['amount'] }}</td>
-                                    <td class="text-right tabular-nums">{{ $charge['owed'] }}</td>
+                                    <td class="text-right tabular-nums">
+                                        {{ $charge['owed'] }}
+                                        @if ($charge['offer'] !== null)
+                                            {{-- Owed at full price until the discount is earned (ruling C-10). --}}
+                                            <span class="block text-muted text-[13px]">{{ $charge['offer'] }}</span>
+                                        @endif
+                                    </td>
                                     <td><span class="ui-pill ui-pill-{{ $charge['tone'] }}">{{ $charge['status'] }}</span></td>
                                     @if ($canAdjust || $canWriteOff)
                                         <td class="text-right whitespace-nowrap">

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Fees\Actions\CancelCharge;
 use App\Modules\Fees\Actions\Input\RecordDepositInput;
+use App\Modules\Fees\Actions\PublishSchedule;
 use App\Modules\Fees\Actions\RecordDeposit;
 use App\Modules\Fees\Actions\RejectRefund;
 use App\Modules\Fees\Actions\RequestWriteOff;
@@ -20,6 +21,7 @@ use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Models\FeeReminder;
+use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Queries\Defaulters;
@@ -777,4 +779,98 @@ it('lists the students with no deposit yet while the school has a standard amoun
     Livewire::withQueryParams(['report' => FeeReports::DEPOSITS_HELD, 'show' => 'none'])->test(ReportsScreen::class)->assertOk()
         ->assertSeeHtml('wire:model.live="show"')->assertSee(__('fees.reports.deposits_held.show.none'))->assertSee('Karma Dorji')->assertDontSee('Pema Dorji')
         ->call('export', 'xlsx')->assertOk();
+});
+
+/**
+ * FeeDues' school with the pilot's schedule (tuition Nu. 12,500 a month; annual the default plan, 5% within 30 days,
+ * pilot plan F2.4), Pema and Karma in V from March, their year's charges made on 1 March (Nu. 1,50,000 each, Nu. 7,500
+ * to earn by 31 March).
+ *
+ * @return array{school: School, accountant: User, pema: Enrolment, karma: Enrolment}
+ */
+function rpPlanSchool(): array
+{
+    $fixture = FeeDues::school(publish: false);
+    $draft = FeeScheduleVersion::query()->where('academic_year_id', $fixture['year']->id)->with('terms')->sole();
+    app(PublishSchedule::class)->handle($draft, rpDay('2026-03-01'), [['head_id' => FeeDues::head('TUI')->id, 'class_id' => null, 'amount' => Money::ngultrum(12_500)]],
+        [...$draft->rates(), 'annual' => '0.05'], ['annual' => 30]);
+    app(SaveSetting::class)->handle('fees.default_plan', 'annual');
+    $pema = FeeEnrolments::enrol($fixture['section']);
+    $karma = FeeEnrolments::enrol($fixture['section'], 'Karma');
+    FeeDues::generate($pema, '2026-03-01');
+    FeeDues::generate($karma, '2026-03-01');
+
+    return ['school' => $fixture['school'], 'accountant' => $fixture['accountant'], 'pema' => $pema, 'karma' => $karma];
+}
+
+/** $ngultrum for $enrolment's student received on $receivedOn, entered (recorded) at $enteredAt. */
+function rpPayEntered(Enrolment $enrolment, int $ngultrum, string $receivedOn, string $enteredAt): FeePayment
+{
+    $now = Carbon::now();
+    Carbon::setTestNow($enteredAt);
+    try {
+        return FeePayments::record([[$enrolment->student_id, $ngultrum]], on: $receivedOn, ref: 'MB-'.substr(str_replace('-', '', (string) Str::uuid7()), -8));
+    } finally {
+        Carbon::setTestNow($now);
+    }
+}
+
+it('lists each plan discount given with the payment\'s received-on day, the day it was entered and who entered it', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema] = rpPlanSchool();
+    $payment = rpPayEntered($pema, 142_500, '2026-03-20', '2026-03-20 10:00:00');
+    $charge = FeeCharge::query()->where('enrolment_id', $pema->id)->sole();
+
+    // By default this month (November): nothing given in it.
+    expect(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, FeeReports::resolve(FeeReports::PLAN_DISCOUNTS_GIVEN, [])))->toEqual([
+        ['name' => __('fees.reports.total'), 'amount' => Money::zero()],
+        ['name' => __('fees.reports.plan_discounts_given.late_total'), 'amount' => Money::zero()],
+    ]);
+
+    $rows = rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-03-01', 'to' => '2026-04-30']);
+    expect(array_map(rpCell(...), rpRow($rows, 'Pema Dorji')))->toBe([
+        'name' => 'Pema Dorji', 'class' => 'V', 'charge' => $charge->description, 'amount' => 'Nu. 7,500.00', 'by' => '31 Mar 2026',
+        'receipt' => $payment->receipt_no, 'received_on' => '20 Mar 2026', 'entered_on' => '20 Mar 2026', 'entered_by' => $accountant->display_name, 'flag' => '',
+    ])
+        ->and(rpCell(rpRow($rows, __('fees.reports.total'))['amount']))->toBe('Nu. 7,500.00');
+
+    // On screen for whoever sees the fee reports, with the filter.
+    ActsInSchool::signedIn($school, FeeConcessions::userWith($school, Role::Principal));
+    Livewire::withQueryParams(['report' => FeeReports::PLAN_DISCOUNTS_GIVEN, 'from' => '2026-03-01', 'to' => '2026-04-30'])->test(ReportsScreen::class)->assertOk()
+        ->assertSee(__('fees.reports.plan_discounts_given.title'))->assertSee('Pema Dorji')->assertSee($payment->receipt_no)
+        ->assertSet('flagged', 'all')->assertSeeHtml('wire:model.live="flagged"');
+});
+
+it('flags a discount whose payment was entered on 5 April with a received-on date of 30 March, and not one entered on 30 March', function (): void {
+    ['school' => $school, 'pema' => $pema, 'karma' => $karma] = rpPlanSchool();
+    rpPayEntered($pema, 142_500, '2026-03-30', '2026-03-30 10:00:00');
+    rpPayEntered($karma, 142_500, '2026-03-30', '2026-04-05 10:00:00');
+    $late = __('fees.reports.plan_discounts_given.entered_late');
+
+    $rows = rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-03-01', 'to' => '2026-04-30']);
+    expect(array_map(rpCell(...), array_intersect_key(rpRow($rows, 'Karma Dorji'), array_flip(['received_on', 'entered_on', 'flag']))))->toBe(['received_on' => '30 Mar 2026', 'entered_on' => '5 Apr 2026', 'flag' => $late])
+        ->and(rpRow($rows, 'Pema Dorji')['flag'])->toBe('')
+        ->and(rpCell(rpRow($rows, __('fees.reports.total'))['amount']))->toBe('Nu. 15,000.00')
+        ->and(rpCell(rpRow($rows, __('fees.reports.plan_discounts_given.late_total'))['amount']))->toBe('Nu. 7,500.00');
+
+    // Only the flagged: Karma's, and both totals still.
+    $flagged = rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, FeeReports::resolve(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-03-01', 'to' => '2026-04-30', 'flagged' => 'late']));
+    expect(array_column($flagged, 'name'))->toBe(['Karma Dorji', __('fees.reports.total'), __('fees.reports.plan_discounts_given.late_total')])
+        ->and(rpCell(rpRow($flagged, __('fees.reports.total'))['amount']))->toBe('Nu. 15,000.00')
+        ->and(FeeReports::resolve(FeeReports::PLAN_DISCOUNTS_GIVEN, ['flagged' => 'nonsense'])['flagged'])->toBe('all');
+
+    ActsInSchool::signedIn($school, FeeConcessions::userWith($school, Role::Principal));
+    Livewire::withQueryParams(['report' => FeeReports::PLAN_DISCOUNTS_GIVEN, 'from' => '2026-03-01', 'to' => '2026-04-30', 'flagged' => 'late'])->test(ReportsScreen::class)->assertOk()
+        ->assertSee('Karma Dorji')->assertDontSee('Pema Dorji')->assertSee($late)
+        ->call('export', 'xlsx')->assertOk();
+});
+
+it('leaves out a discount taken back, and one given outside the period', function (): void {
+    ['school' => $school, 'pema' => $pema, 'karma' => $karma] = rpPlanSchool();
+    $cheque = rpPayEntered($pema, 142_500, '2026-03-20', '2026-03-20 10:00:00');
+    rpPayEntered($karma, 142_500, '2026-03-30', '2026-03-30 10:00:00');
+    ActsInSchool::signedIn($school, FeeConcessions::userWith($school, Role::Principal));
+    app(VoidPayment::class)->handle($cheque, 'Bounced');
+
+    expect(array_column(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-03-01', 'to' => '2026-04-30']), 'name'))->toBe(['Karma Dorji', __('fees.reports.total'), __('fees.reports.plan_discounts_given.late_total')])
+        ->and(array_column(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-04-01', 'to' => '2026-04-30']), 'name'))->toBe([__('fees.reports.total'), __('fees.reports.plan_discounts_given.late_total')]);
 });

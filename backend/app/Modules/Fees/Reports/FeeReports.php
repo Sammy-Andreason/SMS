@@ -36,10 +36,13 @@ final class FeeReports
 
     public const string DEPOSITS_HELD = 'fees.deposits_held';
 
+    public const string PLAN_DISCOUNTS_GIVEN = 'fees.plan_discounts_given';
+
     /** @var list<string> */
     public const array KEYS = [
         self::DAILY_COLLECTION, self::COLLECTIONS, self::OUTSTANDING_BY_CLASS, self::DEFAULTERS,
         self::ADJUSTMENTS, self::VOIDED_RECEIPTS, self::RECEIPT_REGISTER, self::INCOME, self::OUTSTANDING_AS_OF, self::DEPOSITS_HELD,
+        self::PLAN_DISCOUNTS_GIVEN,
     ];
 
     /** The params each report reads (the screen's filters; nothing else is passed to an export). */
@@ -54,6 +57,7 @@ final class FeeReports
         self::INCOME => ['from', 'to'],
         self::OUTSTANDING_AS_OF => ['day'],
         self::DEPOSITS_HELD => ['show'],
+        self::PLAN_DISCOUNTS_GIVEN => ['from', 'to', 'flagged'],
     ];
 
     /**
@@ -84,6 +88,9 @@ final class FeeReports
         }
         if (in_array('show', $names, true)) {
             $resolved['show'] = SecurityDepositsHeld::show($params);
+        }
+        if (in_array('flagged', $names, true)) {
+            $resolved['flagged'] = PlanDiscountsGiven::flagged($params);
         }
 
         return $resolved;

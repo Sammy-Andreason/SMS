@@ -54,6 +54,16 @@
                         </select>
                     </label>
                 @endif
+                @if (in_array('flagged', $params, true))
+                    {{-- Plan discounts given: all, or only those whose payment was entered after the last day (R48). --}}
+                    <label class="ui-label">{{ __('fees.reports.plan_discounts_given.flagged') }}
+                        <select class="ui-input" wire:model.live="flagged">
+                            @foreach ($flags as $value => $label)
+                                <option value="{{ $value }}">{{ $label }}</option>
+                            @endforeach
+                        </select>
+                    </label>
+                @endif
                 @if (in_array('year', $params, true))
                     <label class="ui-label">{{ __('fees.reports.param.year') }}
                         <select class="ui-input" wire:model.live="year">

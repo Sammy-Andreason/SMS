@@ -43,7 +43,7 @@ final class ChildFeesController
      *
      * @throws Problem 404 resource.not_found
      *
-     * @response array{summary: array{owed: string, overdue: string, paid: string, advance: string}, dues: list<array{charge_id: string, description: string, head: string, amount: string, paid: string, owed: string, due_on: string, status: 'paid'|'due'|'part_paid'|'overdue'}>}
+     * @response array{summary: array{owed: string, overdue: string, paid: string, advance: string}, dues: list<array{charge_id: string, description: string, head: string, amount: string, paid: string, owed: string, due_on: string, status: 'paid'|'due'|'part_paid'|'overdue', discount: array{amount: string, by: string, text: string}|null}>}
      */
     public function show(School $school, Student $student, SchoolClock $clock): ChildFeesResource
     {

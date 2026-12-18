@@ -21,6 +21,7 @@ use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\Models\FeePlanInstalment;
+use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Posting\DepositReceived;
@@ -28,6 +29,9 @@ use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Queries\DepositsHeld;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\RefundStatus;
+use App\Modules\Fees\Reports\FeeReports;
+use App\Modules\Fees\ScheduleStatus;
+use App\Modules\Fees\Support\DiscountRate;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\SubledgerCheck;
@@ -57,6 +61,7 @@ use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\Models\UserIdentifier;
 use App\Platform\Money\Money;
+use App\Platform\Reporting\ReportRegistry;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\Models\School;
@@ -205,7 +210,7 @@ function demoMoneySide(School $pilot, School $second): void
         $plans = FeeEnrolmentPlan::query()->get()->countBy(fn (FeeEnrolmentPlan $row): string => $row->plan->value)->all();
         $payments = FeePayment::query()->whereNot('method', PaymentMethod::Opening)->with('lines')->get();
         // The pilot school's fee document for 2026: tuition Nu. 150,000 a year, so Nu. 12,500 a month, 75,000 a
-        // half-year and 150,000 a year; no plan discount in the test data yet.
+        // half-year and 150,000 a year (the annual plan's charged at full price, its discount to be earned: F2.4).
         $head = fn (string $code): string => FeeHead::query()->where('code', $code)->sole()->id;
         $prices = FeeCharge::query()->where('source', 'schedule')->where('fee_head_id', $head('TUI'))->get()
             ->map(fn (FeeCharge $charge): array => [$charge->months, $charge->amount->format()])->unique()->sortBy(0)->values()->all();
@@ -225,9 +230,9 @@ function demoMoneySide(School $pilot, School $second): void
             ->and($once('DEV'))->toBe([$students, $students, ['Nu. 2,000.00']])
             ->and(FeeHead::query()->where('code', 'DEV')->sole()->name)->toBe('Additional learning resource fee')
             ->and($plans['half_yearly'] ?? 0)->toBe(3)
-            ->and($plans['annual'] ?? 0)->toBe(2)
+            ->and($plans['annual'] ?? 0)->toBe(3)
             ->and($plans['quarterly'] ?? 0)->toBe(1)
-            ->and(FeeConcession::query()->whereNotNull('decided_at')->count())->toBe(1)
+            ->and(FeeConcession::query()->whereNotNull('decided_at')->count())->toBe(2)
             ->and(FeeChargeAdjustment::query()->where('kind', AdjustmentKind::Concession)->count())->toBeGreaterThan(0)
             ->and(FeeCharge::query()->where('source', 'opening')->count())->toBe(1)
             ->and(FeePayment::query()->where('method', PaymentMethod::Opening)->count())->toBe(1)
@@ -242,7 +247,7 @@ function demoMoneySide(School $pilot, School $second): void
             // by the child's guardian, with a screenshot. They post nothing until confirmed.
             ->and(FeePaymentClaim::query()->where('status', ClaimStatus::Waiting)->with('student')->orderBy('journal_key')->get()
                 ->map(fn (FeePaymentClaim $claim): array => [$claim->student->first_name, $claim->amount->format(), $claim->method->value, $claim->screenshot()->exists()])->all())
-            ->toBe([['Phuntsho', 'Nu. 14,000.00', 'mbob', true], ['Sonam', 'Nu. 14,000.00', 'mpay', true]])
+            ->toBe([['Phuntsho', 'Nu. 12,500.00', 'mbob', true], ['Sonam', 'Nu. 12,500.00', 'mpay', true]])
             ->and(FeePaymentClaim::query()->whereNot('status', ClaimStatus::Waiting)->count())->toBe(0);
         demoTies();
     });
@@ -323,6 +328,65 @@ function demoQuarterlyPayer(School $pilot): void
             ['2026-09-01', 3, 'Nu. 37,500.00'],
             ['2026-12-01', 3, 'Nu. 37,500.00'],
         ]);
+    });
+}
+
+/**
+ * The annual payers' tuition charges (pilot plan F2.4), by first name: [amount, its offer, the offer's last day, its
+ * adjustments in force by kind, what is placed on it by the payments' received days, what is owed].
+ *
+ * @return array<string, array{string, string|null, string|null, array<string, string>, array<string, string>, string}>
+ */
+function demoAnnualTuition(): array
+{
+    $tuition = FeeHead::query()->where('code', 'TUI')->sole()->id;
+    $annual = FeeEnrolmentPlan::query()->where('plan', FeePlan::Annual)->with('feeEnrolment')->get()->map(fn (FeeEnrolmentPlan $row): string => $row->feeEnrolment->enrolment_id)->all();
+    $rows = [];
+    foreach (FeeCharge::query()->whereIn('enrolment_id', $annual)->where('fee_head_id', $tuition)->with('student')->get() as $charge) {
+        $adjusted = [];
+        foreach (Outstanding::inForce()->where('fee_charge_adjustments.fee_charge_id', $charge->id)->get() as $adjustment) {
+            $adjusted[$adjustment->kind->value] = $adjustment->amount->format();
+        }
+        ksort($adjusted);
+        $placed = [];
+        foreach (Outstanding::allocationsInForce()->where('fee_allocations.fee_charge_id', $charge->id)->with('line.payment')->get() as $allocation) {
+            $placed[$allocation->line->payment->received_on->toDateString()] = $allocation->amount->format();
+        }
+        $rows[$charge->student->first_name] = [$charge->amount->format(), $charge->plan_discount_amount?->format(), $charge->plan_discount_by?->toDateString(), $adjusted, $placed, Outstanding::ofCharge($charge)->format()];
+    }
+    ksort($rows);
+
+    return $rows;
+}
+
+/**
+ * "Publishes the pilot's annual plan at 5% with 30 days to pay, and quarterly and half-yearly with no discount"; "seeds
+ * a lump-sum payer who paid Nu. 1,42,500 in March and holds the discount of Nu. 7,500"; "seeds a second child with a 5%
+ * Sibling concession who paid in March and was charged exactly Nu. 1,35,000 net"; "seeds an annual payer who paid on
+ * 1 April and still owes the Nu. 7,500" (pilot plan F2.4). Checked on the file's one seed (Phase G review M-2). Each
+ * March payment was entered on its day, so "Plan discounts given" lists two and flags none (R189).
+ */
+function demoPilotDiscounts(School $pilot): void
+{
+    inSchool($pilot, function (): void {
+        $version = FeeScheduleVersion::query()->where('status', ScheduleStatus::Published)->with('terms')->sole();
+        expect(array_map(fn (string $rate): string => DiscountRate::normalise($rate), $version->rates()))->toEqual(['monthly' => '0.000000', 'quarterly' => '0.000000', 'half_yearly' => '0.000000', 'annual' => '0.050000'])
+            ->and(array_filter($version->payBy(), fn (?int $days): bool => $days !== null))->toBe(['annual' => 30]);
+
+        expect(demoAnnualTuition())->toBe([
+            // The lump-sum payer.
+            'Pelden' => ['Nu. 150,000.00', 'Nu. 7,500.00', '2026-03-31', ['plan_discount' => 'Nu. 7,500.00'], ['2026-03-20' => 'Nu. 142,500.00'], 'Nu. 0.00'],
+            // Paid on 1 April: too late, Nu. 7,500 still owed.
+            'Rinzin' => ['Nu. 150,000.00', 'Nu. 7,500.00', '2026-03-31', [], ['2026-04-01' => 'Nu. 142,500.00'], 'Nu. 7,500.00'],
+            // The second child: 5% Sibling on the full fee, Nu. 1,35,000 paid on 20 March, the discount earned.
+            'Yeshi' => ['Nu. 150,000.00', 'Nu. 7,500.00', '2026-03-31', ['concession' => 'Nu. 7,500.00', 'plan_discount' => 'Nu. 7,500.00'], ['2026-03-20' => 'Nu. 135,000.00'], 'Nu. 0.00'],
+        ]);
+
+        $rows = iterator_to_array(app(ReportRegistry::class)->get(FeeReports::PLAN_DISCOUNTS_GIVEN)->rows(['from' => '2026-03-01', 'to' => '2026-03-31']), false);
+        expect(array_column($rows, 'name'))->toBe(['Pelden Sample', 'Yeshi Fictive', __('fees.reports.total'), __('fees.reports.plan_discounts_given.late_total')])
+            ->and(array_column($rows, 'flag'))->toBe(['', ''])
+            ->and(array_column($rows, 'entered_on'))->toBe(['20 Mar 2026', '20 Mar 2026'])
+            ->and(array_map(fn (array $row): string => $row['amount'] instanceof Money ? $row['amount']->format() : '', array_slice($rows, 2)))->toBe(['Nu. 15,000.00', 'Nu. 0.00']);
     });
 }
 
@@ -527,7 +591,7 @@ function demoDirectorInbox(School $pilot): void
     http()->actingAs($director)->get('/s/'.DemoSeeder::PILOT.'/payables/approvals')->assertForbidden();
 }
 
-it('the seeded demo: two usable schools, the pilot\'s money side tied and nothing sent, its fee dates and quarterly payer, definers and RLS, seeded once, isolation', function (): void {
+it('the seeded demo: two usable schools, the pilot\'s money side tied and nothing sent, its fee dates, quarterly payer and plan discounts, definers and RLS, seeded once, isolation', function (): void {
     // One seed for every check that only reads it (Phase G review M-2). The queue is faked before it, so "nothing
     // sent" sees every job the seed queued; the isolation block signs a user in, so it runs last.
     Queue::fake();
@@ -538,6 +602,7 @@ it('the seeded demo: two usable schools, the pilot\'s money side tied and nothin
     demoDeposits($pilot);
     demoPilotDates($pilot);
     demoQuarterlyPayer($pilot);
+    demoPilotDiscounts($pilot);
     demoPilotRules($pilot, $second);
     demoDefinersAndRls();
     demoSeedsOnce();

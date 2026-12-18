@@ -35,6 +35,7 @@ use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\ChargeFactsReader;
 use App\Modules\Fees\Queries\DepositsHeld;
 use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Fees\Queries\PlanDiscountOffers;
 use App\Modules\Fees\Queries\StudentFeeSummary;
 use App\Modules\Fees\RefundStatus;
 use App\Modules\Fees\Support\DepositAccounts;
@@ -583,6 +584,7 @@ class StudentFees extends Component
             'headOptions' => $heads?->map(fn (FeeHead $head): string => $head->name)->all() ?? [],
             'onceHead' => $heads?->get($this->chargeHead)?->basis->isOnce() ?? false,
             'deposit' => $deposit,
+            'hints' => array_map(PlanDiscountOffers::hint(...), PlanDiscountOffers::forStudent($student->id, $today)),
             'studentUrl' => $this->may('people.student.view') ? route('people.students.show', ['school' => $school, 'student' => $student]) : null,
         ])->title($student->fullName());
     }
@@ -656,10 +658,12 @@ class StudentFees extends Component
      * (not cancelled or written off already), and the months it may be cancelled from (`Y-m-d` => "July 2026": a plan
      * charge of several months not part cancelled already, review C1; its first month is the whole, so left out).
      *
+     * Each row also has its live plan discount offer worded (PlanDiscountOffers::text(), ruling C-10), or null.
+     *
      * Each row also has its status word (Calculation\ChargeStatus, with the school's grace days, D4), and each enrolment
      * what of its total is overdue.
      *
-     * @return array<string, array{rows: list<array{id: string, description: string, issued: string, due: string, amount: string, owed: string, status: string, tone: string, owing: bool, cancellable: bool, months: array<string, string>, waiting: string|null}>, owed: Money, overdue: Money}>
+     * @return array<string, array{rows: list<array{id: string, description: string, issued: string, due: string, amount: string, owed: string, offer: string|null, status: string, tone: string, owing: bool, cancellable: bool, months: array<string, string>, waiting: string|null}>, owed: Money, overdue: Money}>
      */
     private static function charges(Student $student, bool $actions): array
     {
@@ -669,6 +673,7 @@ class StudentFees extends Component
         $today = app(SchoolClock::class)->today();
         $grace = app(Settings::class)->int('fees.grace_days');
         $taken = $actions ? Outstanding::takenOff($charges) : [];
+        $offers = PlanDiscountOffers::live([$student->id], $today);
         $waiting = $actions ? FeeAdjustmentRequest::query()->whereIn('fee_charge_id', $charges->modelKeys())->where('status', AdjustmentRequestStatus::Submitted)->pluck('kind', 'fee_charge_id') : collect();
         $byEnrolment = [];
         foreach ($charges as $charge) {
@@ -689,6 +694,7 @@ class StudentFees extends Component
                 'due' => $charge->due_on->translatedFormat(Column::DATE_FORMAT),
                 'amount' => $charge->amount->format(),
                 'owed' => $outstanding->format(),
+                'offer' => isset($offers[$charge->id]) ? PlanDiscountOffers::text($offers[$charge->id]['offer'], $offers[$charge->id]['by']) : null,
             ];
             $byEnrolment[$charge->enrolment_id]['owed'] = ($byEnrolment[$charge->enrolment_id]['owed'] ?? Money::zero())->plus($outstanding);
             $byEnrolment[$charge->enrolment_id]['overdue'] = ($byEnrolment[$charge->enrolment_id]['overdue'] ?? Money::zero())->plus($status === ChargeState::Overdue ? $outstanding : Money::zero());

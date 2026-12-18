@@ -12,7 +12,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 /**
  * One of a child's dues (ChildFees::dues), for the parent app. Amounts are ngultrum with two decimals (P6).
  *
- * @property array{charge_id: string, description: string, head: string, amount: Money, paid: Money, owed: Money, due_on: CarbonImmutable, status: 'paid'|'due'|'part_paid'|'overdue'} $resource
+ * @property array{charge_id: string, description: string, head: string, amount: Money, paid: Money, owed: Money, due_on: CarbonImmutable, status: 'paid'|'due'|'part_paid'|'overdue', discount: array{amount: Money, by: CarbonImmutable, text: string}|null} $resource
  */
 final class DueResource extends JsonResource
 {
@@ -20,7 +20,7 @@ final class DueResource extends JsonResource
     public static $wrap = null;
 
     /**
-     * @return array{charge_id: string, description: string, head: string, amount: string, paid: string, owed: string, due_on: string, status: 'paid'|'due'|'part_paid'|'overdue'}
+     * @return array{charge_id: string, description: string, head: string, amount: string, paid: string, owed: string, due_on: string, status: 'paid'|'due'|'part_paid'|'overdue', discount: array{amount: string, by: string, text: string}|null}
      */
     public function toArray(Request $request): array
     {
@@ -41,6 +41,16 @@ final class DueResource extends JsonResource
             'due_on' => $due['due_on']->toDateString(),
             /** `overdue` once the due day and the school's grace days have passed with something owed. */
             'status' => $due['status'],
+            /**
+             * While a plan discount can still be earned on it (the charge is owed at full price until then): the
+             * discount, the last day to pay by (Y-m-d) and the line to show ("Nu. 7,500.00 less if paid by 31 Mar
+             * 2026"); else null.
+             */
+            'discount' => $due['discount'] === null ? null : [
+                'amount' => $due['discount']['amount']->formatPlain(),
+                'by' => $due['discount']['by']->toDateString(),
+                'text' => $due['discount']['text'],
+            ],
         ];
     }
 }

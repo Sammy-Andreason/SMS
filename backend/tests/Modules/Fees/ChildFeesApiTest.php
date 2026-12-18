@@ -140,7 +140,8 @@ it('answers the figures and dues for a parent\'s own child', function (): void {
         ->and($response->json('dues'))->toHaveCount(9)
         ->and($response->json('dues.0'))->toMatchArray(['amount' => '14000.00', 'paid' => '14000.00', 'owed' => '0.00', 'due_on' => '2026-03-10', 'status' => 'paid', 'head' => $tuition])
         ->and($response->json('dues.1'))->toMatchArray(['paid' => '6000.00', 'owed' => '8000.00', 'status' => 'overdue'])
-        ->and(array_keys((array) $response->json('dues.0')))->toBe(['charge_id', 'description', 'head', 'amount', 'paid', 'owed', 'due_on', 'status']);
+        ->and(array_keys((array) $response->json('dues.0')))->toBe(['charge_id', 'description', 'head', 'amount', 'paid', 'owed', 'due_on', 'status', 'discount'])
+        ->and($response->json('dues.0.discount'))->toBeNull();
 });
 
 it('answers 404 for a child of another family, a child whose link ended, and another school\'s child', function (): void {

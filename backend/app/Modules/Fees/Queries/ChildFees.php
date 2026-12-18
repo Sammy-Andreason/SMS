@@ -27,12 +27,14 @@ use Illuminate\Support\Facades\DB;
  * less its cancellations in force (a charge cancelled in full is left out), what is paid (its allocations in force)
  * and what is owed (Outstanding's statement, so concessions and write-offs in force are off it too), with one of four
  * status words: paid (nothing owed), overdue (owed, and its due day plus `fees.grace_days` is before today: D4, as
- * fee status and ChargeStatus count it), part paid (owed, some paid, not yet overdue), else due.
+ * fee status and ChargeStatus count it), part paid (owed, some paid, not yet overdue), else due. A charge owed at full
+ * price while its plan discount can still be earned carries the offer (PlanDiscountOffers; pilot plan F2.4, ruling
+ * C-10), else null.
  */
 final class ChildFees
 {
     /**
-     * @return list<array{charge_id: string, description: string, head: string, amount: Money, paid: Money, owed: Money, due_on: CarbonImmutable, status: 'paid'|'due'|'part_paid'|'overdue'}>
+     * @return list<array{charge_id: string, description: string, head: string, amount: Money, paid: Money, owed: Money, due_on: CarbonImmutable, status: 'paid'|'due'|'part_paid'|'overdue', discount: array{amount: Money, by: CarbonImmutable, text: string}|null}>
      */
     public static function dues(Student $student, CarbonImmutable $today): array
     {
@@ -52,6 +54,7 @@ final class ChildFees
             ->orderBy('f.due_on')->orderBy('f.position')->orderBy('f.id')
             ->get();
 
+        $offers = PlanDiscountOffers::live([$student->id], $today);
         $dues = [];
         foreach ($rows as $row) {
             /** @var object{id: string, amount: int|string, cancelled: int|string, allocated: int|string, owed: int|string, due_on: string, description: string, head: string} $row */
@@ -75,6 +78,8 @@ final class ChildFees
                     $paid->isPositive() => 'part_paid',
                     default => 'due',
                 },
+                // Owed at full price while its plan discount can still be earned (pilot plan F2.4, ruling C-10).
+                'discount' => isset($offers[$row->id]) ? ['amount' => $offers[$row->id]['offer'], 'by' => $offers[$row->id]['by'], 'text' => PlanDiscountOffers::text($offers[$row->id]['offer'], $offers[$row->id]['by'])] : null,
             ];
         }
 
@@ -85,7 +90,7 @@ final class ChildFees
      * The dues summed: what is owed, what of it is overdue, what is paid on them, and the advance the child may still
      * use (Outstanding::usableAdvance). $dues are dues() already read for the same child and day, when the caller has them.
      *
-     * @param  list<array{charge_id: string, description: string, head: string, amount: Money, paid: Money, owed: Money, due_on: CarbonImmutable, status: string}>|null  $dues
+     * @param  list<array{charge_id: string, description: string, head: string, amount: Money, paid: Money, owed: Money, due_on: CarbonImmutable, status: string, discount: array{amount: Money, by: CarbonImmutable, text: string}|null}>|null  $dues
      * @return array{owed: Money, overdue: Money, paid: Money, advance: Money}
      */
     public static function summary(Student $student, CarbonImmutable $today, ?array $dues = null): array

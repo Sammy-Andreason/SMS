@@ -12,7 +12,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 /**
  * A child's fees for the parent app: the figures (ChildFees::summary) and the dues, not wrapped in `data`.
  *
- * @property array{summary: array{owed: Money, overdue: Money, paid: Money, advance: Money}, dues: list<array{charge_id: string, description: string, head: string, amount: Money, paid: Money, owed: Money, due_on: CarbonImmutable, status: 'paid'|'due'|'part_paid'|'overdue'}>} $resource
+ * @property array{summary: array{owed: Money, overdue: Money, paid: Money, advance: Money}, dues: list<array{charge_id: string, description: string, head: string, amount: Money, paid: Money, owed: Money, due_on: CarbonImmutable, status: 'paid'|'due'|'part_paid'|'overdue', discount: array{amount: Money, by: CarbonImmutable, text: string}|null}>} $resource
  */
 final class ChildFeesResource extends JsonResource
 {
