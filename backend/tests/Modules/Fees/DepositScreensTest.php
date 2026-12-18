@@ -206,6 +206,9 @@ it('shows a deposit released in full as released, with its voucher and day, and 
     ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'student' => $studentId] = DepositReleaseFixtures::school();
     $student = Student::query()->findOrFail($studentId);
 
+    // Nothing asked back: its pill says "Held".
+    Livewire::test(StudentFees::class, ['student' => $student])->assertSeeHtml('ui-pill-good">'.__('fees.student.deposits.status.standing').'</span>');
+
     // Asked back in part: still held in part, and no Void (VoidDeposit would refuse it).
     $release = DepositReleaseFixtures::approved($school, $studentId, $principal, $accountant, 4_000, 0, 0);
     Livewire::test(StudentFees::class, ['student' => $student])
@@ -216,10 +219,11 @@ it('shows a deposit released in full as released, with its voucher and day, and 
     app(VoidDepositRelease::class)->handle($release, 'Asked for the wrong amount');
     $whole = DepositReleaseFixtures::approved($school, $studentId, $principal, $accountant, 10_000, 2_500, 0);
     DepositReleaseFixtures::markPaid($whole->refresh());
-    $tab = Livewire::test(StudentFees::class, ['student' => $student])
+    Livewire::test(StudentFees::class, ['student' => $student])
         ->assertSee(__('fees.student.deposits.status.released', ['voucher' => 'RF-2026-000001', 'date' => '15 Nov 2026']))
+        // No deposit's pill says "Held" ("Held in advance" elsewhere on the tab is the advance).
+        ->assertDontSeeHtml('ui-pill-good">'.__('fees.student.deposits.status.standing').'</span>')
         ->assertDontSeeHtml('wire:click="askVoidDeposit(');
-    expect(array_column($tab->viewData('deposit')['deposits'], 'status'))->not->toContain(__('fees.student.deposits.status.standing'));
 });
 
 it('shows the principal\'s reason beside a rejected release on the student\'s fees tab (pilot browser test, Minor 12)', function (): void {
