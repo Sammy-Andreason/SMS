@@ -93,6 +93,9 @@ class Index extends Component
     #[Locked]
     public ?string $confirmedPaymentId = null;
 
+    /** @var array{string, array{refusal: string|null, elsewhere: string|null, warnings: list<string>}}|null this request's numberCheck(), with the claim and account it is of (not kept between requests; nothing is written between askConfirm() and the render) */
+    private ?array $numberMemo = null;
+
     public function boot(): void
     {
         $this->requirePermission(FeesPermission::CLAIM_VERIFY);
@@ -156,7 +159,7 @@ class Index extends Component
             return;
         }
         // A number the confirm would refuse (shown in the panel, which then offers no Confirm): nothing is asked.
-        if ($this->refusedNumber($claim)) {
+        if (self::refused($this->numberCheck($claim))) {
             return;
         }
         $this->ask('confirm', $claim->id);
@@ -310,13 +313,44 @@ class Index extends Component
     }
 
     /**
-     * Whether the claim's number is refused into the account chosen: the payment form's own refusal (DuplicateReference)
-     * or the school-wide one (ClaimJournal::usedElsewhere(): a payment into another account, or a security deposit).
+     * The claim's number checked into the account chosen, read once a request: the payment form's own refusal
+     * (DuplicateReference), the school-wide one (ClaimJournal::usedElsewhere(): a payment into another account, or a
+     * security deposit), and the payments' warnings. The payments' warnings only: the waiting proof with this number
+     * (the finding's claimWaiting) is this claim. A deposit's is the refusal `elsewhere`, which says what to do; its
+     * warning would offer the payment form's "same transfer" tick, which a claim has not (pilot browser test, Major 2).
+     * With no account chosen, nothing.
+     *
+     * @return array{refusal: string|null, elsewhere: string|null, warnings: list<string>}
      */
-    private function refusedNumber(FeePaymentClaim $claim): bool
+    private function numberCheck(FeePaymentClaim $claim): array
     {
-        return Str::isUuid($this->account) && (DuplicateReference::lookup($this->account, $claim->method, $claim->journal_number)->refusal !== null
-            || ClaimJournal::usedElsewhere($claim->journal_key, $this->account) !== null);
+        $key = $claim->id.'|'.$this->account;
+        if ($this->numberMemo === null || $this->numberMemo[0] !== $key) {
+            $check = ['refusal' => null, 'elsewhere' => null, 'warnings' => []];
+            if (Str::isUuid($this->account)) {
+                $finding = DuplicateReference::lookup($this->account, $claim->method, $claim->journal_number);
+                $check = [
+                    'refusal' => $finding->refusal?->message(),
+                    'elsewhere' => ClaimJournal::usedElsewhere($claim->journal_key, $this->account)?->message(),
+                    'warnings' => array_values(array_map(fn (DuplicateWarning $warning): string => $warning->message(),
+                        array_filter($finding->warnings, fn (DuplicateWarning $warning): bool => $warning->kind !== DuplicateWarningKind::Deposit))),
+                ];
+            }
+            $this->numberMemo = [$key, $check];
+        }
+
+        return $this->numberMemo[1];
+    }
+
+    /**
+     * Whether the confirm would refuse the number (numberCheck()): the panel then offers no Confirm, and askConfirm()
+     * asks nothing.
+     *
+     * @param  array{refusal: string|null, elsewhere: string|null}  $check
+     */
+    private static function refused(array $check): bool
+    {
+        return $check['refusal'] !== null || $check['elsewhere'] !== null;
     }
 
     /** The claim open in the panel, while it is still there to check. */
@@ -360,24 +394,11 @@ class Index extends Component
      * dialog asks.
      *
      * @param  array{child: string, amount: string, method: string, journal: string, paidOn: string, sentBy: string, sentAt: string, note: string|null}  $row
-     * @return array{id: string, child: string, amount: string, method: string, journal: string, paidOn: string, sentBy: string, sentAt: string, note: string|null, accountOptions: array<string, string>, refusal: string|null, elsewhere: string|null, warnings: list<string>, question: string|null}
+     * @return array{id: string, child: string, amount: string, method: string, journal: string, paidOn: string, sentBy: string, sentAt: string, note: string|null, accountOptions: array<string, string>, refusal: string|null, elsewhere: string|null, refused: bool, warnings: list<string>, question: string|null}
      */
     private function panel(FeePaymentClaim $claim, array $row): array
     {
-        $refusal = null;
-        $elsewhere = null;
-        $warnings = [];
-        if (Str::isUuid($this->account)) {
-            $finding = DuplicateReference::lookup($this->account, $claim->method, $claim->journal_number);
-            $refusal = $finding->refusal?->message();
-            $elsewhere = ClaimJournal::usedElsewhere($claim->journal_key, $this->account)?->message();
-            // The payments' warnings only: the waiting proof with this number ($finding->claimWaiting) is this claim. A
-            // deposit's is the refusal above, which says what to do; its warning would offer the payment form's "same
-            // transfer" tick, which a claim has not (pilot browser test, Major 2).
-            $warnings = array_values(array_map(fn (DuplicateWarning $warning): string => $warning->message(),
-                array_filter($finding->warnings, fn (DuplicateWarning $warning): bool => $warning->kind !== DuplicateWarningKind::Deposit)));
-        }
-
+        $check = $this->numberCheck($claim);
         $options = app(DepositAccounts::class)->forMethod($claim->method);
         $question = match ($this->asked('confirm') === $claim->id ? 'confirm' : ($this->asked('reject') === $claim->id ? 'reject' : '')) {
             'confirm' => (string) __('fees.claims.confirm_ask', ['amount' => $row['amount'], 'child' => $row['child'], 'account' => $options[$this->account] ?? '']),
@@ -396,9 +417,10 @@ class Index extends Component
             'sentAt' => $row['sentAt'],
             'note' => $row['note'],
             'accountOptions' => $options,
-            'refusal' => $refusal,
-            'elsewhere' => $elsewhere,
-            'warnings' => $warnings,
+            'refusal' => $check['refusal'],
+            'elsewhere' => $check['elsewhere'],
+            'refused' => self::refused($check),
+            'warnings' => $check['warnings'],
             'question' => $question,
         ];
     }
