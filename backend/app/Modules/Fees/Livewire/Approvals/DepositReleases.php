@@ -10,6 +10,7 @@ use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Queries\DepositsHeld;
 use App\Modules\Fees\Queries\FeeApprovals;
+use App\Modules\Fees\Queries\LeaverCharges;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\SchoolClock;
@@ -41,6 +42,9 @@ class DepositReleases extends Component
     /** @var array<string, Money>|null what each waiting release's student owes now, read once a render */
     private ?array $owed = null;
 
+    /** @var array<string, array{through: CarbonImmutable, amount: Money}>|null what is still to be billed to each leaver among them */
+    private ?array $still = null;
+
     /** @return Builder<FeeDepositRelease> */
     protected function query(): Builder
     {
@@ -56,7 +60,8 @@ class DepositReleases extends Component
             Column::make('refund_amount', 'fees.approvals.deposit.refund')->format(fn (FeeDepositRelease $row): string => $row->refund_amount->format()),
             Column::make('damages_amount', 'fees.approvals.deposit.damages')->format(fn (FeeDepositRelease $row): string => $row->damages_amount->format()),
             Column::make('fees_amount', 'fees.approvals.deposit.fees')->format(fn (FeeDepositRelease $row): string => $row->fees_amount->format()),
-            Column::make('owed', 'fees.approvals.deposit.owed')->format(fn (FeeDepositRelease $row): string => $this->owedBy($row->student_id)->format()),
+            Column::make('owed', 'fees.approvals.deposit.owed')->format(fn (FeeDepositRelease $row): string => $this->owedBy($row->student_id)->format()
+                .(($still = LeaverCharges::stillToBillText($this->stillToBill(), $row->student_id)) === null ? '' : ' · '.$still)),
             Column::make('reason', 'fees.approvals.reason'),
             Column::make('maker', 'fees.approvals.asked_by')->format(fn (FeeDepositRelease $row): string => $row->maker->display_name),
         ];
@@ -94,10 +99,26 @@ class DepositReleases extends Component
     private function owedBy(string $studentId): Money
     {
         if ($this->owed === null) {
-            $students = array_values(array_unique(FeeApprovals::depositReleases()->get(['student_id'])->map(fn (FeeDepositRelease $row): string => $row->student_id)->all()));
-            $this->owed = Outstanding::owedNow($students, CarbonImmutable::parse(app(SchoolClock::class)->today()->toDateString()));
+            $this->owed = Outstanding::owedNow($this->waitingStudents(), CarbonImmutable::parse(app(SchoolClock::class)->today()->toDateString()));
         }
 
         return $this->owed[$studentId] ?? Money::zero();
+    }
+
+    /**
+     * What is still to be billed to each student of the waiting releases who has left (LeaverCharges::stillToBill(),
+     * final review A, I3), read once a render.
+     *
+     * @return array<string, array{through: CarbonImmutable, amount: Money}>
+     */
+    private function stillToBill(): array
+    {
+        return $this->still ??= LeaverCharges::stillToBill($this->waitingStudents());
+    }
+
+    /** @return list<string> the students of the waiting releases */
+    private function waitingStudents(): array
+    {
+        return array_values(array_unique(FeeApprovals::depositReleases()->get(['student_id'])->map(fn (FeeDepositRelease $row): string => $row->student_id)->all()));
     }
 }

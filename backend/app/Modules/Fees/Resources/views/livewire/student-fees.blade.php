@@ -140,7 +140,7 @@
     @if ($releasing)
         <section class="ui-panel flex flex-col gap-3" aria-labelledby="student-fees-release-deposit">
             <h2 id="student-fees-release-deposit" class="m-0 text-[18px]">{{ __('fees.student.release.title') }}</h2>
-            <p class="m-0 text-muted">{{ __('fees.student.release.held', ['amount' => $deposit['available']]) }} · {{ __('fees.student.release.owed', ['amount' => $deposit['owedNow']]) }}</p>
+            <p class="m-0 text-muted">{{ __('fees.student.release.held', ['amount' => $deposit['available']]) }} · {{ __('fees.student.release.owed', ['amount' => $deposit['owedNow']]) }}@if ($deposit['stillToBill'] !== null) · {{ $deposit['stillToBill'] }}@endif</p>
             <x-ui::form submit="saveRelease" :submit-label="__('fees.student.release.save')">
                 <x-ui::field.money name="releaseRefund" :label="__('fees.student.release.refund')" />
                 <x-ui::field.money name="releaseDamages" :label="__('fees.student.release.damages')" />

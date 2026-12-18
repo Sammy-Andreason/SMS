@@ -5,20 +5,25 @@ declare(strict_types=1);
 use App\Modules\Fees\Actions\AssignFeeHead;
 use App\Modules\Fees\Actions\GenerateDues;
 use App\Modules\Fees\Actions\Input\PaymentLineInput;
+use App\Modules\Fees\Actions\Input\RecordDepositInput;
 use App\Modules\Fees\Actions\PublishSchedule;
+use App\Modules\Fees\Actions\RecordDeposit;
 use App\Modules\Fees\Actions\SaveFeeHead;
 use App\Modules\Fees\Actions\SettleLeaver;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\Calculation\LeaverCancellation;
 use App\Modules\Fees\LeaverChargedThrough;
+use App\Modules\Fees\Livewire\Approvals\DepositReleases as DepositReleaseApprovals;
 use App\Modules\Fees\Livewire\Calendar;
 use App\Modules\Fees\Livewire\NeedsAttention\Leavers;
+use App\Modules\Fees\Livewire\StudentFees;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeScheduleVersion;
+use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\DuesContext;
 use App\Modules\Fees\Queries\LeaverCharges;
 use App\Modules\Fees\Queries\NeedsAttention;
@@ -38,8 +43,10 @@ use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
+use Tests\Support\DepositReleases;
 use Tests\Support\FeeCancellations;
 use Tests\Support\FeeConcessions;
 use Tests\Support\FeeDues;
@@ -437,3 +444,36 @@ it('accepts month and half_year for the setting, refuses anything else, and need
     expect(fn () => app(SaveSetting::class)->handle(LeaverChargedThrough::SETTING, 'month'))->toThrow(AuthorizationException::class)
         ->and($saved())->toBe('half_year');
 });
+
+it('shows on the deposit release form and the principal\'s row what is still to be billed through the half-year for a leaver, and nothing under the month rule (final review A, I3)', function (bool $halfYear, ?string $line): void {
+    // A monthly payer, paid up to April, leaves on 14 April; on 20 April the accountant asks to release her deposit.
+    Carbon::setTestNow('2026-04-20 10:00:00');
+    $fixture = lctSchool('monthly');
+    if ($halfYear) {
+        lctHalfYear();
+    }
+    $pema = FeeEnrolments::enrol($fixture['section'], 'Pema');
+    FeeDues::generate($pema, '2026-04-14');
+    FeePayments::record([new PaymentLineInput($pema->student_id, Money::ngultrum(25_000))], on: '2026-04-10', ref: 'MB-LCT-9001');
+    lctLeave($pema, '2026-04-14');
+    app(RecordDeposit::class)->handle(new RecordDepositInput((string) Str::uuid7(), $pema->student_id, Money::ngultrum(12_500), CarbonImmutable::parse('2026-03-12'), PaymentMethod::BankTransfer, FeePayments::account(), 'BT-LCT-1'));
+    $student = Student::query()->findOrFail($pema->student_id);
+    $today = CarbonImmutable::parse('2026-04-20');
+
+    $still = LeaverCharges::stillToBill([$student->id])[$student->id] ?? null;
+    expect($still === null ? null : [$still['through']->toDateString(), $still['amount']->format()])
+        ->toBe($halfYear ? ['2026-08-31', 'Nu. 50,000.00'] : null);
+
+    $form = Livewire::test(StudentFees::class, ['student' => $student])->call('openRelease')
+        ->assertSee(__('fees.student.release.owed', ['amount' => 'Nu. 0.00']));
+    $line === null ? $form->assertDontSee('Still to be billed') : $form->assertSee($line);
+
+    // The screen only: the release is not blocked (an owner question whether it should wait).
+    DepositReleases::ask($student->id, 12_500, 0, 0);
+    ActsInSchool::signedIn($fixture['school'], $fixture['principal']);
+    $row = Livewire::test(DepositReleaseApprovals::class)->assertSee('Pema');
+    $line === null ? $row->assertDontSee('Still to be billed') : $row->assertSee($line);
+})->with([
+    'half-year rule' => [true, 'Still to be billed through August 2026: Nu. 50,000.00'],
+    'month rule' => [false, null],
+]);

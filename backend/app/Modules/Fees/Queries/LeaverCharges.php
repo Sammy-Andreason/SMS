@@ -7,6 +7,8 @@ namespace App\Modules\Fees\Queries;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\Calculation\CalendarDay;
+use App\Modules\Fees\Calculation\ExpectedCharge;
+use App\Modules\Fees\Calculation\ExpectedConcession;
 use App\Modules\Fees\Calculation\LeaverCancellation;
 use App\Modules\Fees\Calculation\LeaverSettlement;
 use App\Modules\Fees\ChargeSource;
@@ -17,6 +19,7 @@ use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
+use App\Platform\Money\Money;
 use App\Platform\Settings\Settings;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -35,6 +38,8 @@ use LogicException;
  *   principal);
  * - chargedThrough(), halfYears(): the day a leaver is charged through, the month they left in or the half-year
  *   (pilot plan F3.1, `fees.leaver.charged_through`), and the year's half-years it reads (R35);
+ * - stillToBill(): what dues generation would still bill a leaver through their charged-through day (the deposit
+ *   release screens, final review A, I3);
  * - plan(): the settlement as read now, for the worklist (SettleLeaver works it out again under its locks), from the
  *   charged-through day as SettleLeaver takes it;
  * - reissuable(): the settlement's cancellations in force (`leaving_from` set, review I3) on an enrolment's charges
@@ -82,6 +87,57 @@ final class LeaverCharges
 
         return LeaverSettlement::chargedThrough(CarbonImmutable::parse($enrolment->left_on->toDateString()), $rule,
             $rule === LeaverChargedThrough::HalfYear ? self::halfYears($enrolment->academic_year_id) : []);
+    }
+
+    /**
+     * What is still to be billed to each of $studentIds who has left (final review A, I3): the charges dues generation
+     * would still make for their left enrolments through the day each is charged through (DuesInputs::charges(), the
+     * dues run's own calculation, so no second copy of the rule), less the concessions written with them; with the
+     * latest charged-through day. Under the half-year rule a monthly payer who left in April is still billed May to
+     * August as each falls due, so "owed now" alone says nothing of them. Students with nothing to bill left out. A
+     * plain read for the deposit release screens; it blocks nothing.
+     *
+     * @param  list<string>  $studentIds
+     * @return array<string, array{through: CarbonImmutable, amount: Money}>
+     */
+    public static function stillToBill(array $studentIds): array
+    {
+        if ($studentIds === []) {
+            return [];
+        }
+        $leavers = Enrolment::query()->whereIn('student_id', $studentIds)->where('status', EnrolmentStatus::Left)->whereNotNull('left_on')
+            ->with('academicYear')->orderBy('id')->get();
+        if ($leavers->isEmpty()) {
+            return [];
+        }
+        $context = new DuesContext;
+        $inputs = DuesInputs::forMany($leavers, $context);
+        $still = [];
+        foreach ($leavers as $enrolment) {
+            $through = LeaverSettlement::chargedThrough(CarbonImmutable::parse((string) $enrolment->left_on?->toDateString()), $context->leaverRule(),
+                LeaverSettlement::halfYears($context->calendar($enrolment->academic_year_id)));
+            $amount = Money::sum(array_map(fn (ExpectedCharge $charge): Money => $charge->amount->minus(Money::sum(array_map(fn (ExpectedConcession $c): Money => $c->amount, $charge->concessions))),
+                ($inputs[$enrolment->id] ?? null)?->charges($through) ?? []));
+            if ($amount->isPositive()) {
+                $before = $still[$enrolment->student_id] ?? null;
+                $still[$enrolment->student_id] = ['through' => $before === null ? $through : max($before['through'], $through), 'amount' => $amount->plus($before['amount'] ?? Money::zero())];
+            }
+        }
+
+        return $still;
+    }
+
+    /**
+     * "Still to be billed through August 2026: Nu. 50,000.00" for $studentId, or null when stillToBill() has nothing
+     * for them: the one wording on the release form and the principal's row.
+     *
+     * @param  array<string, array{through: CarbonImmutable, amount: Money}>  $still  stillToBill()'s answer
+     */
+    public static function stillToBillText(array $still, string $studentId): ?string
+    {
+        $one = $still[$studentId] ?? null;
+
+        return $one === null ? null : (string) __('fees.deposit.still_to_bill', ['month' => $one['through']->translatedFormat('F Y'), 'amount' => $one['amount']->format()]);
     }
 
     /** The school's leaver rule, `fees.leaver.charged_through` (pilot plan F3.1). */
