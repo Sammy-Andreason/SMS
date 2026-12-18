@@ -347,7 +347,10 @@ it('gives it at the void of late money when in-time money is over the net price:
     expect(pdlDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-04-05', 'given']])
         ->and(pdlOwed($charge))->toBe('Nu. 0.00')
         ->and(Outstanding::allocationsInForce()->where('fee_allocations.fee_charge_id', $charge->id)->sole()->amount->format())->toBe('Nu. 142,500.00')
-        ->and(pdlAdvance($pema))->toBe('Nu. 7,500.00');
+        ->and(pdlAdvance($pema))->toBe('Nu. 7,500.00')
+        // The move of other payments' money is audited (final review B, M5).
+        ->and(AuditEvent::query()->where('action', SettlePlanDiscount::SURPLUS_MOVED)->sole()->after)
+        ->toMatchArray(['released' => 14_500_000, 'put_back' => 14_250_000, 'effective_on' => '2026-04-05']);
     DepositReleases::assertTied($pema->student_id);
 });
 

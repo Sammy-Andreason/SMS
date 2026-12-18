@@ -52,6 +52,9 @@ final readonly class SettlePlanDiscount
 
     public const string TAKEN_BACK = 'fees.discount.taken_back';
 
+    /** The audit of a rebalance (final review B, M5): other payments' money released and put back on the charge. */
+    public const string SURPLUS_MOVED = 'fees.discount.surplus_moved';
+
     public function __construct(private Poster $poster, private AuditWriter $audit, private ReverseAdjustment $reverse) {}
 
     /** @param  list<string>  $chargeIds */
@@ -139,7 +142,8 @@ final readonly class SettlePlanDiscount
      * On $chargeId, each of $allocations released (a releasing row, P9) on $on, then put back on the charge from the
      * same lines, in that order, up to what leaves room for the discount (P8): afterRelease()'s rebalance, done by a
      * void after its reversals and by ReleaseAllocation::handle() after its P9. Under the caller's locks ($allocations'
-     * payments locked with its own, step 6) and $on's month.
+     * payments locked with its own, step 6) and $on's month. `fees.discount.surplus_moved` written (final review B, M5:
+     * a holder of fees.payment.void alone moves other payments' money here, R183).
      *
      * @param  list<FeeAllocation>  $allocations
      */
@@ -153,6 +157,7 @@ final readonly class SettlePlanDiscount
             $released = $released->plus($allocation->amount);
         }
         $facts = Outstanding::planDiscountFacts([$chargeId])[$chargeId] ?? throw new LogicException('A rebalanced charge has an offer.');
+        $putBack = Money::zero();
         $room = $facts->amount->minusAllowingNegative($facts->allocated)->minusAllowingNegative($facts->otherAdjustments)->minusAllowingNegative($facts->offer ?? Money::zero());
         foreach ($allocations as $allocation) {
             $amount = $allocation->amount->min($room);
@@ -162,7 +167,12 @@ final readonly class SettlePlanDiscount
             $back = FeeAllocation::query()->create(['fee_payment_line_id' => $allocation->fee_payment_line_id, 'fee_charge_id' => $chargeId, 'amount' => $amount, 'allocated_on' => $on->toDateString(), 'at_receipt' => false, 'by_user_id' => $userId]);
             $this->poster->post(AdvanceApplied::request($back->id, $charge->student_id, $amount, $on, (string) __('fees.advance.journal', ['charge' => $charge->description])));
             $room = $room->minus($amount);
+            $putBack = $putBack->plus($amount);
         }
+        $this->audit->record(self::SURPLUS_MOVED, $charge, after: [
+            'allocations' => array_map(fn (FeeAllocation $allocation): string => $allocation->id, $allocations),
+            'released' => $released->chhetrum, 'put_back' => $putBack->chhetrum, 'effective_on' => $on->toDateString(),
+        ]);
     }
 
     /**
