@@ -63,7 +63,7 @@ final readonly class SetPlanForMany
                 throw new FieldError('form', 'fees.setup.not_found');
             }
 
-            $feeEnrolmentIds = $enrolments->map(fn (Enrolment $enrolment): string => $this->ensure->handle($enrolment)->id)->values()->all();
+            $feeEnrolmentIds = $enrolments->map(fn (Enrolment $enrolment): string => $this->ensureFor($enrolment))->values()->all();
             $locked = FeeEnrolment::query()->whereIn('id', $feeEnrolmentIds)->orderBy('id')->lockForUpdate()->get();
             // R41: the first student (in student id order) whose year's calendar has no rows of the plan.
             $billable = CalendarPlans::yearsWith($plan, array_values(array_unique($enrolments->map(fn (Enrolment $enrolment): string => $enrolment->academic_year_id)->values()->all())));
@@ -86,5 +86,20 @@ final readonly class SetPlanForMany
                 }
             }
         });
+    }
+
+    /**
+     * $enrolment's fee enrolment, made where it has none; a default plan missing from its year's calendar is refused
+     * naming the student (`plan`, `fees.setup.default_plan_not_in_calendar_for`; ledger m32).
+     */
+    private function ensureFor(Enrolment $enrolment): string
+    {
+        try {
+            return $this->ensure->handle($enrolment)->id;
+        } catch (FieldError $refused) {
+            throw EnsureFeeEnrolment::refusedAs($refused, [
+                'fees.enrolment.plan_not_in_calendar' => new FieldError('plan', 'fees.setup.default_plan_not_in_calendar_for', [...$refused->replace, 'name' => $enrolment->student->fullName()]),
+            ]);
+        }
     }
 }

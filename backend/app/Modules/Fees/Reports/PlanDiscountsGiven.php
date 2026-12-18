@@ -15,7 +15,9 @@ use App\Platform\Ui\Table\Column;
  * force given in the range (`from`, `to`; the discount's own day): the student, the class, the charge, the discount,
  * the offer's last day, and the payment that completed it (GivenPlanDiscounts, R191): its receipt, its received-on
  * day, the day it was entered (`recorded_at`, the school's day) and who entered it. A row whose payment was entered
- * after the last day is flagged "Entered late". With `flagged` = `late` only those rows are listed. Then the total of
+ * after the last day is flagged "Entered late". A discount taken back is listed again on the day it was taken back,
+ * below nothing and flagged "Taken back", so each month's total is that month's P23 net of reversals (final review
+ * B, M1). With `flagged` = `late` only those rows are listed. Then the total of
  * every discount in the range and the total of those flagged, whatever the filter.
  */
 final class PlanDiscountsGiven extends FeeReport
@@ -57,7 +59,7 @@ final class PlanDiscountsGiven extends FeeReport
         $lateTotal = Money::zero();
         foreach (GivenPlanDiscounts::between(...FeeReports::range($params)) as $given) {
             $enteredOn = $given['recordedAt'] === null ? null : $clock->local($given['recordedAt'])->startOfDay();
-            $late = $enteredOn !== null && $enteredOn->toDateString() > $given['by']->toDateString();
+            $late = ! $given['takenBack'] && $enteredOn !== null && $enteredOn->toDateString() > $given['by']->toDateString();
             $total = $total->plus($given['amount']);
             $lateTotal = $late ? $lateTotal->plus($given['amount']) : $lateTotal;
             if ($onlyLate && ! $late) {
@@ -73,7 +75,11 @@ final class PlanDiscountsGiven extends FeeReport
                 'received_on' => $given['receivedOn'] === null ? null : FeeReports::dayText($given['receivedOn']),
                 'entered_on' => $enteredOn === null ? null : FeeReports::dayText($enteredOn),
                 'entered_by' => $given['enteredBy'],
-                'flag' => $late ? (string) __('fees.reports.plan_discounts_given.entered_late') : '',
+                'flag' => match (true) {
+                    $given['takenBack'] => (string) __('fees.reports.plan_discounts_given.taken_back'),
+                    $late => (string) __('fees.reports.plan_discounts_given.entered_late'),
+                    default => '',
+                },
             ];
         }
         yield ['name' => (string) __('fees.reports.total'), 'amount' => $total];

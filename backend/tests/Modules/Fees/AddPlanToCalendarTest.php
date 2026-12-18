@@ -34,6 +34,7 @@ use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
+use Tests\Support\FeePayments;
 use Tests\Support\FeeRace;
 use Tests\Support\RaceHolder;
 
@@ -228,6 +229,13 @@ it('refuses making a fee enrolment on a default plan the year has no rows for', 
     // Path 3 of 3 (the default plan, through EnsureFeeEnrolment): no fee enrolment is made on it.
     expect(apcRefused(fn () => FeeEnrolments::ensure($karma)))->toBe($refusal)
         ->and(FeeEnrolment::query()->where('enrolment_id', $karma->id)->exists())->toBeFalse();
+
+    // The payment form says it on the student's line (final review B, M10); a batch plan change names the student
+    // (ledger m32).
+    $line = apcRefused(fn () => FeePayments::record([[$karma->student_id, 1_000]], on: '2026-11-15', ref: 'MB-APC-1'));
+    expect($line)->toStartWith('lines.0.student_id|fees.enrolment.plan_not_in_calendar: The 2026 fee calendar has no quarterly instalments.')
+        ->and(apcRefused(fn () => app(SetPlanForMany::class)->handle([$karma->id], FeePlan::Monthly, CarbonImmutable::parse('2026-12-01'))))
+        ->toBe('plan|fees.setup.default_plan_not_in_calendar_for: The 2026 fee calendar has no quarterly instalments, the default plan, so the fees of '.$karma->student->fullName().' cannot be set up. Add the plan on the Calendar screen first.');
 
     // Dues generation is not silent about it: the nightly shortcut finds Karma pending, and the run is refused,
     // which the job counts. Pema, already on monthly, is billed as before.

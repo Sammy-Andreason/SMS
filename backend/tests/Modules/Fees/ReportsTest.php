@@ -11,10 +11,12 @@ use App\Modules\Fees\Actions\RequestWriteOff;
 use App\Modules\Fees\Actions\VoidDeposit;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Actions\VoidRefund;
+use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\Livewire\Reports as ReportsScreen;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
@@ -23,6 +25,7 @@ use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Models\FeeReminder;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\PaymentMethod;
+use App\Modules\Fees\Posting\AdjustmentJournal;
 use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Queries\Defaulters;
 use App\Modules\Fees\RefundStatus;
@@ -36,6 +39,7 @@ use App\Modules\Ledger\Contracts\PostingKind;
 use App\Modules\Ledger\Contracts\PostingRequest;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Ledger\Models\Journal;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\GuardianRole;
 use App\Modules\People\Models\Enrolment;
@@ -864,13 +868,44 @@ it('flags a discount whose payment was entered on 5 April with a received-on dat
         ->call('export', 'xlsx')->assertOk();
 });
 
-it('leaves out a discount taken back, and one given outside the period', function (): void {
+it('shows a discount in the month it was given and its take-back in the month it was taken back, each month agreeing with the ledger (final review B, M1)', function (): void {
     ['school' => $school, 'pema' => $pema, 'karma' => $karma] = rpPlanSchool();
     $cheque = rpPayEntered($pema, 142_500, '2026-03-20', '2026-03-20 10:00:00');
     rpPayEntered($karma, 142_500, '2026-03-30', '2026-03-30 10:00:00');
+    // March closed; the cheque bounces on 15 April: the take-back lands on that day.
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
+    Carbon::setTestNow('2026-04-15 10:00:00');
     ActsInSchool::signedIn($school, FeeConcessions::userWith($school, Role::Principal));
     app(VoidPayment::class)->handle($cheque, 'Bounced');
+    $takenBack = __('fees.reports.plan_discounts_given.taken_back');
 
-    expect(array_column(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-03-01', 'to' => '2026-04-30']), 'name'))->toBe(['Karma Dorji', __('fees.reports.total'), __('fees.reports.plan_discounts_given.late_total')])
-        ->and(array_column(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-04-01', 'to' => '2026-04-30']), 'name'))->toBe([__('fees.reports.total'), __('fees.reports.plan_discounts_given.late_total')]);
+    $march = rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-03-01', 'to' => '2026-03-31']);
+    $april = rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-04-01', 'to' => '2026-04-30']);
+    expect(array_map(fn (array $row): array => [$row['name'], rpCell($row['amount']), $row['flag'] ?? null], $march))->toBe([
+        ['Pema Dorji', 'Nu. 7,500.00', ''],
+        ['Karma Dorji', 'Nu. 7,500.00', ''],
+        [__('fees.reports.total'), 'Nu. 15,000.00', null],
+        [__('fees.reports.plan_discounts_given.late_total'), 'Nu. 0.00', null],
+    ])
+        ->and(array_map(fn (array $row): array => [$row['name'], rpCell($row['amount']), $row['flag'] ?? null], $april))->toBe([
+            ['Pema Dorji', '-Nu. 7,500.00', $takenBack],
+            [__('fees.reports.total'), '-Nu. 7,500.00', null],
+            [__('fees.reports.plan_discounts_given.late_total'), 'Nu. 0.00', null],
+        ]);
+
+    // The ledger's P23, net of its reversals, by the journals' own days: the same each month.
+    $discounts = FeeChargeAdjustment::query()->where('kind', AdjustmentKind::PlanDiscount)->whereNull('reverses_adjustment_id')->get()->keyBy('id');
+    $ledger = function (string $from, string $to) use ($discounts): string {
+        $net = Money::zero();
+        foreach (Journal::query()->where('source_type', AdjustmentJournal::SOURCE_TYPE)->whereIn('source_id', $discounts->keys())->whereBetween('entry_date', [$from, $to])->get() as $journal) {
+            $amount = $discounts->get($journal->source_id)->amount ?? Money::zero();
+            $net = $journal->source_event === AdjustmentJournal::EVENT ? $net->plus($amount) : $net->minusAllowingNegative($amount);
+        }
+
+        return $net->format();
+    };
+    expect($ledger('2026-03-01', '2026-03-31'))->toBe(rpCell(rpRow($march, __('fees.reports.total'))['amount']))
+        ->and($ledger('2026-04-01', '2026-04-30'))->toBe(rpCell(rpRow($april, __('fees.reports.total'))['amount']))
+        // Outside the range: nothing.
+        ->and(array_column(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-05-01', 'to' => '2026-05-31']), 'name'))->toBe([__('fees.reports.total'), __('fees.reports.plan_discounts_given.late_total')]);
 });
