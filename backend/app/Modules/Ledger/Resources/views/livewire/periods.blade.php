@@ -7,9 +7,12 @@
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('ledger.books.eyebrow')" :title="__('ledger.periods.title')" :subtitle="__('ledger.periods.intro')" />
     <x-ui::flash />
-    @error('formError')
-        <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
-    @enderror
+    {{-- While the Close dialog is open its refusal shows in it only, never here as well (browser test M16). --}}
+    @if ($asking !== 'close')
+        @error('formError')
+            <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
+        @enderror
+    @endif
 
     @if ($asking === 'close')
         <x-ui::confirm-dialog :message="__('ledger.periods.close_confirm', ['month' => $closeMonth])" :warning="__('ledger.periods.close_warning')"
@@ -56,6 +59,8 @@
             </ul>
             @if ($notEnded !== null)
                 <p class="ui-note m-0">{{ __('ledger.periods.not_ended', ['day' => $notEnded]) }}</p>
+            @elseif ($blocked)
+                <p class="ui-note m-0">{{ __('ledger.periods.put_right_first') }}</p>
             @elseif ($mayClose)
                 <div>
                     <button type="button" class="ui-btn ui-btn-primary" wire:click="askClose('{{ $nextId }}')">{{ __('ledger.periods.close') }}</button>

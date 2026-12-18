@@ -1188,6 +1188,7 @@
     "ledger.periods.close_warning": "Nothing can be posted into it after this, until the principal reopens it.",
     "ledger.periods.checks_for_closer": "The month's checks are shown to whoever may close it.",
     "ledger.periods.not_ended": "This month can be closed from :day, once its last day has passed.",
+    "ledger.periods.put_right_first": "Put right each check marked Must be put right, then the month can be closed.",
     "ledger.periods.reopen": "Reopen the month",
     "ledger.periods.reopen_confirm": "Reopen :month?",
     "ledger.periods.reopen_warning": "Entries can be posted into it again until it is closed again.",

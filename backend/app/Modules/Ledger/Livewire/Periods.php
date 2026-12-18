@@ -70,12 +70,35 @@ class Periods extends Component
         return str_replace('.', '__', $name);
     }
 
-    /** Opens the Close dialog for the month the screen shows ($periodId), naming it, to whoever may close. */
+    /**
+     * Opens the Close dialog for the month the screen shows ($periodId), naming it, to whoever may close. While a check
+     * that blocks fails for it, no dialog opens: the refusal ClosePeriod would give shows above the checklist, once
+     * (browser test M16; which checks block is ClosePeriod's, unchanged).
+     */
     public function askClose(string $periodId): void
     {
         $this->requirePermission(ClosePeriod::PERMISSION);
         abort_unless(Str::isUuid($periodId), 403);
+        $next = $this->nextToClose();
+        $blocking = $next?->id === $periodId ? self::blocking($this->checks($next)) : [];
+        if ($blocking !== []) {
+            $this->stopAsking();
+            $this->attempt(fn () => throw new FieldError('form', 'ledger.close.blocked', ['checks' => implode(', ', array_map(fn (CloseCheckResult $result): string => CloseChecklist::label($result->name), $blocking))]));
+
+            return;
+        }
         $this->ask('close', $periodId);
+    }
+
+    /**
+     * The checks of $results that fail and block the close.
+     *
+     * @param  list<CloseCheckResult>  $results
+     * @return list<CloseCheckResult>
+     */
+    private static function blocking(array $results): array
+    {
+        return array_values(array_filter($results, fn (CloseCheckResult $result): bool => ! $result->passed && $result->blocks));
     }
 
     /**
@@ -186,6 +209,8 @@ class Periods extends Component
                 'hint' => self::reasonHint($result->name),
             ], $this->checks($next)),
             'mayClose' => $mayClose,
+            // A check that blocks fails: Close is not offered until it is put right (browser test M16).
+            'blocked' => $next !== null && $mayClose && self::blocking($this->checks($next)) !== [],
             // A month closes only after its last day (ClosePeriod refuses it before): the day it may be, while it may not.
             'notEnded' => $next === null || ClosePeriod::firstDayToClose($next)->toDateString() <= app(SchoolClock::class)->today()->toDateString()
                 ? null : ReportDates::dayText(ClosePeriod::firstDayToClose($next)),
