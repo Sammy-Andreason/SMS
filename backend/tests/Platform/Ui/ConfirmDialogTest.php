@@ -139,9 +139,8 @@ it('marks a required reason with a star and as required, and an optional one wit
     $none = (string) Blade::render('<x-ui::confirm-dialog message="Grant it?" />');
     $star = '<span class="text-bad" aria-hidden="true">*</span>';
 
-    expect($required)->toContain($star)->toContain('aria-required="true"')
-        ->and($optional)->not->toContain($star)->not->toContain('aria-required')
-        ->and($none)->not->toContain($star);
+    expect($required)->toContain($star)->toContain('aria-required="true"');
+    expect(str_contains($optional, $star) || str_contains($optional, 'aria-required') || str_contains($none, $star))->toBeFalse();
 });
 
 it('stars the reason of a row action that asks for one (browser test M12)', function (): void {

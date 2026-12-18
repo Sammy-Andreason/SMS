@@ -88,6 +88,12 @@ final readonly class StaffDayStatuses
         return $statuses;
     }
 
+    /** Whether $day is a school day (the school calendar's rule), for the screens that may not ask School themselves. */
+    public function isSchoolDay(CarbonImmutable $day): bool
+    {
+        return $this->calendar->isSchoolDay($day);
+    }
+
     /**
      * Whether an approved request of $staffId's covers $day, half day or not: the leave that decides the day over any
      * row but present (T32), so an office absent or leave row on it shows nowhere (T216, T217).

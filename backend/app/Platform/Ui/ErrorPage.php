@@ -27,7 +27,7 @@ final readonly class ErrorPage
 
         return [
             'school' => $school?->name,
-            'homeUrl' => $school !== null && $access?->can('school.structure.view') === true ? route('school.home', ['school' => $school]) : null,
+            'homeUrl' => $access !== null && $school !== null && $access->can('school.structure.view') ? route('school.home', ['school' => $school]) : null,
             'backUrl' => $signedIn ? route('schools') : route('login'),
             'backLabel' => (string) __($signedIn ? 'ui.error.your_schools' : 'ui.error.sign_in'),
         ];

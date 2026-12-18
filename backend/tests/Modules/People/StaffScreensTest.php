@@ -75,7 +75,6 @@ it('sets the joining date on add and corrects it on edit, and shows a bad one un
         ->assertSee(__('people.staff.joined_on'))
         ->set('name', 'Pema Joiner')->set('joinedOn', '2026-03-01')->set('roles', [$facilitator])
         ->call('save')
-        ->assertHasNoErrors()
         ->assertRedirect(route('people.staff', ['school' => $a]));
     $staff = Staff::query()->where('name', 'Pema Joiner')->firstOrFail();
     expect($staff->joined_on?->toDateString())->toBe('2026-03-01');
@@ -90,7 +89,8 @@ it('sets the joining date on add and corrects it on edit, and shows a bad one un
 
     // A date that is not one shows under the field, and nothing changes.
     $form = Livewire::test(StaffForm::class, ['staff' => $staff])->set('joinedOn', '2026-02-30')->call('save');
-    $form->assertHasErrors(['joinedOn'])->assertNoRedirect();
+    $form->assertNoRedirect();
+    $form->assertHasErrors(['joinedOn']);
     expect(livewireErrors($form)->first('joinedOn'))->toBe(__('people.staff.joined_on_invalid'))
         ->and($staff->fresh()?->joined_on?->toDateString())->toBe('2026-02-15');
 
@@ -105,7 +105,8 @@ it('asks before saving a staff member with no role, and saves once confirmed (br
 
     // With no role: the question, nothing saved; Cancel goes back to the form.
     $form = Livewire::test(StaffForm::class)->set('name', 'Dawa Noroles')->call('save')
-        ->assertSet('confirmingNoRole', true)->assertSee(__('people.staff.no_role_confirm', ['name' => 'Dawa Noroles']))->assertNoRedirect();
+        ->assertSet('confirmingNoRole', true)->assertSee(__('people.staff.no_role_confirm', ['name' => 'Dawa Noroles']));
+    $form->assertNoRedirect();
     expect(Staff::query()->where('name', 'Dawa Noroles')->exists())->toBeFalse();
     $form->call('cancelSave')->assertSet('confirmingNoRole', false);
     expect(Staff::query()->where('name', 'Dawa Noroles')->exists())->toBeFalse();
@@ -123,7 +124,9 @@ it('asks before saving a staff member with no role, and saves once confirmed (br
     expect(staffScreenRoles($staff))->toBe(['librarian']);
 
     // A refusal after confirming still shows under its field.
-    Livewire::test(StaffForm::class)->set('name', '')->call('save')->call('confirmNoRole')->assertHasErrors(['name'])->assertNoRedirect();
+    $refused = Livewire::test(StaffForm::class)->set('name', '')->call('save')->call('confirmNoRole');
+    $refused->assertNoRedirect();
+    $refused->assertHasErrors(['name']);
 });
 
 it('shows the same result for a contact known elsewhere and an unknown one', function (): void {

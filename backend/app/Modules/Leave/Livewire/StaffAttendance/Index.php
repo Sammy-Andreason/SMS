@@ -8,9 +8,9 @@ use App\Modules\Leave\Actions\MarkStaffDay;
 use App\Modules\Leave\Contracts\StaffToday;
 use App\Modules\Leave\Contracts\StaffTodayRow;
 use App\Modules\Leave\LeavePermission;
+use App\Modules\Leave\Queries\StaffDayStatuses;
 use App\Modules\Leave\StaffDayStatus;
 use App\Modules\People\Models\Staff;
-use App\Modules\School\Contracts\SchoolCalendar;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -86,11 +86,11 @@ class Index extends Component
         }
     }
 
-    public function render(StaffToday $staffToday, SchoolClock $clock, SchoolCalendar $calendar): View
+    public function render(StaffToday $staffToday, SchoolClock $clock, StaffDayStatuses $statuses): View
     {
         $day = $this->shownDay();
         $view = $staffToday->on($day);
-        $schoolDay = $calendar->isSchoolDay($day);
+        $schoolDay = $statuses->isSchoolDay($day);
         // Each group keyed by the status its rows' buttons press (none for not marked), in the board's order (T189).
         $lists = array_combine(self::GROUPS, [$view->notMarked, $view->absent, $view->onLeave, $view->present]);
         $groups = [];

@@ -4,12 +4,13 @@ declare(strict_types=1);
 
 use App\Modules\Leave\Actions\AdjustLeaveBalance;
 use App\Modules\Leave\LeaveSystemKey;
-use App\Modules\Leave\StaffDayStatus;
 use App\Modules\Leave\Livewire\Balances\Index as BalancesIndex;
 use App\Modules\Leave\Livewire\Balances\Staff as StaffBalances;
 use App\Modules\Leave\Livewire\Requests\Show;
 use App\Modules\Leave\Livewire\StaffAttendance\Index as StaffBoardScreen;
 use App\Modules\Leave\Livewire\Types\Index as TypesIndex;
+use App\Modules\Leave\Models\LeaveRequest;
+use App\Modules\Leave\StaffDayStatus;
 use App\Modules\People\Models\Staff;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Mail;
@@ -38,7 +39,7 @@ afterEach(function (): void {
  * office, then 2028 opened by the daily run on its first day, so 2027 is closed: casual (10 + 1, no carry) took 3 and
  * lapsed 8; earned (12, carried up to 90) carried 12. The clock is then $now, with Deki (the school admin) signed in.
  *
- * @return array{LeaveAsks, App\Modules\Leave\Models\LeaveRequest}
+ * @return array{LeaveAsks, LeaveRequest}
  */
 function closedLeaveYear(string $now = '2028-01-10 04:00:00'): array
 {
