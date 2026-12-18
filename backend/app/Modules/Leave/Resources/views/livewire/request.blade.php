@@ -21,7 +21,7 @@
     @enderror
 
     @if ($asking === 'approve')
-        <x-ui::confirm-dialog :message="$confirmApprove" reason :reason-label="__('leave.requests.note_label')" :reason-hint="__('leave.requests.note_hint')"
+        <x-ui::confirm-dialog :message="$confirmApprove" reason :reason-required="false" :reason-label="__('leave.requests.note_label')" :reason-hint="__('leave.requests.note_hint')"
             :max-reason="500" confirm="confirmApprove" cancel="stopAsking" :confirm-label="__('leave.requests.approve')" />
     @endif
 

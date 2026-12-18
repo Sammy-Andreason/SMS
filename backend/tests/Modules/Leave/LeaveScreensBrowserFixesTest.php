@@ -159,3 +159,14 @@ it('shows the leave year start as fixed once leave was granted, with no form to 
     Livewire::test(TypesIndex::class)->assertDontSeeHtml('wire:submit="saveYearStart"')
         ->assertSee(__('leave.year_start.fixed', ['month' => 'January']))->assertSee(__('leave.year_start.opened'));
 });
+
+it('stars the reason to turn leave down, not the optional note to approve it (M12)', function (): void {
+    Carbon::setTestNow('2027-03-10 04:00:00');
+    $f = LeaveAsks::school();
+    $request = $f->ask($f->karma);
+    ActsInSchool::signedIn($f->school, $f->principal);
+    $star = '<span class="text-bad" aria-hidden="true">*</span>';
+
+    Livewire::test(Show::class, ['request' => $request])->call('askApprove')->assertDontSeeHtml($star)
+        ->call('stopAsking')->call('askReject')->assertSeeHtml($star);
+});
