@@ -64,6 +64,7 @@ use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
@@ -462,21 +463,45 @@ it('lists nothing on the Away list for a returning student whose year is paid wi
         ->and(pdlOwed($charge))->toBe('Nu. 0.00');
 });
 
-it('reverses it before a write-off, and a charge with a cancellation or write-off in force earns nothing afterwards', function (): void {
+it('refuses as stale a write-off asked before the family paid in time: the discount stays and nothing is owed (ruling C-17, overturns R185)', function (): void {
     $fixture = pdlSchool();
     ['pema' => $pema, 'charge' => $charge] = $fixture;
-    // Asked while Nu. 1,50,000 is owed; then the family pays the net price in time.
-    app(RequestWriteOff::class)->handle($charge, Money::ngultrum(7_500), 'Hardship');
+    // 12 March: Nu. 5,000 asked while Nu. 1,50,000 is owed. 20 March: the family pays the net price in time.
+    Carbon::setTestNow('2026-03-12 10:00:00');
+    app(RequestWriteOff::class)->handle($charge, Money::ngultrum(5_000), 'Hardship');
+    Carbon::setTestNow('2026-03-20 10:00:00');
     pdlPay($pema, 142_500, '2026-03-20');
     expect(pdlDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-03-20', 'given']]);
+    $journals = DB::table('journals')->count();
 
+    // 25 March: the old request is approved. Nothing is owed, so it is stale; nothing is taken back or written off.
+    Carbon::setTestNow('2026-03-25 10:00:00');
+    expect(refusedWith(fn () => pdlApprove($fixture, $charge)))->toBe('decision|fees.adjustment.stale')
+        ->and(pdlDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-03-20', 'given']])
+        ->and(pdlOwed($charge))->toBe('Nu. 0.00')
+        ->and(FeeChargeAdjustment::query()->where('fee_charge_id', $charge->id)->where('kind', AdjustmentKind::WriteOff)->exists())->toBeFalse()
+        ->and(DB::table('journals')->count())->toBe($journals);
+    DepositReleases::assertTied($pema->student_id);
+});
+
+it('writes off what is still owed when only part was paid in time, and a charge with a write-off in force earns nothing afterwards', function (): void {
+    $fixture = pdlSchool();
+    ['pema' => $pema, 'charge' => $charge] = $fixture;
+    Carbon::setTestNow('2026-03-12 10:00:00');
+    app(RequestWriteOff::class)->handle($charge, Money::ngultrum(5_000), 'Hardship');
+    Carbon::setTestNow('2026-03-20 10:00:00');
+    pdlPay($pema, 100_000, '2026-03-20');
+    Carbon::setTestNow('2026-03-25 10:00:00');
     pdlApprove($fixture, $charge);
-    expect(pdlDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-03-20', 'given'], ['Nu. 7,500.00', '2026-11-15', 'taken back']])
-        ->and(pdlOwed($charge))->toBe('Nu. 0.00');
+    expect(pdlDiscounts($charge))->toBe([])
+        ->and(pdlOwed($charge))->toBe('Nu. 45,000.00');
 
-    // Ended by the write-off: a later payment gives nothing.
-    pdlPay($pema, 1_000, '2026-03-30');
-    expect(pdlDiscounts($charge))->toHaveCount(2)->and(pdlAdvance($pema))->toBe('Nu. 1,000.00');
+    // Ended by the write-off: paying the rest in time gives nothing.
+    Carbon::setTestNow('2026-03-30 10:00:00');
+    pdlPay($pema, 45_000, '2026-03-30');
+    expect(pdlDiscounts($charge))->toBe([])
+        ->and(pdlOwed($charge))->toBe('Nu. 0.00')
+        ->and(pdlAdvance($pema))->toBe('Nu. 0.00');
     DepositReleases::assertTied($pema->student_id);
 });
 
