@@ -114,7 +114,31 @@ final class PlanDiscountOffers
      */
     public static function byStudent(array $studentIds, CarbonImmutable $today): array
     {
-        return self::lines(self::live($studentIds, $today), fn (array $offer): string => $offer['studentId']);
+        return self::lines(array_map(fn (array $offer): array => [$offer['studentId'], $offer['offer'], $offer['by']], array_values(self::live($studentIds, $today))));
+    }
+
+    /**
+     * byStudent() from Outstanding::openCharges()'s answer already read (the payment form's, which re-renders on every
+     * field), with no read of its own. The same offers as live(): openCharges() lists only the charges owed above
+     * nothing (with no plan discount in force, its owed is PlanDiscountFacts::owed()) and gives a charge its offer only
+     * while PlanDiscountFacts::live(); this keeps those whose last day is $today or later, compared as live() compares it.
+     *
+     * @param  array<string, list<OpenCharge>>  $open  by student id
+     * @return array<string, string> by student id; those with none left out
+     */
+    public static function byStudentOf(array $open, CarbonImmutable $today): array
+    {
+        $day = CalendarDay::of($today)->toDateString();
+        $offers = [];
+        foreach ($open as $studentId => $charges) {
+            foreach ($charges as $charge) {
+                if ($charge->discountOffer !== null && $charge->discountBy !== null && $charge->discountBy->toDateString() >= $day) {
+                    $offers[] = [(string) $studentId, $charge->discountOffer, $charge->discountBy];
+                }
+            }
+        }
+
+        return self::lines($offers);
     }
 
     /**
@@ -124,7 +148,7 @@ final class PlanDiscountOffers
      */
     public static function byClass(CarbonImmutable $today): array
     {
-        return self::lines(self::live(null, $today), fn (array $offer): string => $offer['classId']);
+        return self::lines(array_map(fn (array $offer): array => [$offer['classId'], $offer['offer'], $offer['by']], array_values(self::live(null, $today))));
     }
 
     /**
@@ -173,18 +197,17 @@ final class PlanDiscountOffers
     }
 
     /**
-     * $live grouped by $key, each group's offers summed by last day, earliest first, worded and joined.
+     * $offers grouped by their group, each group's offers summed by last day, earliest first, worded and joined.
      *
-     * @param  array<string, array{studentId: string, enrolmentId: string, classId: string, description: string, offer: Money, by: CarbonImmutable}>  $live
-     * @param  callable(array{studentId: string, enrolmentId: string, classId: string, description: string, offer: Money, by: CarbonImmutable}): string  $key
+     * @param  list<array{string, Money, CarbonImmutable}>  $offers  each offer's group, amount and last day
      * @return array<string, string>
      */
-    private static function lines(array $live, callable $key): array
+    private static function lines(array $offers): array
     {
         $sums = [];
-        foreach ($live as $offer) {
-            $day = $offer['by']->toDateString();
-            $sums[$key($offer)][$day] = ($sums[$key($offer)][$day] ?? Money::zero())->plus($offer['offer']);
+        foreach ($offers as [$group, $offer, $by]) {
+            $day = $by->toDateString();
+            $sums[$group][$day] = ($sums[$group][$day] ?? Money::zero())->plus($offer);
         }
 
         $lines = [];

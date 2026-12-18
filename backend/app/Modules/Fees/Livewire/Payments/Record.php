@@ -796,7 +796,7 @@ class Record extends Component
         $day = $this->receivedDay();
         $totals = Outstanding::totals($open, $day);
         $held = Outstanding::usableAdvance($ids);
-        $offers = PlanDiscountOffers::byStudent($ids, $day);
+        $offers = PlanDiscountOffers::byStudentOf($open, $day);
         $students = [];
         foreach ([Student::query()->find($this->studentId), ...$this->siblings()] as $student) {
             if ($student !== null) {
