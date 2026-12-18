@@ -117,8 +117,7 @@ final readonly class SecurityDepositsAccount
             }
             $account->save();
 
-            (new AccountMapping(['mapping_key' => self::HELD, 'account_id' => $account->id]))->save();
-            $this->ensureKeptAccount();
+            $this->mapHeld($account);
 
             return null;
         });
@@ -158,8 +157,7 @@ final readonly class SecurityDepositsAccount
             ]);
             $account->save();
 
-            (new AccountMapping(['mapping_key' => self::HELD, 'account_id' => $account->id]))->save();
-            $this->ensureKeptAccount();
+            $this->mapHeld($account);
 
             return $account;
         });
@@ -172,21 +170,24 @@ final readonly class SecurityDepositsAccount
      * damages part is then refused until the accountant maps the key on the Mappings screen. In the caller's
      * transaction.
      */
-    public function ensureKeptAccount(): ?LedgerAccount
+    private function ensureKeptAccount(): void
     {
-        $kept = $this->kept();
-        if ($kept !== null) {
-            return $kept;
+        if ($this->kept() !== null) {
+            return;
         }
 
         $group = LedgerAccount::query()->where('code', self::KEPT_GROUP)->sharedLock()->first();
         if ($group === null || $group->archived_at !== null || $group->is_postable || $group->type !== AccountType::Income) {
-            return $this->noKeptAccount(self::NO_KEPT_GROUP);
+            $this->noKeptAccount(self::NO_KEPT_GROUP);
+
+            return;
         }
 
         $code = self::firstFree(4295, 4299);
         if ($code === null) {
-            return $this->noKeptAccount(self::NO_KEPT_CODE);
+            $this->noKeptAccount(self::NO_KEPT_CODE);
+
+            return;
         }
 
         $account = new LedgerAccount([
@@ -199,27 +200,36 @@ final readonly class SecurityDepositsAccount
         ]);
         $account->save();
         (new AccountMapping(['mapping_key' => self::KEPT, 'account_id' => $account->id]))->save();
+    }
 
-        return $account;
+    /** `fees.deposit` put on $account, then the kept account made where the school has none. */
+    private function mapHeld(LedgerAccount $account): void
+    {
+        (new AccountMapping(['mapping_key' => self::HELD, 'account_id' => $account->id]))->save();
+        $this->ensureKeptAccount();
     }
 
     /** The account `fees.deposit` points at in the current school, or null. */
     public function held(): ?LedgerAccount
     {
-        return AccountMapping::query()->where('mapping_key', self::HELD)->with('account')->first()?->account;
+        return self::mapped(self::HELD);
     }
 
     /** The account `fees.deposit_kept` points at in the current school, or null. */
     public function kept(): ?LedgerAccount
     {
-        return AccountMapping::query()->where('mapping_key', self::KEPT)->with('account')->first()?->account;
+        return self::mapped(self::KEPT);
     }
 
-    private function noKeptAccount(string $reason): null
+    /** The account $key points at in the current school, or null. */
+    private static function mapped(string $key): ?LedgerAccount
+    {
+        return AccountMapping::query()->where('mapping_key', $key)->with('account')->first()?->account;
+    }
+
+    private function noKeptAccount(string $reason): void
     {
         Log::warning('ledger.security_deposits.no_kept_account', ['school' => $this->current->require()->slug, 'reason' => $reason]);
-
-        return null;
     }
 
     /** Whether a mapping key other than `fees.deposit` points at $accountId. */
@@ -231,9 +241,6 @@ final readonly class SecurityDepositsAccount
     /** The first code from $from to $to that no account of the school has, archived or not. */
     private static function firstFree(int $from, int $to): ?string
     {
-        $codes = array_map(strval(...), range($from, $to));
-        $taken = LedgerAccount::query()->whereIn('code', $codes)->get(['code'])->map(fn (LedgerAccount $account): string => $account->code)->all();
-
-        return array_values(array_diff($codes, $taken))[0] ?? null;
+        return LedgerAccount::firstFreeCode(array_map(strval(...), range($from, $to)));
     }
 }

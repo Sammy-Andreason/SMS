@@ -51,7 +51,6 @@ class LedgerAccount extends Model
 
     protected $attributes = ['is_control' => false];
 
-    /** The account as screens and reports name it: `1100 Bank account 1`. */
     /**
      * Whether any of $accountIds is a control account (receivable, advance, payable: is_control), live or not: what
      * a manual journal may touch only with the principal's override (Review Focus 6).
@@ -63,12 +62,25 @@ class LedgerAccount extends Model
         return $accountIds !== [] && self::query()->whereKey($accountIds)->where('is_control', true)->exists();
     }
 
+    /**
+     * The first of $codes, in their order, that no account of the school has, archived or not; null when all are taken.
+     *
+     * @param  list<string>  $codes
+     */
+    public static function firstFreeCode(array $codes): ?string
+    {
+        $taken = self::query()->whereIn('code', $codes)->get(['code'])->map(fn (self $account): string => $account->code)->all();
+
+        return array_values(array_diff($codes, $taken))[0] ?? null;
+    }
+
     /** Whether a line may post to it now: live and not a group (the postable() scope, for one loaded account). */
     public function takesPostings(): bool
     {
         return $this->is_postable && $this->archived_at === null;
     }
 
+    /** The account as screens and reports name it: `1100 Bank account 1`. */
     public function label(): string
     {
         return $this->code.' '.$this->name;
