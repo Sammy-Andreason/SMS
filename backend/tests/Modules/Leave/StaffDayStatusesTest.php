@@ -104,18 +104,18 @@ it('lists a month: present, absent, leave and not marked on school days, nothing
     $days = staffMonthDays($month);
     expect($days)->toHaveCount(31)
         ->and(array_slice($days, 0, 11))->toBe([
-            ['day' => '2027-03-01', 'school_day' => true, 'status' => 'present'],
-            ['day' => '2027-03-02', 'school_day' => true, 'status' => 'absent'],
-            ['day' => '2027-03-03', 'school_day' => true, 'status' => 'leave'],
-            ['day' => '2027-03-04', 'school_day' => true, 'status' => 'not_marked'],
-            ['day' => '2027-03-05', 'school_day' => false, 'status' => null],
-            ['day' => '2027-03-06', 'school_day' => false, 'status' => null],
-            ['day' => '2027-03-07', 'school_day' => false, 'status' => null],
-            ['day' => '2027-03-08', 'school_day' => true, 'status' => 'not_marked'],
-            ['day' => '2027-03-09', 'school_day' => true, 'status' => 'not_marked'],
-            ['day' => '2027-03-10', 'school_day' => true, 'status' => 'not_marked'],
+            ['day' => '2027-03-01', 'school_day' => true, 'working_day' => true, 'status' => 'present'],
+            ['day' => '2027-03-02', 'school_day' => true, 'working_day' => true, 'status' => 'absent'],
+            ['day' => '2027-03-03', 'school_day' => true, 'working_day' => true, 'status' => 'leave'],
+            ['day' => '2027-03-04', 'school_day' => true, 'working_day' => true, 'status' => 'not_marked'],
+            ['day' => '2027-03-05', 'school_day' => false, 'working_day' => false, 'status' => null],
+            ['day' => '2027-03-06', 'school_day' => false, 'working_day' => false, 'status' => null],
+            ['day' => '2027-03-07', 'school_day' => false, 'working_day' => false, 'status' => null],
+            ['day' => '2027-03-08', 'school_day' => true, 'working_day' => true, 'status' => 'not_marked'],
+            ['day' => '2027-03-09', 'school_day' => true, 'working_day' => true, 'status' => 'not_marked'],
+            ['day' => '2027-03-10', 'school_day' => true, 'working_day' => true, 'status' => 'not_marked'],
             // Tomorrow is a school day still to come.
-            ['day' => '2027-03-11', 'school_day' => true, 'status' => null],
+            ['day' => '2027-03-11', 'school_day' => true, 'working_day' => true, 'status' => null],
         ])
         ->and(array_filter(array_column(array_slice($days, 10), 'status')))->toBe([]);
 
@@ -198,15 +198,15 @@ it('counts a month for the app', function (): void {
     // This month when none is asked: school days 1 to 4 and 8 to 10 so far.
     expect($month->json('data.counts'))->toBe(['present' => 1, 'leave' => 1, 'absent' => 1, 'not_marked' => 4])
         ->and($month->json('data.days'))->toHaveCount(31)
-        ->and($month->json('data.days.5'))->toBe(['day' => '2027-03-06', 'school_day' => false, 'status' => 'leave'])
-        ->and($month->json('data.today'))->toBe(['day' => '2027-03-10', 'school_day' => true, 'status' => 'not_marked', 'source' => null, 'checked_in_at' => null]);
+        ->and($month->json('data.days.5'))->toBe(['day' => '2027-03-06', 'school_day' => false, 'working_day' => false, 'status' => 'leave'])
+        ->and($month->json('data.today'))->toBe(['day' => '2027-03-10', 'school_day' => true, 'working_day' => true, 'status' => 'not_marked', 'source' => null, 'checked_in_at' => null]);
 
     // Checked in, today counts as present.
     Sanctum::actingAs($user);
     http()->postJson("/api/v1/schools/{$school->id}/staff-attendance/check-in")->assertOk();
     $month = myMonth($school, $user)->assertOk();
     expect($month->json('data.counts'))->toBe(['present' => 2, 'leave' => 1, 'absent' => 1, 'not_marked' => 3])
-        ->and($month->json('data.today'))->toBe(['day' => '2027-03-10', 'school_day' => true, 'status' => 'present', 'source' => 'check_in', 'checked_in_at' => '2027-03-10T04:00:00Z']);
+        ->and($month->json('data.today'))->toBe(['day' => '2027-03-10', 'school_day' => true, 'working_day' => true, 'status' => 'present', 'source' => 'check_in', 'checked_in_at' => '2027-03-10T04:00:00Z']);
 
     // An earlier month counts every school day of it; today stays today.
     $february = myMonth($school, $user, '?month=2027-02')->assertOk();

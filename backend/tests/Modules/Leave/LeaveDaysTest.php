@@ -5,8 +5,9 @@ declare(strict_types=1);
 use App\Modules\Leave\LeaveCounting;
 use App\Modules\Leave\Models\LeaveType;
 use App\Modules\Leave\Support\LeaveDays;
+use App\Modules\Leave\Support\WorkingDays;
+use App\Modules\People\Models\Staff;
 use App\Modules\School\ClosureKind;
-use App\Modules\School\Contracts\SchoolCalendar;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClosure;
 use App\Platform\Tenancy\Models\School;
@@ -28,9 +29,12 @@ function leaveDaysSchool(School $school): School
     return $school;
 }
 
+/** Counted for someone who does not work during student breaks: their working days are the school days. */
 function leaveDaysOf(LeaveCounting $counting, string $first, string $last, bool $halfDay = false): float
 {
-    return LeaveDays::count(LeaveType::factory()->make(['counting' => $counting]), CarbonImmutable::parse($first), CarbonImmutable::parse($last), $halfDay, app(SchoolCalendar::class));
+    $staff = Staff::factory()->create(['works_during_breaks' => false]);
+
+    return LeaveDays::count(LeaveType::factory()->make(['counting' => $counting]), CarbonImmutable::parse($first), CarbonImmutable::parse($last), $halfDay, app(WorkingDays::class), $staff->id);
 }
 
 it('prorates to the nearest half day: 10 days for 6 months is 5, for 1 month is 1, 12 days for 5 months is 5', function (float $yearly, int $months, float $days): void {

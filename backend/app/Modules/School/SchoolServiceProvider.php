@@ -7,9 +7,11 @@ namespace App\Modules\School;
 use App\Modules\School\Actions\ClosedYearSections;
 use App\Modules\School\Actions\CopySectionsForward;
 use App\Modules\School\Calendar\SchoolDayCalendar;
+use App\Modules\School\Calendar\StaffWorkingCalendar;
 use App\Modules\School\Contracts\ClosedYearGate;
 use App\Modules\School\Contracts\SchoolCalendar;
 use App\Modules\School\Contracts\SectionsForward;
+use App\Modules\School\Contracts\StaffCalendar;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\ClassSubject;
 use App\Modules\School\Models\SchoolClass;
@@ -32,6 +34,8 @@ class SchoolServiceProvider extends ServiceProvider
         // Every module's school days (Attendance, Leave). A bind, not a singleton: each resolve reads the current
         // school's weekdays, closures and years afresh.
         $this->app->bind(SchoolCalendar::class, SchoolDayCalendar::class);
+        // Leave's staff working days (design 2026-12-18). A bind for the same reason.
+        $this->app->bind(StaffCalendar::class, StaffWorkingCalendar::class);
     }
 
     public function boot(): void

@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 use App\Modules\Leave\StaffDayStatus;
+use App\Modules\School\ClosedFor;
+use App\Modules\School\ClosureKind;
+use App\Modules\School\Models\SchoolClosure;
 use Illuminate\Support\Carbon;
 use Tests\Support\ActsInSchool;
 use Tests\Support\OverviewApi as O;
@@ -85,4 +88,27 @@ it('lists a staff member the office marked absent under absent', function (): vo
         ['staff_id' => $board->tshering->id, 'name' => 'Tshering Wangdi', 'position' => null, 'marked_by_office' => true],
     ])->and($json->collect('staff.not_marked')->pluck('name')->all())->toBe(['Deki Wangmo', 'Pema Choden'])
         ->and($json->collect('staff')->keys()->all())->toBe(['present', 'on_leave', 'not_marked', 'absent']);
+});
+
+it('lists the staff who work during student breaks on a day students are away, with school_day false', function (): void {
+    $board = StaffBoard::school();
+    $leave = $board->leave;
+    inSchool($leave->school, fn () => SchoolClosure::factory()->create(['name' => 'Break', 'kind' => ClosureKind::Break, 'closed_for' => ClosedFor::Students, 'first_day' => '2027-03-22', 'last_day' => '2027-03-26']));
+    Carbon::setTestNow('2027-03-24 04:00:00');
+
+    $json = O::today($leave->school, $leave->principal)->assertOk();
+
+    // `school_day` is about students. The staff lists still hold the office, not Karma the facilitator.
+    expect($json->json('school_day'))->toBeFalse()
+        ->and($json->json('roll_call'))->toBe([])
+        ->and($json->json('staff'))->toBe([
+            'present' => [],
+            'on_leave' => [],
+            'not_marked' => [
+                ['staff_id' => $leave->adminStaff->id, 'name' => 'Deki Wangmo', 'position' => 'School administrator'],
+                ['staff_id' => $leave->principalStaff->id, 'name' => 'Pema Choden', 'position' => null],
+                ['staff_id' => $board->tshering->id, 'name' => 'Tshering Wangdi', 'position' => null],
+            ],
+            'absent' => [],
+        ]);
 });

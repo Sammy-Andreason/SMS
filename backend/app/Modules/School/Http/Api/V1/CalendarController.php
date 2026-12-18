@@ -25,9 +25,10 @@ final class CalendarController
      * The school calendar between two dates.
      *
      * The school's weekdays, the closures that share a day with `from` to `to` (earliest first), and the school days
-     * from `from` to `to`, both included. Both dates are required, `to` not before `from` and at most 400 days after.
+     * from `from` to `to`, both included. A closure's `closed_for` says who is off: `everyone`, or `students` (staff
+     * who work during student breaks still come in). Either way its days are not school days. Both dates are required, `to` not before `from` and at most 400 days after.
      *
-     * @response array{weekdays: list<string>, closures: list<array{id: string, name: string, kind: 'holiday'|'break', first_day: string, last_day: string}>, school_days: list<string>}
+     * @response array{weekdays: list<string>, closures: list<array{id: string, name: string, kind: 'holiday'|'break', closed_for: 'everyone'|'students', first_day: string, last_day: string}>, school_days: list<string>}
      */
     public function show(Request $request, SchoolDayCalendar $calendar, Settings $settings): JsonResponse
     {
@@ -44,6 +45,7 @@ final class CalendarController
                 'id' => $closure->id,
                 'name' => $closure->name,
                 'kind' => $closure->kind->value,
+                'closed_for' => $closure->closed_for->value,
                 'first_day' => $closure->first_day->toDateString(),
                 'last_day' => $closure->last_day->toDateString(),
             ])->values()->all(),

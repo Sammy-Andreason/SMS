@@ -6,7 +6,7 @@ namespace App\Modules\Leave\Support;
 
 use App\Modules\Leave\Contracts\StaffToday;
 use App\Modules\Leave\LeavePermission;
-use App\Modules\School\Contracts\SchoolCalendar;
+use App\Modules\Leave\Queries\StaffDayStatuses;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
@@ -16,12 +16,14 @@ use App\Platform\Ui\Contracts\HomeCardNote;
 /**
  * "Staff today" on the school home (plan D1; the spec's "Overview" on the web): how many staff are present, on leave,
  * absent and not marked yet today, each linking to the staff attendance screen. For whoever sees staff days
- * (staff.attendance.view): the principal, the school admin and support. On a day that is not a school day (outside the
- * academic year, a weekend or a holiday) it says so in words instead, with no counts (browser test I3).
+ * (staff.attendance.view): the principal, the school admin and support. On a day nobody works (a weekend, an
+ * "everyone is off" closure, or a students-away day when no one works during student breaks) it says so in words
+ * instead, with no counts (browser test I3). On a students-away day someone works, it counts those who do (design
+ * 2026-12-18).
  */
 final readonly class StaffTodayHomeCard implements HomeCard, HomeCardNote
 {
-    public function __construct(private CurrentSchool $school, private SchoolClock $clock, private StaffToday $staffToday, private SchoolCalendar $calendar) {}
+    public function __construct(private CurrentSchool $school, private SchoolClock $clock, private StaffToday $staffToday, private StaffDayStatuses $statuses) {}
 
     public function title(): string
     {
@@ -38,7 +40,7 @@ final readonly class StaffTodayHomeCard implements HomeCard, HomeCardNote
     {
         $today = $this->clock->today();
 
-        return $this->calendar->isSchoolDay($today) ? null : (string) __('staff_attendance.home.not_a_school_day', ['date' => $today->format('j M')]); // @pest-mutate-ignore: RemoveStringCast
+        return $this->statuses->isSchoolDay($today) || $this->statuses->workingOn($today) !== [] ? null : (string) __('staff_attendance.home.not_a_school_day', ['date' => $today->format('j M')]); // @pest-mutate-ignore: RemoveStringCast
     }
 
     public function items(AccessContext $access): array

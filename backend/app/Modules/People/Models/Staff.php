@@ -44,10 +44,15 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $contract_ends_on
  * @property Carbon|null $probation_ends_on
  * @property string|null $qualifications free text, at most 2,000 characters
+ * @property bool $works_during_breaks whether their working days run through student breaks and between academic years
+ *                                     (yes), or follow the school days (no), as it stands now. Not fillable: SaveStaff
+ *                                     alone sets it, with a StaffBreakSwitch row saying from which day. Leave decides
+ *                                     a day by that history, never by this column
  * @property Carbon|null $archived_at
  * @property-read Collection<int, StaffRole> $roles
  * @property-read Collection<int, StaffPosition> $positions
  * @property-read Collection<int, StaffBankAccount> $bankAccounts
+ * @property-read Collection<int, StaffBreakSwitch> $breakSwitches
  */
 #[Fillable([
     'name', 'email', 'phone', 'staff_no', 'joined_on', 'archived_at',
@@ -62,6 +67,9 @@ class Staff extends Model
     use Auditable, BelongsToSchool, HasEncryptedCid, HasFactory, ReconcilesLogins;
 
     protected $table = 'staff';
+
+    /** Yes unless said (the column's default too): SaveStaff says no for a new holder of the facilitator role. */
+    protected $attributes = ['works_during_breaks' => true];
 
     public function loginSubjectKind(): SubjectKind
     {
@@ -94,6 +102,16 @@ class Staff extends Model
     public function bankAccounts(): HasMany
     {
         return $this->hasMany(StaffBankAccount::class);
+    }
+
+    /**
+     * Every setting of "works during student breaks", the history (review I1): each in force from its day.
+     *
+     * @return HasMany<StaffBreakSwitch, $this>
+     */
+    public function breakSwitches(): HasMany
+    {
+        return $this->hasMany(StaffBreakSwitch::class);
     }
 
     /**
@@ -143,6 +161,7 @@ class Staff extends Model
             'employment_type' => EmploymentType::class,
             'contract_ends_on' => 'date',
             'probation_ends_on' => 'date',
+            'works_during_breaks' => 'boolean',
         ];
     }
 }

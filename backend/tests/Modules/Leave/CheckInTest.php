@@ -102,7 +102,7 @@ it('refuses check-in on a weekend and on a holiday', function (): void {
         Carbon::setTestNow($now);
         checkInAs($school, $user)->assertStatus(422)
             ->assertJsonPath('code', 'staff_attendance.not_a_school_day')
-            ->assertJsonPath('detail', 'This is not a school day, so there is no attendance to mark.');
+            ->assertJsonPath('detail', 'This is not a working day, so there is no attendance to mark.');
     }
 
     expect(staffDayRows($school))->toBe([]);
@@ -197,7 +197,7 @@ it('refuses check-in on a day before the person joined, and checks in from the d
     // Thursday 11 March in Thimphu: the day before. Answered as a day with no attendance to mark for them (T221).
     checkInAs($school, $user)->assertStatus(422)
         ->assertJsonPath('code', 'staff_attendance.not_a_school_day')
-        ->assertJsonPath('detail', 'This is not a school day, so there is no attendance to mark.');
+        ->assertJsonPath('detail', 'This is not a working day, so there is no attendance to mark.');
     expect(staffDayRows($school))->toBe([]);
 
     // Friday 12 March, the day they joined.

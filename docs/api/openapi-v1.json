@@ -4198,7 +4198,7 @@
         },
         "/v1/schools/{school}/calendar": {
             "get": {
-                "description": "The school's weekdays, the closures that share a day with `from` to `to` (earliest first), and the school days\nfrom `from` to `to`, both included. Both dates are required, `to` not before `from` and at most 400 days after.",
+                "description": "The school's weekdays, the closures that share a day with `from` to `to` (earliest first), and the school days\nfrom `from` to `to`, both included. A closure's `closed_for` says who is off: `everyone`, or `students` (staff\nwho work during student breaks still come in). Either way its days are not school days. Both dates are required, `to` not before `from` and at most 400 days after.",
                 "operationId": "calendar.show",
                 "parameters": [
                     {
@@ -4237,6 +4237,13 @@
                                         "closures": {
                                             "items": {
                                                 "properties": {
+                                                    "closed_for": {
+                                                        "enum": [
+                                                            "everyone",
+                                                            "students"
+                                                        ],
+                                                        "type": "string"
+                                                    },
                                                     "first_day": {
                                                         "type": "string"
                                                     },
@@ -4261,6 +4268,7 @@
                                                     "id",
                                                     "name",
                                                     "kind",
+                                                    "closed_for",
                                                     "first_day",
                                                     "last_day"
                                                 ],
@@ -15062,7 +15070,7 @@
         },
         "/v1/schools/{school}/overview/today": {
             "get": {
-                "description": "Today's students by the morning roll calls taken, every section's roll call (its taker, whether, when and by whom\nit was taken, and when its taker was reminded today), whether anyone is left to remind, how many documents wait\nfor the caller's decision (the waiting staff leave requests and every other approvals queue's count, as\n`/overview/approvals` lists them), and the web pages of the attendance reports and the approvals inbox. On a day\nthat is not a school day `school_day` is false, `roll_call` is empty and `can_remind` false. `staff` is today's\nstaff: present (when they checked in, null when the office marked them present), on leave (the leave type and\nlast day, both null for an office mark), not marked yet (nobody on a day that is not a school day) and marked\nabsent by the office, each list by name; null unless the caller may also see staff attendance.",
+                "description": "Today's students by the morning roll calls taken, every section's roll call (its taker, whether, when and by whom\nit was taken, and when its taker was reminded today), whether anyone is left to remind, how many documents wait\nfor the caller's decision (the waiting staff leave requests and every other approvals queue's count, as\n`/overview/approvals` lists them), and the web pages of the attendance reports and the approvals inbox. On a day\nthat is not a school day `school_day` is false, `roll_call` is empty and `can_remind` false. `staff` is today's\nstaff: present (when they checked in, null when the office marked them present), on leave (the leave type and\nlast day, both null for an office mark), not marked yet (only those whose working day it is: on a day students\nare away, the staff who work during student breaks; nobody on a weekend or a holiday for everyone) and marked\nabsent by the office, each list by name; null unless the caller may also see staff attendance. `school_day` is\nabout students only: the staff lists can hold people when it is false, so show them whatever it says.",
                 "operationId": "today.show",
                 "parameters": [
                     {
@@ -15495,7 +15503,7 @@
         },
         "/v1/schools/{school}/staff-attendance/check-in": {
             "post": {
-                "description": "Records the server's time, on a school day only. A second check-in the same day answers that day unchanged, so\nno `Idempotency-Key` is needed. Coming in on a day of approved leave turns its leave mark into present; a day\nthe office has marked absent or on leave is refused until the office changes it (the detail names the mark).",
+                "description": "Records the server's time, on a working day of yours only: a school day, and, if your staff record says you work\nduring student breaks, a school weekday when students are away too (never a holiday for everyone). A second check-in the same day answers that day unchanged, so\nno `Idempotency-Key` is needed. Coming in on a day of approved leave turns its leave mark into present; a day\nthe office has marked absent or on leave is refused until the office changes it (the detail names the mark).",
                 "operationId": "staffAttendance.checkIn",
                 "parameters": [
                     {
@@ -15842,7 +15850,7 @@
         },
         "/v1/schools/{school}/staff-attendance/me": {
             "get": {
-                "description": "Today, every day of `month` (YYYY-MM; this month when left out, never a later one) with its status, and how\nmany of its school days so far were present, on leave, absent and not marked. A status is null on a day that is\nnot a school day and has no mark, on a day still to come, and before the day you joined.",
+                "description": "Today, every day of `month` (YYYY-MM; this month when left out, never a later one) with its status, and how\nmany of your working days in it so far were present, on leave, absent and not marked. `school_day` is the\nstudents' school day, as before. `working_day` is true on a working day of yours: a school day, and a\nstudents-away weekday too from the day your staff record says you work during student breaks. A status is null\non a day that is not a working day of yours and has no mark, on a day still to come, and before the day you\njoined.",
                 "operationId": "staffAttendance.me",
                 "parameters": [
                     {
@@ -15915,11 +15923,15 @@
                                                                     "string",
                                                                     "null"
                                                                 ]
+                                                            },
+                                                            "working_day": {
+                                                                "type": "boolean"
                                                             }
                                                         },
                                                         "required": [
                                                             "day",
                                                             "school_day",
+                                                            "working_day",
                                                             "status"
                                                         ],
                                                         "type": "object"
@@ -15964,11 +15976,15 @@
                                                                 "string",
                                                                 "null"
                                                             ]
+                                                        },
+                                                        "working_day": {
+                                                            "type": "boolean"
                                                         }
                                                     },
                                                     "required": [
                                                         "day",
                                                         "school_day",
+                                                        "working_day",
                                                         "status",
                                                         "source",
                                                         "checked_in_at"

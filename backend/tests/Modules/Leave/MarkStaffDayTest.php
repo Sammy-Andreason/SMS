@@ -109,9 +109,11 @@ it('refuses a future day and a non-school day', function (): void {
     Carbon::setTestNow('2027-03-10 19:00:00');
     expect(markRefusal($mark('2027-03-12')))->toBe('day: Choose today or an earlier day.')
         ->and(markRefusal($mark('2027-03-13')))->toBe('day: Choose today or an earlier day.')
-        ->and(markRefusal($mark('2027-03-06')))->toBe('day: This is not a school day, so there is no attendance to mark.')
-        ->and(markRefusal($mark('2027-03-09')))->toBe('day: This is not a school day, so there is no attendance to mark.')
-        ->and(markRefusal($mark('2027-02-01')))->toBe('day: This is not a school day, so there is no attendance to mark.');
+        ->and(markRefusal($mark('2027-03-06')))->toBe('day: This is not a working day, so there is no attendance to mark.')
+        ->and(markRefusal($mark('2027-03-09')))->toBe('day: This is not a working day, so there is no attendance to mark.')
+        // A weekday before the academic year (it starts on 15 February) is no day of someone who follows the school
+        // days; for the office it is a working day since the staff working calendar (StaffWorkingDaysTest).
+        ->and(markRefusal(fn () => $board->mark($board->leave->karmaStaff, StaffDayStatus::Present, '2027-02-01')))->toBe('day: This is not a working day, so there is no attendance to mark.');
     expect(boardRows($board, $tshering->id))->toBe([]);
 
     $board->mark($tshering, StaffDayStatus::Present, '2027-03-11');

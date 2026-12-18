@@ -34,8 +34,10 @@ final class TodayController
      * `/overview/approvals` lists them), and the web pages of the attendance reports and the approvals inbox. On a day
      * that is not a school day `school_day` is false, `roll_call` is empty and `can_remind` false. `staff` is today's
      * staff: present (when they checked in, null when the office marked them present), on leave (the leave type and
-     * last day, both null for an office mark), not marked yet (nobody on a day that is not a school day) and marked
-     * absent by the office, each list by name; null unless the caller may also see staff attendance.
+     * last day, both null for an office mark), not marked yet (only those whose working day it is: on a day students
+     * are away, the staff who work during student breaks; nobody on a weekend or a holiday for everyone) and marked
+     * absent by the office, each list by name; null unless the caller may also see staff attendance. `school_day` is
+     * about students only: the staff lists can hold people when it is false, so show them whatever it says.
      *
      * @response array{date: string, school_day: bool, students: array{present: int, absent: int, leave: int, sections_without_roll_call: int}, roll_call: list<array{section_id: string, label: string, taker_staff_id: string|null, taker_name: string|null, taken: bool, taken_at: string|null, taken_by_name: string|null, reminded_at: string|null}>, can_remind: bool, staff: null|array{present: list<array{staff_id: string, name: string, position: string|null, checked_in_at: string|null, marked_by_office: bool}>, on_leave: list<array{staff_id: string, name: string, position: string|null, leave_type: string|null, until: string|null}>, not_marked: list<array{staff_id: string, name: string, position: string|null}>, absent: list<array{staff_id: string, name: string, position: string|null, marked_by_office: bool}>}, approvals_waiting: int, links: array{attendance_reports: string, approvals: string}}
      */
