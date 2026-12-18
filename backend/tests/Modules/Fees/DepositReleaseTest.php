@@ -54,6 +54,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\DepositReleases as DepositReleaseFixtures;
 use Tests\Support\FeeConcessions;
 use Tests\Support\FeePayments;
+use Tests\Support\LockOrder;
 use Tests\Support\Money\FeeDocumentChecks;
 use Tests\Support\Periods;
 
@@ -505,4 +506,18 @@ it('approves a fees part exactly equal to what the student owes now (B2.5 review
     expect($release->status)->toBe(DepositReleaseStatus::Approved)
         ->and((Outstanding::perStudent()[$student] ?? Money::zero())->format())->toBe('Nu. 0.00');
     dlrTied($student);
+});
+
+it('takes its locks in the documented order when a release is asked and when it is refused (final review A, m18)', function (): void {
+    ['school' => $school, 'student' => $student, 'principal' => $principal, 'accountant' => $accountant] = dlrSchool();
+    $release = null;
+
+    // Asked: the student, then the fee enrolments (design 5.5); the deposits are read under them, not locked.
+    $ask = LockOrder::record(function () use ($student, &$release): void {
+        $release = dlrAsk($student, 0, 2_500, 0);
+    });
+    // Refused: the student and the fee enrolments first, as an approval takes them, then the release.
+    $reject = FeeConcessions::decideAs($school, $principal, $accountant, fn (): array => LockOrder::record(fn () => app(RejectDepositRelease::class)->handle($release ?? throw new LogicException, 'Not yet')));
+
+    expect($ask)->toBe(['students key share', 'fee_enrolments update'])->and($reject)->toBe(['students key share', 'fee_enrolments update', 'fee_deposit_releases update']);
 });

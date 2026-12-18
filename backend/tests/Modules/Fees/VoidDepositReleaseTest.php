@@ -117,7 +117,10 @@ it('voids a paid release that kept damages: P20 is reversed as refund_voided and
         ->and(Outstanding::perStudent()[$student]->format())->toBe('Nu. 12,500.00')
         ->and(DepositsHeld::perStudent()[$student]->format())->toBe('Nu. 12,500.00')
         ->and(DepositsHeld::available($student)->format())->toBe('Nu. 12,500.00')
-        ->and(AuditEvent::query()->where('action', 'fees.deposit_release.voided')->sole()->subject_id)->toBe($release->id);
+        ->and(AuditEvent::query()->where('action', 'fees.deposit_release.voided')->sole()->subject_id)->toBe($release->id)
+        // The payment's own audit counts its own two reversals (P22 and the P8), and the release's two apart (final
+        // review A, m21).
+        ->and(AuditEvent::query()->where('action', VoidPayment::AUDIT)->sole()->after)->toMatchArray(['reversed' => 2, 'also_reversed' => 2]);
     DepositReleases::assertTied($student);
 });
 
@@ -210,7 +213,9 @@ it('decides who may void a paid release from the row under its lock, not from a 
     $stale = FeeDepositRelease::query()->findOrFail($release->id);
     DepositReleases::markPaid($release);
 
-    // Paid yesterday: the accountant's copy still says approved, but only the principal may void it now.
+    // Decided and paid yesterday: the accountant's copy still says approved, and the row under the lock says paid; by
+    // either only the principal may void it now (ruling C-15). The row is what is read (final review A, m22: the old
+    // comment said the copy alone would let her).
     Carbon::setTestNow('2026-11-16 10:00:00');
     expect(fn () => vdrVoid($stale))->toThrow(AuthorizationException::class)
         ->and($release->refresh()->status)->toBe(DepositReleaseStatus::Paid);
@@ -369,4 +374,18 @@ it('keeps the three ties at nothing after the void', function (): void {
     expect(Outstanding::perStudent()[$student]->format())->toBe('Nu. 12,500.00')
         ->and(DepositsHeld::perStudent()[$student]->format())->toBe('Nu. 12,500.00')
         ->and(Outstanding::advancePerStudent())->toBe([]);
+});
+
+it('reads the day a release was decided, not the day it was asked: asked on 14 November, approved on the 15th, the accountant may void it on the 15th and not on the 16th (final review A, m26)', function (): void {
+    ['school' => $school, 'student' => $student, 'principal' => $principal, 'accountant' => $accountant] = DepositReleases::school();
+    Carbon::setTestNow('2026-11-14 10:00:00');
+    $asked = DepositReleases::ask($student);
+
+    Carbon::setTestNow('2026-11-15 10:00:00');
+    $release = FeeConcessions::decideAs($school, $principal, $accountant, fn (): FeeDepositRelease => app(ApproveDepositRelease::class)->handle(FeeDepositRelease::query()->findOrFail($asked->id)));
+    expect([$release->requested_on->toDateString(), $release->decided_at?->toDateString()])->toBe(['2026-11-14', '2026-11-15'])
+        ->and(app(VoidDepositRelease::class)->allows($release))->toBeTrue();
+
+    Carbon::setTestNow('2026-11-16 10:00:00');
+    expect(app(VoidDepositRelease::class)->allows($release))->toBeFalse();
 });

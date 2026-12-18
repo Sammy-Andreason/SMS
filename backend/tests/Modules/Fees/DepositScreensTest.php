@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Fees\Actions\ApproveDepositRelease;
+use App\Modules\Fees\Actions\RejectDepositRelease;
 use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\Livewire\Refunds\DepositReleases;
 use App\Modules\Fees\Livewire\StudentFees;
@@ -190,4 +191,12 @@ it('gives a custom role with fees.deposit.record but not fees.refund.request a m
     ActsInSchool::signedIn($school, $bursar);
     expect($routes())->toContain('fees.refunds.deposits')->not->toContain('fees.refunds');
     http()->actingAs($bursar)->get("/s/{$school->slug}/fees/refunds/deposits")->assertOk()->assertDontSeeText(__('fees.refunds.write_offs'));
+});
+
+it('shows the accountant why a release was rejected, on the deposit releases list (final review A, N4)', function (): void {
+    ['school' => $school, 'student' => $student, 'principal' => $principal, 'accountant' => $accountant] = DepositReleaseFixtures::school();
+    $release = DepositReleaseFixtures::ask($student);
+    FeeConcessions::decideAs($school, $principal, $accountant, fn () => app(RejectDepositRelease::class)->handle($release, 'Damages not yet assessed'));
+
+    Livewire::test(DepositReleases::class)->assertOk()->assertSee(__('fees.refunds.rejected_because'))->assertSee('Damages not yet assessed');
 });

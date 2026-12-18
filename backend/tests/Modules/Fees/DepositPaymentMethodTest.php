@@ -130,8 +130,9 @@ it('keeps a payment of method deposit out of the receipt register, the daily col
     $payment = dpmFromDeposit($pema->student_id, on: '2026-03-20');
 
     expect(FeeCollections::received()->where('method', PaymentMethod::Deposit)->count())->toBe(0)
-        ->and(FeeCollections::received()->count())->toBe(1)
-        ->and(FeeCollections::depositAccountIds(CarbonImmutable::parse('2026-03-01'), CarbonImmutable::parse('2026-03-31')))->toBe([FeePayments::account()]);
+        ->and(FeeCollections::received()->count())->toBe(1);
+    // (The bank line links read FeeCollections::received() too; the old check on depositAccountIds() could not fail, as
+    // a payment from the deposit has no money account: final review A, m15.)
 
     // The register: one receipt numbered, one listed, none missing or unread (a DEP number there would be unread).
     $register = dpmReport(FeeReports::RECEIPT_REGISTER, ['year' => '2026']);

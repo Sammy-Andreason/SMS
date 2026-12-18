@@ -147,7 +147,8 @@ final readonly class VoidPayment
         $offered = array_values(FeeCharge::query()->whereKey($chargeIds)->whereNotNull('plan_discount_amount')->orderBy('id')->get(['id'])->map(fn (FeeCharge $charge): string => $charge->id)->all());
         $floors = self::floors($offered, self::ids($inForce));
         $held = [];
-        $reversals = $this->inOrder([...$this->reversals($locked, $allocations), ...$this->others($alsoReverse), ...$this->takeBacks($discounts['takeBack'])], $floors, $held);
+        $others = $this->others($alsoReverse);
+        $reversals = $this->inOrder([...$this->reversals($locked, $allocations), ...$others, ...$this->takeBacks($discounts['takeBack'])], $floors, $held);
         $releasedOn = [];
         foreach ($reversals as $reversal) {
             foreach ($reversal['allocations'] as $allocationId) {
@@ -176,7 +177,9 @@ final readonly class VoidPayment
 
         $locked->markVoided($userId, $reason)->save();
         $this->audit->record(self::AUDIT, $locked, after: [
-            'receipt_no' => $locked->receipt_no, 'amount' => $locked->amount->chhetrum, 'released' => $inForce->count(), 'reversed' => count($reversals),
+            'receipt_no' => $locked->receipt_no, 'amount' => $locked->amount->chhetrum, 'released' => $inForce->count(), 'reversed' => count($reversals) - count($others),
+            // The caller's journals reversed in the same pass (a release's P20 and P21), counted apart (final review A, m21).
+            ...($others === [] ? [] : ['also_reversed' => count($others)]),
         ], reason: $reason);
         $payment->setRawAttributes($locked->getAttributes(), true);
     }

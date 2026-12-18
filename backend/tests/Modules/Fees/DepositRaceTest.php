@@ -178,3 +178,64 @@ it('serialises a deposit of one student and a fee payment of another carrying on
             ->and(FeePayment::query()->count())->toBe(0);
     }, ['Pema', 'Karma']);
 });
+
+it('serialises a fee payment of one student and a deposit of another carrying one journal number: the deposit waits at the number\'s lock and is refused without the tick (final review A, m12)', function (): void {
+    FeeRace::run(function (FeeRace $r): void {
+        $pema = $r->enrolment('Pema');
+        $karma = $r->enrolment('Karma');
+        $account = LedgerChart::account('1100')->id;
+        $vars = [
+            'school' => $r->school->id, 'payment' => (string) Str::uuid7(), 'line' => (string) Str::uuid7(), 'student' => $karma->student_id, 'account' => $account, 'user' => $r->user->id,
+            'lock' => FeeEnrolmentLocks::bankReferenceKey($r->school->id, $account, 'BT7001'),
+        ];
+        // The other clerk records Karma's fees paid by BT-7001 as RecordPayment does: the number's lock (step 6a) first.
+        $holder = RaceHolder::start('fees_payment_then_other_deposit_holder', <<<'PHP'
+            $pdo->prepare('select pg_advisory_xact_lock(hashtext(?))')->execute([$c['lock']]);
+            $pdo->prepare("insert into fee_payments (id, school_id, receipt_no, received_on, entry_date, method, deposit_account_id, bank_ref, bank_ref_key, amount, recorded_by_user_id, recorded_at, payload_hash, created_at, updated_at) values (?, ?, 'RCT-2026-000901', '2026-03-12', '2026-03-12', 'bank_transfer', ?, 'BT-7001', 'BT7001', 1400000, ?, now(), 'other', now(), now())")
+                ->execute([$c['payment'], $c['school'], $c['account'], $c['user']]);
+            $pdo->prepare("insert into fee_payment_lines (id, school_id, fee_payment_id, student_id, amount, created_at, updated_at) values (?, ?, ?, ?, 1400000, now(), now())")
+                ->execute([$c['line'], $c['school'], $c['payment'], $c['student']]);
+            echo 'saving';
+            PHP, $vars);
+
+        $started = microtime(true);
+        $refusal = drRefusal(fn () => app(RecordDeposit::class)->handle(drInput($pema, 'BT-7001')));
+        $waited = microtime(true) - $started;
+
+        // Pema's deposit shares no fee enrolment with Karma's payment: it waited at the number's lock, then saw it.
+        expect($holder->output())->toBe('saving')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and([$refusal?->field, $refusal?->messageKey])->toBe(['bank_ref', 'fees.deposit.reference_on_receipt'])
+            ->and($refusal?->replace['receipt'] ?? null)->toBe('RCT-2026-000901')
+            ->and(FeeDeposit::query()->count())->toBe(0);
+    }, ['Pema', 'Karma']);
+});
+
+it('serialises a void of a deposit and a new deposit of the same student carrying its journal number: the new one waits, sees the void and is recorded (final review A, m11)', function (): void {
+    FeeRace::run(function (FeeRace $r): void {
+        $pema = $r->enrolment('Pema');
+        $first = app(RecordDeposit::class)->handle(drInput($pema, 'BT-7001'));
+        $vars = [
+            'school' => $r->school->id, 'student' => $pema->student_id, 'fee_enrolment' => FeeEnrolment::query()->where('enrolment_id', $pema->id)->sole()->id, 'deposit' => $first->id, 'user' => $r->user->id,
+        ];
+        // The other clerk voids it as VoidDeposit does: the student, her fee enrolments, the deposit; not yet committed.
+        $holder = RaceHolder::start('fees_void_then_deposit_holder', <<<'PHP'
+            $pdo->prepare('select id from students where id = ? for key share')->execute([$c['student']]);
+            $pdo->prepare('select id from fee_enrolments where id = ? for update')->execute([$c['fee_enrolment']]);
+            $pdo->prepare('select id from fee_deposits where id = ? for update')->execute([$c['deposit']]);
+            $pdo->prepare("update fee_deposits set voided_at = now(), voided_by_user_id = ?, void_reason = 'Entered twice', updated_at = now() where id = ?")
+                ->execute([$c['user'], $c['deposit']]);
+            echo 'voiding';
+            PHP, $vars);
+
+        $started = microtime(true);
+        $second = app(RecordDeposit::class)->handle(drInput($pema, 'BT-7001'));
+        $waited = microtime(true) - $started;
+
+        // It waited at Pema's fee enrolments, then read the deposit as voided: the number is free again.
+        expect($holder->output())->toBe('voiding')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and($second->receipt_no)->toBe('DEP-2026-000002')
+            ->and($first->refresh()->voided_at)->not->toBeNull();
+    }, ['Pema']);
+});

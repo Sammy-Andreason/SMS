@@ -84,6 +84,8 @@ class DepositReleases extends Component
                     DepositReleaseStatus::Requested => 'mute',
                     DepositReleaseStatus::Rejected, DepositReleaseStatus::Void => 'bad',
                 }),
+            // Why the principal rejected it (final review A, N4): the request's own reason is the column above.
+            Column::make('decision_reason', 'fees.refunds.rejected_because')->format(fn (FeeDepositRelease $row): string => $row->status === DepositReleaseStatus::Rejected ? (string) $row->decision_reason : ''),
             Column::make('paid', 'fees.refunds.paid')->format(fn (FeeDepositRelease $row): string => $row->paid_on === null ? '' : (string) __('fees.refunds.paid_detail', [
                 'voucher' => $row->refund_no, 'day' => $row->paid_on->translatedFormat(Column::DATE_FORMAT),
                 'method' => __('fees.refund.method.'.$row->method?->value), 'reference' => $row->reference ?? '',
