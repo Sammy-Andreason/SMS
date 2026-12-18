@@ -17,14 +17,6 @@
     </x-ui::setup-list>
 
     @if ($asking === 'pay' && $asked !== null)
-        <x-ui::confirm-dialog :message="__('fees.refunds.deposit.pay_confirm', ['amount' => $asked['amount'], 'student' => $asked['student']])" :warning="__('fees.refunds.deposit.pay_warning')"
-            confirm="confirmPay" cancel="stopAsking" :confirm-label="__('fees.refunds.pay_confirm_label')">
-            <x-ui::field.select name="payMethod" :label="__('fees.refunds.method')" :options="$methodOptions" :placeholder="false" live required />
-            <x-ui::field.select name="payAccount" :label="__('fees.refunds.account')" :options="$accountOptions" :placeholder="false" required />
-            @if ($needsReference)
-                <x-ui::field.input name="payReference" :label="__('fees.refunds.reference')" :hint="__('fees.refunds.reference_hint')" required />
-            @endif
-            <x-ui::field.date name="payOn" :label="__('fees.refunds.paid_on')" required />
-        </x-ui::confirm-dialog>
+        @include('fees::livewire.refunds.mark-paid-dialog', ['message' => __('fees.refunds.deposit.pay_confirm', ['amount' => $asked['amount'], 'student' => $asked['student']]), 'warning' => __('fees.refunds.deposit.pay_warning')])
     @endif
 </div>

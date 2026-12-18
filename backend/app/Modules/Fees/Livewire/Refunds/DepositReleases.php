@@ -8,16 +8,12 @@ use App\Modules\Fees\Actions\MarkDepositReleasePaid;
 use App\Modules\Fees\Actions\VoidDepositRelease;
 use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\FeesPermission;
+use App\Modules\Fees\Livewire\Refunds\Concerns\MarksPaid;
 use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\RefundMethod;
-use App\Modules\Fees\Support\DepositAccounts;
-use App\Platform\Http\FieldError;
-use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
-use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
-use App\Platform\Ui\Forms\Options;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
 use App\Platform\Ui\Table\RowAction;
@@ -47,16 +43,9 @@ use Livewire\Component;
 #[Layout('ui::layouts.school')]
 class DepositReleases extends Component
 {
-    use AsksToConfirm, HandlesFieldErrors, RequiresPermission, WithDataTable;
-
-    /** The Mark paid dialog: the method (a RefundMethod value), the account (an id among the method's), the reference and the day, as typed. */
-    public string $payMethod = '';
-
-    public string $payAccount = '';
-
-    public string $payReference = '';
-
-    public string $payOn = '';
+    use AsksToConfirm, HandlesFieldErrors, MarksPaid, RequiresPermission, WithDataTable {
+        MarksPaid::seedAsking insteadof AsksToConfirm;
+    }
 
     /** @return Builder<FeeDepositRelease> */
     protected function query(): Builder
@@ -98,20 +87,19 @@ class DepositReleases extends Component
     {
         $allows = fn (FeeDepositRelease $row): bool => app(VoidDepositRelease::class)->allows($row);
         $void = fn (FeeDepositRelease $row, ?string $reason) => app(VoidDepositRelease::class)->handle($row, (string) $reason);
+        $voidAction = fn (string $name, string $permission): RowAction => RowAction::make($name, 'fees.refunds.void')->permission($permission)
+            ->confirm('fees.refunds.deposit.void_confirm', reason: true)->tone('danger')->warning(fn (FeeDepositRelease $row): string => (string) __('fees.refunds.deposit.void_warning'))
+            ->handle($void);
 
         return [
             RowAction::make('mark_release_paid', 'fees.refunds.mark_paid')->permission(FeesPermission::DEPOSIT_RECORD)
                 ->visible(fn (FeeDepositRelease $row): bool => $row->status === DepositReleaseStatus::Approved && $row->refund_amount->isPositive())
                 ->handle(fn (FeeDepositRelease $row) => $this->ask('pay', $row->id)),
-            RowAction::make('void_release', 'fees.refunds.void')->permission(FeesPermission::DEPOSIT_RECORD)
-                ->visible(fn (FeeDepositRelease $row): bool => in_array($row->status, DepositReleaseStatus::holding(), true))->offeredWhen($allows)
-                ->confirm('fees.refunds.deposit.void_confirm', reason: true)->tone('danger')->warning(fn (FeeDepositRelease $row): string => (string) __('fees.refunds.deposit.void_warning'))
-                ->handle($void),
-            RowAction::make('void_paid_release', 'fees.refunds.void')->permission(FeesPermission::DEPOSIT_APPROVE)
+            $voidAction('void_release', FeesPermission::DEPOSIT_RECORD)
+                ->visible(fn (FeeDepositRelease $row): bool => in_array($row->status, DepositReleaseStatus::holding(), true))->offeredWhen($allows),
+            $voidAction('void_paid_release', FeesPermission::DEPOSIT_APPROVE)
                 ->visible(fn (FeeDepositRelease $row): bool => in_array($row->status, DepositReleaseStatus::posted(), true))
-                ->offeredWhen(fn (FeeDepositRelease $row): bool => ! $this->may(FeesPermission::DEPOSIT_RECORD) && $allows($row))
-                ->confirm('fees.refunds.deposit.void_confirm', reason: true)->tone('danger')->warning(fn (FeeDepositRelease $row): string => (string) __('fees.refunds.deposit.void_warning'))
-                ->handle($void),
+                ->offeredWhen(fn (FeeDepositRelease $row): bool => ! $this->may(FeesPermission::DEPOSIT_RECORD) && $allows($row)),
         ];
     }
 
@@ -119,15 +107,6 @@ class DepositReleases extends Component
     protected function defaultSort(): array
     {
         return ['id', 'desc'];
-    }
-
-    /** The Mark paid dialog opens on a transfer from the method's first account (render() picks it), today, with no reference. */
-    protected function seedAsking(string $question): void
-    {
-        $this->payMethod = RefundMethod::BankTransfer->value;
-        $this->payAccount = '';
-        $this->payReference = '';
-        $this->payOn = app(SchoolClock::class)->today()->toDateString();
     }
 
     /**
@@ -143,43 +122,21 @@ class DepositReleases extends Component
         }
         $release = FeeDepositRelease::query()->findOrFail($releaseId);
 
-        $paid = $this->attempt(function () use ($release): void {
-            $method = RefundMethod::tryFrom($this->payMethod) ?? throw new FieldError('method', 'fees.refund.method_invalid');
-            if (! FieldInput::isDate($this->payOn)) {
-                throw new FieldError('paid_on', 'fees.refund.paid_on_invalid');
-            }
-            app(MarkDepositReleasePaid::class)->handle($release, $method, $this->payAccount, $this->payReference, CarbonImmutable::parse($this->payOn));
-        }, fields: ['method' => 'payMethod', 'paid_from_account_id' => 'payAccount', 'reference' => 'payReference', 'paid_on' => 'payOn']);
-
-        if ($paid) {
-            $this->stopAsking();
+        if ($this->payFromDialog(fn (RefundMethod $method, string $account, string $reference, CarbonImmutable $on) => app(MarkDepositReleasePaid::class)->handle($release, $method, $account, $reference, $on))) {
             session()->flash('status', __('fees.refunds.deposit.paid_now', ['voucher' => $release->refund_no, 'amount' => $release->refund_amount->format()]));
-        } elseif ($this->refusedField === 'formError') {
-            $this->stopAsking();
-            $this->addError('rowAction', (string) $this->refusedMessage);
         }
     }
 
     public function render(): View
     {
         $asked = $this->asking === 'pay' ? FeeDepositRelease::query()->with('student')->find($this->askingAbout) : null;
-        $accounts = [];
-        $method = RefundMethod::tryFrom($this->payMethod);
-        if ($asked !== null && $method !== null) {
-            $accounts = app(DepositAccounts::class)->forRefund($method);
-            if (! isset($accounts[$this->payAccount])) {
-                $this->payAccount = (string) array_key_first($accounts);
-            }
-        }
 
         return view('fees::livewire.deposit-releases', [
             'table' => $this->table(),
             // The refunds tabs for one who may open them (the accountant); the principal's route has none.
             'tabs' => $this->may(FeesPermission::REFUND_REQUEST) && $this->may(FeesPermission::DEPOSIT_RECORD),
             'asked' => $asked === null ? null : ['amount' => $asked->refund_amount->format(), 'student' => $asked->student->fullName()],
-            'methodOptions' => Options::fromEnum(RefundMethod::class, 'fees.refund.method.'),
-            'accountOptions' => $accounts,
-            'needsReference' => $method?->needsReference() ?? true,
+            ...$this->payOptions($asked !== null),
         ])->title(__('fees.refunds.deposits'));
     }
 }

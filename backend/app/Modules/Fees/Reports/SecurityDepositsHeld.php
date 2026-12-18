@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Reports;
 
-use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\Queries\ClassesOn;
 use App\Modules\Fees\Queries\DepositsHeld;
+use App\Modules\Fees\Support\DepositAccounts;
+use App\Modules\Fees\Support\DepositNumbers;
 use App\Modules\Ledger\Contracts\AccountTotals;
-use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\People\Models\Student;
 use App\Platform\Money\Money;
 use App\Platform\Settings\Settings;
@@ -58,7 +58,7 @@ final class SecurityDepositsHeld extends FeeReport
     public function rows(array $params): iterable
     {
         $today = app(SchoolClock::class)->today();
-        $standard = app(Settings::class)->moneyOrNull('fees.deposit.amount');
+        $standard = app(Settings::class)->moneyOrNull(DepositNumbers::AMOUNT_SETTING);
         if (self::show($params) === self::NONE && $standard !== null) {
             $ids = DepositsHeld::activeWithNone();
             yield from self::students($ids, $today, fn (string $id): array => ['expected' => $standard]);
@@ -69,10 +69,10 @@ final class SecurityDepositsHeld extends FeeReport
 
         $ledger = DepositsHeld::ledger();
         yield from self::students(array_keys($ledger), $today, fn (string $id): array => [
-            'received' => $ledger[$id]['received'], 'released' => $ledger[$id]['released'], 'held' => $ledger[$id]['received']->minusAllowingNegative($ledger[$id]['released']),
+            'received' => $ledger[$id]['received'], 'released' => $ledger[$id]['released'], 'held' => DepositsHeld::held($ledger[$id]),
         ]);
-        $total = Money::sum(array_map(fn (array $figures): Money => $figures['received']->minusAllowingNegative($figures['released']), $ledger));
-        $account = app(ChartAccounts::class)->idForMapping(DepositReceived::HELD);
+        $total = Money::sum(array_map(DepositsHeld::held(...), $ledger));
+        $account = app(DepositAccounts::class)->heldAccountId();
         $books = $account === null ? Money::zero() : app(AccountTotals::class)->balance($account, $today);
         yield ['name' => (string) __('fees.reports.deposits_held.total'), 'held' => $total];
         yield ['name' => (string) __('fees.reports.deposits_held.books'), 'held' => $books];
@@ -86,7 +86,7 @@ final class SecurityDepositsHeld extends FeeReport
      */
     public static function choices(): array
     {
-        return app(Settings::class)->moneyOrNull('fees.deposit.amount') === null ? [self::HELD] : [self::HELD, self::NONE];
+        return app(Settings::class)->moneyOrNull(DepositNumbers::AMOUNT_SETTING) === null ? [self::HELD] : [self::HELD, self::NONE];
     }
 
     /**

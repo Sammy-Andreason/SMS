@@ -50,4 +50,10 @@ enum DepositReleaseStatus: string
     {
         return [self::Approved, self::Paid];
     }
+
+    /** @return list<string> posted()'s values, for a query. */
+    public static function postedValues(): array
+    {
+        return array_column(self::posted(), 'value');
+    }
 }

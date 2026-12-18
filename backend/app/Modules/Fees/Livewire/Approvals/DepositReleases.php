@@ -6,6 +6,7 @@ namespace App\Modules\Fees\Livewire\Approvals;
 
 use App\Modules\Fees\Actions\ApproveDepositRelease;
 use App\Modules\Fees\Actions\RejectDepositRelease;
+use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Queries\DepositsHeld;
@@ -37,7 +38,10 @@ class DepositReleases extends Component
 {
     use RequiresPermission, WithDataTable;
 
-    /** @var array<string, Money>|null what the books hold per student, read once a render */
+    /** @var list<string>|null the students of the waiting releases, read once a render (waitingStudents()) */
+    private ?array $waiting = null;
+
+    /** @var array<string, Money>|null what the books hold per student of the waiting releases, read once a render */
     private ?array $held = null;
 
     /** @var array<string, Money>|null what each waiting release's student owes now, read once a render */
@@ -92,7 +96,7 @@ class DepositReleases extends Component
 
     private function heldBy(string $studentId): Money
     {
-        $this->held ??= DepositsHeld::perStudent();
+        $this->held ??= DepositsHeld::perStudent($this->waitingStudents());
 
         return $this->held[$studentId] ?? Money::zero();
     }
@@ -104,7 +108,7 @@ class DepositReleases extends Component
     private function owedBy(string $studentId): Money
     {
         if ($this->owed === null) {
-            $this->owed = Outstanding::owedNow($this->waitingStudents(), CarbonImmutable::parse(app(SchoolClock::class)->today()->toDateString()));
+            $this->owed = Outstanding::owedNow($this->waitingStudents(), CalendarDay::of(app(SchoolClock::class)->today()));
         }
 
         return $this->owed[$studentId] ?? Money::zero();
@@ -118,7 +122,7 @@ class DepositReleases extends Component
      */
     private function stillToBill(): array
     {
-        return $this->still ??= LeaverCharges::stillToBill($this->waitingStudents(), CarbonImmutable::parse(app(SchoolClock::class)->today()->toDateString()));
+        return $this->still ??= LeaverCharges::stillToBill($this->waitingStudents(), CalendarDay::of(app(SchoolClock::class)->today()));
     }
 
     /**
@@ -129,12 +133,12 @@ class DepositReleases extends Component
      */
     private function offers(): array
     {
-        return $this->offers ??= PlanDiscountOffers::byStudent($this->waitingStudents(), CarbonImmutable::parse(app(SchoolClock::class)->today()->toDateString()));
+        return $this->offers ??= PlanDiscountOffers::byStudent($this->waitingStudents(), CalendarDay::of(app(SchoolClock::class)->today()));
     }
 
     /** @return list<string> the students of the waiting releases */
     private function waitingStudents(): array
     {
-        return array_values(array_unique(FeeApprovals::depositReleases()->get(['student_id'])->map(fn (FeeDepositRelease $row): string => $row->student_id)->all()));
+        return $this->waiting ??= array_values(array_unique(FeeApprovals::depositReleases()->get(['student_id'])->map(fn (FeeDepositRelease $row): string => $row->student_id)->all()));
     }
 }

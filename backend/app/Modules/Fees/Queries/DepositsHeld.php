@@ -30,9 +30,19 @@ final class DepositsHeld
      */
     public static function perStudent(?array $studentIds = null): array
     {
-        $held = array_map(fn (array $figures): Money => $figures['received']->minusAllowingNegative($figures['released']), self::ledger($studentIds));
+        $held = array_map(self::held(...), self::ledger($studentIds));
 
         return array_filter($held, fn (Money $amount): bool => ! $amount->isZero());
+    }
+
+    /**
+     * What a student holds of their ledger() figures: what the books took in less what they gave out.
+     *
+     * @param  array{received: Money, released: Money}  $figures
+     */
+    public static function held(array $figures): Money
+    {
+        return $figures['received']->minusAllowingNegative($figures['released']);
     }
 
     /**
@@ -52,7 +62,7 @@ final class DepositsHeld
             $rows[$row->student_id] = ['received' => Money::chhetrum(self::int($row->getAttribute('held'))), 'released' => Money::zero()];
         }
         // A paid release's refund has left the books too (P20, B2.5).
-        $released = FeeDepositRelease::query()->whereIn('status', array_column(DepositReleaseStatus::posted(), 'value'))->when($studentIds !== null, fn ($query) => $query->whereIn('student_id', $studentIds ?? []))
+        $released = FeeDepositRelease::query()->whereIn('status', DepositReleaseStatus::postedValues())->when($studentIds !== null, fn ($query) => $query->whereIn('student_id', $studentIds ?? []))
             ->groupBy('student_id')->selectRaw('student_id, sum(damages_amount + fees_amount + case when status = ? then refund_amount else 0 end)::bigint as released', [DepositReleaseStatus::Paid->value])->get();
         foreach ($released as $row) {
             $rows[$row->student_id] ??= ['received' => Money::zero(), 'released' => Money::zero()];
@@ -64,16 +74,15 @@ final class DepositsHeld
 
     /**
      * The students with an active enrolment and no deposit (none, or every one voided): the "no deposit yet" list of
-     * the "Security deposits held" report (pilot plan B2.6), in admission order.
+     * the "Security deposits held" report (pilot plan B2.6), in no order (the report orders its rows).
      *
      * @return list<string> student ids
      */
     public static function activeWithNone(): array
     {
-        return array_values(Enrolment::query()->where('enrolments.status', EnrolmentStatus::Active)
-            ->whereNotIn('enrolments.student_id', FeeDeposit::query()->whereNull('voided_at')->select('student_id'))
-            ->join('students', 'students.id', '=', 'enrolments.student_id')->orderBy('students.admission_no')->orderBy('students.id')
-            ->pluck('enrolments.student_id')->map(fn (mixed $id): string => is_string($id) ? $id : '')->unique()->all());
+        return array_values(Enrolment::query()->where('status', EnrolmentStatus::Active)
+            ->whereNotIn('student_id', FeeDeposit::query()->whereNull('voided_at')->select('student_id'))
+            ->distinct()->pluck('student_id')->map(fn (mixed $id): string => is_string($id) ? $id : '')->all());
     }
 
     /** What $studentId holds that a release may still take. */
