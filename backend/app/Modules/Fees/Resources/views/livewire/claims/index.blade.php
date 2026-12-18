@@ -70,7 +70,8 @@
             <div class="flex flex-wrap justify-end gap-2">
                 <button type="button" class="ui-btn" wire:click="close">{{ __('fees.claims.close') }}</button>
                 <button type="button" class="ui-btn" wire:click="askReject" wire:loading.attr="disabled">{{ __('fees.claims.reject') }}</button>
-                @if ($mayConfirm)
+                {{-- No Confirm over a number the confirm would refuse (pilot browser test, Major 2): the panel says what to do. --}}
+                @if ($mayConfirm && $opened['refusal'] === null && $opened['elsewhere'] === null)
                     <button type="button" class="ui-btn ui-btn-primary" wire:click="askConfirm" wire:loading.attr="disabled">{{ __('fees.claims.confirm') }}</button>
                 @endif
             </div>

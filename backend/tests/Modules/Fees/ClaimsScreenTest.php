@@ -333,11 +333,13 @@ it('shows the duplicate finding for the account chosen', function (): void {
         // The opened claim is the waiting proof with this number: the payment form's queue warning is not for it.
         ->assertDontSee(__('fees.payment.reference_warning.claim_waiting'));
 
-    // Into another account: the school-wide rule (ClaimJournal), which the confirm refuses too (P81, P82).
+    // Into another account: the school-wide rule (ClaimJournal, P81, P82). The screen offers no Confirm then, and a
+    // confirm asked for anyway is not put to the clerk (pilot browser test, Major 2); nothing is recorded.
     $screen->set('account', $other->id)
         ->assertSee(__('fees.claim.journal_used_elsewhere', ['receipt' => $web->receipt_no, 'date' => '10 Nov 2026']))
-        ->call('askConfirm')->call('confirm')
-        ->assertHasErrors('formError');
+        ->assertDontSeeHtml('wire:click="askConfirm"')
+        ->call('askConfirm')->assertSet('asking', '');
+    expect(FeePayment::query()->count())->toBe(1);
     $screen->assertSee(__('fees.claim.journal_used_elsewhere', ['receipt' => $web->receipt_no, 'date' => '10 Nov 2026']));
 
     expect(FeePayment::query()->count())->toBe(1)
@@ -350,21 +352,28 @@ it('shows the duplicate finding for the account chosen', function (): void {
         ->assertDontSee($web->receipt_no);
 });
 
-it('shows a security deposit\'s number as refused, before Confirm asks and after the dialog closes (merge with the M18 dialog)', function (): void {
+it('shows a security deposit\'s number as refused once, saying to reject the claim and use the payment form, and never offers Confirm over it (merge with the M18 dialog; pilot browser test, Major 2)', function (): void {
     ['pema' => $pema, 'dawa' => $dawa] = csqSchool();
     $deposit = app(RecordDeposit::class)->handle(new RecordDepositInput((string) Str::uuid7(), $pema->id, Money::ngultrum(12_500), CarbonImmutable::parse('2026-11-10'),
         PaymentMethod::BankTransfer, FeePayments::account(), '7729 0415'));
     $claim = csqClaim($dawa, attributes: ['journal_number' => '77290415', 'journal_key' => '77290415']);
     $refused = __('fees.claim.journal_on_deposit', ['receipt' => $deposit->receipt_no, 'date' => '10 Nov 2026']);
+    expect((string) $refused)->toContain('Reject this claim', 'payment form')
+        ->and(str_contains((string) $refused, 'tick "The same transfer" below'))->toBeFalse();
 
     $screen = Livewire::test(Index::class);
     $screen->call('open', $claim->id)
         ->set('account', FeePayments::account('1100'))
         ->assertSee($refused)
-        ->call('askConfirm')->assertSet('asking', 'confirm')
-        ->call('confirm')
-        ->assertHasErrors('formError');
-    $screen->assertSet('asking', '')->assertSee($refused);
+        // One message: not the payment form's deposit warning, whose tick the claim has no place for.
+        ->assertDontSee('tick "The same transfer" below')
+        ->assertDontSeeHtml('wire:click="askConfirm"');
+    expect(substr_count((string) $screen->html(), e($refused)))->toBe(1);
+
+    // Confirm sent anyway: no dialog, the same one message, and "Paid into" kept.
+    $screen->call('askConfirm')->assertSet('asking', '')->assertSet('account', FeePayments::account('1100'));
+    expect(substr_count((string) $screen->html(), e($refused)))->toBe(1);
+    $screen->call('confirm')->assertSet('asking', '')->assertSet('account', FeePayments::account('1100'));
 
     expect(FeePayment::query()->count())->toBe(0)
         ->and($claim->fresh()?->status)->toBe(ClaimStatus::Waiting);

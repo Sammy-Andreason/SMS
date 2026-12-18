@@ -5245,7 +5245,7 @@
     "fees.claim.own": "You sent this payment proof as a parent. Someone else in accounts checks it.",
     "fees.claim.not_waiting": "This payment proof was already confirmed or rejected.",
     "fees.claim.journal_used_elsewhere": "This journal number is already on receipt :receipt, paid on :date into another account. Reject the claim if it is the same payment.",
-    "fees.claim.journal_on_deposit": "This journal number is already on security deposit :receipt, received on :date. Reject the claim; if one transfer paid both the deposit and the fees, record the payment on the payment form and tick \"The same transfer\".",
+    "fees.claim.journal_on_deposit": "This journal number is already on security deposit :receipt, received on :date, so this claim cannot be confirmed. Reject this claim. If one transfer paid both the deposit and the fees, record the fees on the payment form, where \"The same transfer\" can be ticked.",
     "fees.nav.claims": "Payment proof",
     "fees.claims.title": "Payment proof",
     "fees.claims.subtitle": "Payments parents made in mBoB or MPay and sent from the app. Check each one against the bank statement, then confirm it or say why it could not be matched.",

@@ -10,6 +10,7 @@ use App\Modules\Fees\Actions\RejectPaymentClaim;
 use App\Modules\Fees\Actions\RenderReceipt;
 use App\Modules\Fees\Actions\SaveClaimAccounts;
 use App\Modules\Fees\ClaimStatus;
+use App\Modules\Fees\DuplicateWarningKind;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentClaim;
@@ -152,6 +153,10 @@ class Index extends Component
         $this->requirePermission(FeesPermission::PAYMENT_RECORD);
         $claim = $this->opened();
         if ($claim === null || ! $this->attempt(fn () => $this->chosenAccount(), fields: ['deposit_account_id' => 'account'])) {
+            return;
+        }
+        // A number the confirm would refuse (shown in the panel, which then offers no Confirm): nothing is asked.
+        if ($this->refusedNumber($claim)) {
             return;
         }
         $this->ask('confirm', $claim->id);
@@ -304,6 +309,16 @@ class Index extends Component
         return Str::isUuid($this->account) ? $this->account : throw new FieldError('deposit_account_id', 'fees.payment.deposit_account_invalid');
     }
 
+    /**
+     * Whether the claim's number is refused into the account chosen: the payment form's own refusal (DuplicateReference)
+     * or the school-wide one (ClaimJournal::usedElsewhere(): a payment into another account, or a security deposit).
+     */
+    private function refusedNumber(FeePaymentClaim $claim): bool
+    {
+        return Str::isUuid($this->account) && (DuplicateReference::lookup($this->account, $claim->method, $claim->journal_number)->refusal !== null
+            || ClaimJournal::usedElsewhere($claim->journal_key, $this->account) !== null);
+    }
+
     /** The claim open in the panel, while it is still there to check. */
     private function opened(): ?FeePaymentClaim
     {
@@ -355,9 +370,12 @@ class Index extends Component
         if (Str::isUuid($this->account)) {
             $finding = DuplicateReference::lookup($this->account, $claim->method, $claim->journal_number);
             $refusal = $finding->refusal?->message();
-            // The payments' warnings only: the waiting proof with this number ($finding->claimWaiting) is this claim.
-            $warnings = array_map(fn (DuplicateWarning $warning): string => $warning->message(), $finding->warnings);
             $elsewhere = ClaimJournal::usedElsewhere($claim->journal_key, $this->account)?->message();
+            // The payments' warnings only: the waiting proof with this number ($finding->claimWaiting) is this claim. A
+            // deposit's is the refusal above, which says what to do; its warning would offer the payment form's "same
+            // transfer" tick, which a claim has not (pilot browser test, Major 2).
+            $warnings = array_values(array_map(fn (DuplicateWarning $warning): string => $warning->message(),
+                array_filter($finding->warnings, fn (DuplicateWarning $warning): bool => $warning->kind !== DuplicateWarningKind::Deposit)));
         }
 
         $options = app(DepositAccounts::class)->forMethod($claim->method);
