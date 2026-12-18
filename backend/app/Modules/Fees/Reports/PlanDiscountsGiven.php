@@ -17,8 +17,10 @@ use App\Platform\Ui\Table\Column;
  * day, the day it was entered (`recorded_at`, the school's day) and who entered it. A row whose payment was entered
  * after the last day is flagged "Entered late". A discount taken back is listed again on the day it was taken back,
  * below nothing and flagged "Taken back", so each month's total is that month's P23 net of reversals (final review
- * B, M1). With `flagged` = `late` only those rows are listed. Then the total of
- * every discount in the range and the total of those flagged, whatever the filter.
+ * B, M1); the discount's own row still names the payment that earned it, its receipt marked voided when that payment
+ * is void (pilot browser test, Major 5). With `flagged` = `late` only those rows are listed. Then the total of the rows
+ * listed (pilot browser test, Major 6), and with every row listed the total of those flagged too. A range with no
+ * discount has no rows at all, so the screen says it is empty (Minor 11).
  */
 final class PlanDiscountsGiven extends FeeReport
 {
@@ -57,21 +59,23 @@ final class PlanDiscountsGiven extends FeeReport
         $clock = app(SchoolClock::class);
         $total = Money::zero();
         $lateTotal = Money::zero();
+        $listed = 0;
         foreach (GivenPlanDiscounts::between(...FeeReports::range($params)) as $given) {
             $enteredOn = $given['recordedAt'] === null ? null : $clock->local($given['recordedAt'])->startOfDay();
             $late = ! $given['takenBack'] && $enteredOn !== null && $enteredOn->toDateString() > $given['by']->toDateString();
-            $total = $total->plus($given['amount']);
             $lateTotal = $late ? $lateTotal->plus($given['amount']) : $lateTotal;
             if ($onlyLate && ! $late) {
                 continue;
             }
+            $total = $total->plus($given['amount']);
+            $listed++;
             yield [
                 'name' => $given['name'],
                 'class' => $given['class'],
                 'charge' => $given['charge'],
                 'amount' => $given['amount'],
                 'by' => FeeReports::dayText($given['by']),
-                'receipt' => $given['receipt'],
+                'receipt' => $given['receipt'] !== null && $given['voided'] ? (string) __('fees.reports.plan_discounts_given.receipt_voided', ['receipt' => $given['receipt']]) : $given['receipt'],
                 'received_on' => $given['receivedOn'] === null ? null : FeeReports::dayText($given['receivedOn']),
                 'entered_on' => $enteredOn === null ? null : FeeReports::dayText($enteredOn),
                 'entered_by' => $given['enteredBy'],
@@ -82,8 +86,13 @@ final class PlanDiscountsGiven extends FeeReport
                 },
             ];
         }
+        if ($listed === 0) {
+            return;
+        }
         yield ['name' => (string) __('fees.reports.total'), 'amount' => $total];
-        yield ['name' => (string) __('fees.reports.plan_discounts_given.late_total'), 'amount' => $lateTotal];
+        if (! $onlyLate) {
+            yield ['name' => (string) __('fees.reports.plan_discounts_given.late_total'), 'amount' => $lateTotal];
+        }
     }
 
     /**

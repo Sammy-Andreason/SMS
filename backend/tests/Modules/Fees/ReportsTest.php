@@ -775,10 +775,12 @@ it('lists the students with no deposit yet while the school has a standard amoun
 
     $rows = rpRows(FeeReports::DEPOSITS_HELD, ['show' => 'none']);
     expect(array_slice(array_column($rows, 'name'), 0, 2))->toEqualCanonicalizing(['Karma Dorji', 'Dawa Dorji'])
-        ->and(array_column($rows, 'name')[2])->toBe(__('fees.reports.total'))
+        // The Total row names its count of students (pilot browser test, Minor 16).
+        ->and(array_column($rows, 'name')[2])->toBe(trans_choice('fees.reports.deposits_held.total_students', 2, ['count' => 2]))
         ->and(rpRow($rows, 'Dawa Dorji'))->not->toHaveKey('held')
         ->and(array_map(rpCell(...), rpRow($rows, 'Dawa Dorji')))->toMatchArray(['class' => 'V', 'expected' => 'Nu. 12,500.00'])
-        ->and(array_map(rpCell(...), rpRow($rows, __('fees.reports.total'))))->toMatchArray(['admission_no' => '2', 'expected' => 'Nu. 25,000.00']);
+        ->and(array_map(rpCell(...), rpRow($rows, trans_choice('fees.reports.deposits_held.total_students', 2, ['count' => 2]))))->toMatchArray(['expected' => 'Nu. 25,000.00'])
+        ->and(rpRow($rows, trans_choice('fees.reports.deposits_held.total_students', 2, ['count' => 2])))->not->toHaveKey('admission_no');
 
     Livewire::withQueryParams(['report' => FeeReports::DEPOSITS_HELD, 'show' => 'none'])->test(ReportsScreen::class)->assertOk()
         ->assertSeeHtml('wire:model.live="show"')->assertSee(__('fees.reports.deposits_held.show.none'))->assertSee('Karma Dorji')->assertDontSee('Pema Dorji')
@@ -824,11 +826,9 @@ it('lists each plan discount given with the payment\'s received-on day, the day 
     $payment = rpPayEntered($pema, 142_500, '2026-03-20', '2026-03-20 10:00:00');
     $charge = FeeCharge::query()->where('enrolment_id', $pema->id)->sole();
 
-    // By default this month (November): nothing given in it.
-    expect(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, FeeReports::resolve(FeeReports::PLAN_DISCOUNTS_GIVEN, [])))->toEqual([
-        ['name' => __('fees.reports.total'), 'amount' => Money::zero()],
-        ['name' => __('fees.reports.plan_discounts_given.late_total'), 'amount' => Money::zero()],
-    ]);
+    // By default this month (November): nothing given in it, so no rows and no bare totals: the screen's empty
+    // message shows (pilot browser test, Minor 11).
+    expect(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, FeeReports::resolve(FeeReports::PLAN_DISCOUNTS_GIVEN, [])))->toBe([]);
 
     $rows = rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-03-01', 'to' => '2026-04-30']);
     expect(array_map(rpCell(...), rpRow($rows, 'Pema Dorji')))->toBe([
@@ -856,10 +856,10 @@ it('flags a discount whose payment was entered on 5 April with a received-on dat
         ->and(rpCell(rpRow($rows, __('fees.reports.total'))['amount']))->toBe('Nu. 15,000.00')
         ->and(rpCell(rpRow($rows, __('fees.reports.plan_discounts_given.late_total'))['amount']))->toBe('Nu. 7,500.00');
 
-    // Only the flagged: Karma's, and both totals still.
+    // Only the flagged: Karma's, and the total of the rows shown (pilot browser test, Major 6).
     $flagged = rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, FeeReports::resolve(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-03-01', 'to' => '2026-04-30', 'flagged' => 'late']));
-    expect(array_column($flagged, 'name'))->toBe(['Karma Dorji', __('fees.reports.total'), __('fees.reports.plan_discounts_given.late_total')])
-        ->and(rpCell(rpRow($flagged, __('fees.reports.total'))['amount']))->toBe('Nu. 15,000.00')
+    expect(array_column($flagged, 'name'))->toBe(['Karma Dorji', __('fees.reports.total')])
+        ->and(rpCell(rpRow($flagged, __('fees.reports.total'))['amount']))->toBe('Nu. 7,500.00')
         ->and(FeeReports::resolve(FeeReports::PLAN_DISCOUNTS_GIVEN, ['flagged' => 'nonsense'])['flagged'])->toBe('all');
 
     ActsInSchool::signedIn($school, FeeConcessions::userWith($school, Role::Principal));
@@ -907,5 +907,13 @@ it('shows a discount in the month it was given and its take-back in the month it
     expect($ledger('2026-03-01', '2026-03-31'))->toBe(rpCell(rpRow($march, __('fees.reports.total'))['amount']))
         ->and($ledger('2026-04-01', '2026-04-30'))->toBe(rpCell(rpRow($april, __('fees.reports.total'))['amount']))
         // Outside the range: nothing.
-        ->and(array_column(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-05-01', 'to' => '2026-05-31']), 'name'))->toBe([__('fees.reports.total'), __('fees.reports.plan_discounts_given.late_total')]);
+        ->and(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-05-01', 'to' => '2026-05-31']))->toBe([]);
+
+    // The discount given in March keeps the payment that earned it, marked voided (pilot browser test, Major 5); the
+    // late filter in March shows nothing, and no total.
+    expect(array_map(rpCell(...), array_intersect_key(rpRow($march, 'Pema Dorji'), array_flip(['receipt', 'received_on', 'entered_on', 'entered_by', 'flag']))))->toBe([
+        'receipt' => __('fees.reports.plan_discounts_given.receipt_voided', ['receipt' => $cheque->receipt_no]),
+        'received_on' => '20 Mar 2026', 'entered_on' => '20 Mar 2026', 'entered_by' => $cheque->recordedBy->display_name, 'flag' => '',
+    ])
+        ->and(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, FeeReports::resolve(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-03-01', 'to' => '2026-03-31', 'flagged' => 'late'])))->toBe([]);
 });

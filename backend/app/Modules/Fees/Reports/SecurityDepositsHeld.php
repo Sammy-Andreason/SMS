@@ -62,7 +62,7 @@ final class SecurityDepositsHeld extends FeeReport
         if (self::show($params) === self::NONE && $standard !== null) {
             $ids = DepositsHeld::activeWithNone();
             yield from self::students($ids, $today, fn (string $id): array => ['expected' => $standard]);
-            yield ['name' => (string) __('fees.reports.total'), 'admission_no' => (string) count($ids), 'expected' => $standard->times(count($ids))];
+            yield ['name' => trans_choice('fees.reports.deposits_held.total_students', count($ids), ['count' => count($ids)]), 'expected' => $standard->times(count($ids))];
 
             return;
         }
