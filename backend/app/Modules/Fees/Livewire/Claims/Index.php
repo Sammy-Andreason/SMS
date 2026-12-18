@@ -29,6 +29,7 @@ use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\OffersPostOnToday;
 use App\Platform\Ui\Forms\OpensFiles;
 use App\Platform\Ui\Forms\RequiresPermission;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
@@ -214,7 +215,10 @@ class Index extends Component
         };
         $total = (clone $claims)->reorder()->count();
         $list = $claims->limit(self::SHOWN)->get();
-        $owes = Outstanding::totals(Outstanding::openCharges(array_values(array_unique($list->map(fn (FeePaymentClaim $claim): string => $claim->student_id)->all()))));
+        $open = Outstanding::openCharges(array_values(array_unique($list->map(fn (FeePaymentClaim $claim): string => $claim->student_id)->all())));
+        // What money paid on the claim's day would settle (final review B, M9): the net price on a charge whose offer
+        // that day is in time, so a claim paid in time is not shown beside the full price.
+        $owes = fn (FeePaymentClaim $claim): Money => Outstanding::totals([$claim->student_id => $open[$claim->student_id] ?? []], CarbonImmutable::parse($claim->paid_on->toDateString()))[$claim->student_id];
         $opened = $this->tab === 'waiting' ? $this->opened() : null;
         $confirmed = $this->confirmedPaymentId === null ? null : FeePayment::query()->find($this->confirmedPaymentId);
         $mayRecord = $this->may(FeesPermission::PAYMENT_RECORD);
@@ -227,7 +231,7 @@ class Index extends Component
                 'confirmed' => __('fees.claims.tab.confirmed'),
                 'rejected' => __('fees.claims.tab.rejected'),
             ],
-            'rows' => $list->map(fn (FeePaymentClaim $claim): array => $this->row($claim, $owes[$claim->student_id] ?? Money::zero()))->all(),
+            'rows' => $list->map(fn (FeePaymentClaim $claim): array => $this->row($claim, $owes($claim)))->all(),
             'total' => $total,
             'emptyTitle' => match ($this->tab) {
                 'confirmed' => __('fees.claims.none.confirmed'),

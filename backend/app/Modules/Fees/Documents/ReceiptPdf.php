@@ -8,6 +8,7 @@ use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Fees\Queries\PlanDiscountOffers;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
@@ -16,6 +17,7 @@ use App\Platform\Money\Money;
 use App\Platform\Reporting\PdfRenderer;
 use App\Platform\Settings\PlatformSettings;
 use App\Platform\Settings\Settings;
+use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Table\Column;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -66,6 +68,8 @@ final readonly class ReceiptPdf
         $lines = $payment->lines->sortBy(fn (FeePaymentLine $line): string => $line->student->fullName().' '.$line->id);
         $studentIds = array_values($lines->map(fn (FeePaymentLine $line): string => $line->student_id)->all());
         $owed = Outstanding::totals(Outstanding::openCharges($studentIds));
+        // A live offer beside what is still owed (final review B, M11; ruling C-10's wording), as of the day it is drawn.
+        $offers = PlanDiscountOffers::byStudent($studentIds, CarbonImmutable::parse(app(SchoolClock::class)->today()->toDateString()));
         $classes = self::classesOn($studentIds, $payment->received_on);
 
         $students = [];
@@ -81,6 +85,7 @@ final readonly class ReceiptPdf
                 'hasAdvance' => ! $line->amount->equals($allocated),
                 'amount' => $line->amount->format(),
                 'stillOwed' => ($owed[$line->student_id] ?? Money::zero())->format(),
+                'offer' => $offers[$line->student_id] ?? null,
             ];
         }
 

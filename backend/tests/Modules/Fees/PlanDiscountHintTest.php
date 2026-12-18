@@ -8,10 +8,14 @@ use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\PublishSchedule;
 use App\Modules\Fees\Actions\RecordOpeningArrears;
 use App\Modules\Fees\Actions\SendFeeReminders;
+use App\Modules\Fees\Documents\ReceiptPdf;
 use App\Modules\Fees\Documents\StatementPdf;
+use App\Modules\Fees\Livewire\Claims\Index as ClaimsIndex;
+use App\Modules\Fees\Livewire\Reminders;
 use App\Modules\Fees\Livewire\StudentFees;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\Queries\ChildFees;
 use App\Modules\Fees\Queries\Outstanding;
@@ -20,6 +24,8 @@ use App\Modules\Fees\Queries\StudentStatement;
 use App\Modules\Fees\Reports\FeeReports;
 use App\Modules\Fees\Support\ReminderDue;
 use App\Modules\People\Models\Enrolment;
+use App\Modules\People\Models\Guardian;
+use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
 use App\Modules\School\Models\Section;
 use App\Platform\Authorization\Role;
@@ -28,6 +34,7 @@ use App\Platform\Money\Money;
 use App\Platform\Reporting\PdfRenderer;
 use App\Platform\Reporting\ReportRegistry;
 use App\Platform\Settings\Actions\SaveSetting;
+use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
@@ -278,3 +285,41 @@ it('shows the offer for a family whose concession is larger than the discount, o
     'a third child (10% sibling), Nu. 1,22,000 paid' => ['0.10', 'Sibling', 122_000, 'Nu. 13,000.00', 'Nu. 5,500.00'],
     'a 50% scholarship, nothing paid' => ['0.50', 'Scholarship', 0, 'Nu. 75,000.00', 'Nu. 67,500.00'],
 ]);
+
+it('shows beside a claim paid in time what money paid that day settles, not the full price (final review B, M9)', function (): void {
+    ['pema' => $pema] = phSchool();
+    FeeDues::generate($pema, '2026-03-01');
+    $student = Student::query()->findOrFail($pema->student_id);
+    FeePaymentClaim::factory()->create(['student_id' => $student->id, 'sent_by_guardian_id' => Guardian::factory()->create(['name' => 'Deki Dorji'])->id,
+        'amount' => Money::ngultrum(100_000), 'paid_on' => '2026-03-14']);
+
+    Livewire::test(ClaimsIndex::class)->assertSee('Nu. 142,500.00')->assertDontSee('Nu. 150,000.00');
+
+    // Paid after the offer's last day: the full price.
+    FeePaymentClaim::query()->update(['paid_on' => '2026-04-02']);
+    Carbon::setTestNow('2026-04-03 10:00:00');
+    Livewire::test(ClaimsIndex::class)->assertSee('Nu. 150,000.00');
+});
+
+it('says the offer on the receipt beside what is still owed, and on the reminders preview beside the overdue amount (final review B, M11; review C, B3)', function (): void {
+    ['pema' => $pema] = phSchool();
+    FeeDues::generate($pema, '2026-03-01');
+    $offer = 'Nu. 7,500.00 less if paid by 31 Mar 2026';
+    $guardian = Guardian::factory()->create(['name' => 'Deki Lhamo', 'phone' => '+97517000001']);
+    GuardianStudent::factory()->create(['guardian_id' => $guardian->id, 'student_id' => $pema->student_id, 'is_primary' => true]);
+    SchoolSetting::factory()->create(['key' => 'fees.reminders.enabled', 'value' => true]);
+
+    // Overdue since 10 March: the preview of 13 March says the offer beside Nu. 1,50,000.
+    Carbon::setTestNow('2026-03-13 10:00:00');
+    Livewire::test(Reminders::class)->assertOk()->assertSeeText('Nu. 150,000.00 · '.$offer);
+
+    // Nu. 1,00,000 paid on the 15th: the receipt says Nu. 50,000 still owed, and Nu. 42,500 by the 31st settles it.
+    Carbon::setTestNow('2026-03-15 10:00:00');
+    $payment = FeePayments::record([new PaymentLineInput($pema->student_id, Money::ngultrum(100_000))], on: '2026-03-15', ref: 'MB-PH-RCT1');
+    $student = app(ReceiptPdf::class)->contents($payment)['students'][0];
+    expect([$student['stillOwed'], $student['offer']])->toBe(['Nu. 50,000.00', $offer]);
+
+    // Once lapsed, no offer.
+    Carbon::setTestNow('2026-04-01 10:00:00');
+    expect(app(ReceiptPdf::class)->contents($payment)['students'][0]['offer'])->toBeNull();
+});

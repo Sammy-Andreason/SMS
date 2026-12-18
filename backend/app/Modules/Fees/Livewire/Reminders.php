@@ -7,6 +7,7 @@ namespace App\Modules\Fees\Livewire;
 use App\Modules\Fees\Actions\SaveReminderSettings;
 use App\Modules\Fees\Actions\SendFeeReminders;
 use App\Modules\Fees\FeesPermission;
+use App\Modules\Fees\Queries\PlanDiscountOffers;
 use App\Modules\Fees\Support\ReminderRecipient;
 use App\Modules\Fees\Support\ReminderSettings;
 use App\Modules\Fees\Support\ReminderText;
@@ -19,6 +20,7 @@ use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
@@ -107,6 +109,8 @@ class Reminders extends Component
         $ids = array_map(fn ($one): string => $one->studentId, $shown);
         $students = Student::query()->whereIn('id', $ids)->get()->keyBy('id');
         $bySms = $this->channel === ReminderSettings::CHANNEL_SMS;
+        // A live offer beside the overdue amount (final review C, B3; ruling C-10), whichever channel the text goes by.
+        $offers = PlanDiscountOffers::byStudent($ids, CarbonImmutable::parse($today->toDateString()));
         // By SMS the one guardian with a phone; by the app every current guardian (owner decision D3).
         $guardians = $bySms ? array_map(fn (Guardian $guardian): array => [$guardian], ReminderRecipient::forStudents($ids)) : ReminderRecipient::everyone($ids);
 
@@ -122,7 +126,7 @@ class Reminders extends Component
                 'url' => route('fees.students.show', ['school' => app(CurrentSchool::class)->require(), 'student' => $student->id]),
                 'guardian' => isset($guardians[$one->studentId]) ? implode(', ', array_map(fn (Guardian $guardian): string => $guardian->name, $guardians[$one->studentId])) : null,
                 'step' => $one->step,
-                'amount' => $one->amount->format(),
+                'amount' => $one->amount->format().(isset($offers[$one->studentId]) ? ' · '.$offers[$one->studentId] : ''),
                 'since' => $one->since->translatedFormat('j F Y'),
                 'text' => $text,
                 'segments' => $bySms ? $sms->segments($text) : null,
