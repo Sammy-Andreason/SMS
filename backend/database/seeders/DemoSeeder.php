@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Database\Seeders;
 
 use App\Modules\Fees\Actions\AddAdHocCharge;
+use App\Modules\Fees\Actions\ApproveAdjustmentRequest;
 use App\Modules\Fees\Actions\ApproveConcession;
 use App\Modules\Fees\Actions\ApproveDepositRelease;
 use App\Modules\Fees\Actions\ArchiveFeeHead;
@@ -28,9 +29,12 @@ use App\Modules\Fees\Actions\SendPaymentClaim;
 use App\Modules\Fees\Actions\SetPlanForMany;
 use App\Modules\Fees\Actions\SettleAwayMonths;
 use App\Modules\Fees\Actions\SwitchFeesOn;
+use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\ConcessionMethod;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\LeaverChargedThrough;
+use App\Modules\Fees\Models\FeeAdjustmentRequest;
+use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeConcession;
 use App\Modules\Fees\Models\FeeConcessionType;
 use App\Modules\Fees\Models\FeeDeposit;
@@ -508,49 +512,56 @@ class DemoSeeder extends Seeder
         // Nu. 1,50,000 less 7,500 less the 7,500 to earn is Nu. 1,35,000.
         $enrolments = Enrolment::query()->select('enrolments.*')->join('students', 'students.id', '=', 'enrolments.student_id')->orderBy('students.admission_no')->get()->all();
         $ids = fn (array $indexes): array => array_map(fn (int $i): string => $enrolments[$i]->id, $indexes);
-        app(SetPlanForMany::class)->handle($ids(self::ANNUAL), FeePlan::Annual, $start);
-        $sibling = app(ProposeConcession::class)->handle($enrolments[self::SIBLING_SECOND], FeeConcessionType::query()->where('name', 'Sibling')->firstOrFail(),
-            $heads['TUI'] ?? throw new LogicException('no tuition head'), ConcessionMethod::Percent, '0.05', null, $start, null, 'Second child in the school');
-        $this->as($school, $principal, fn (): FeeConcession => app(ApproveConcession::class)->handle($sibling));
-        $this->actAs($school, $accountant);
-        $third = app(ProposeConcession::class)->handle($enrolments[self::SIBLING_THIRD], FeeConcessionType::query()->where('name', 'Sibling')->firstOrFail(),
-            $heads['TUI'] ?? throw new LogicException('no tuition head'), ConcessionMethod::Percent, '0.1', null, $start, null, 'Third child in the school');
-        $this->as($school, $principal, fn (): FeeConcession => app(ApproveConcession::class)->handle($third));
-        $this->actAs($school, $accountant);
-        // The annual plan 5% off when paid within 30 days of issue (spec R4), set on the draft before it is published (a
-        // published term is frozen); quarterly and half-yearly keep the draft's, no discount.
-        app(PublishSchedule::class)->handle($draft, $start, $lines, [...$draft->rates(), FeePlan::Annual->value => '0.05'], [FeePlan::Annual->value => 30]);
+        // The plans and concessions are set on the switch-over day, as the office would have: a plan saved makes the
+        // dues as of the school's today, so the clock stands on 1 March meanwhile, and no charge is dated later than
+        // its issue day (pilot browser test, Major 7).
+        $now = Carbon::getTestNow();
+        Carbon::setTestNow(CarbonImmutable::parse($start->toDateString().' 10:00:00', 'UTC'));
+        try {
+            app(SetPlanForMany::class)->handle($ids(self::ANNUAL), FeePlan::Annual, $start);
+            $sibling = app(ProposeConcession::class)->handle($enrolments[self::SIBLING_SECOND], FeeConcessionType::query()->where('name', 'Sibling')->firstOrFail(),
+                $heads['TUI'] ?? throw new LogicException('no tuition head'), ConcessionMethod::Percent, '0.05', null, $start, null, 'Second child in the school');
+            $this->as($school, $principal, fn (): FeeConcession => app(ApproveConcession::class)->handle($sibling));
+            $this->actAs($school, $accountant);
+            $third = app(ProposeConcession::class)->handle($enrolments[self::SIBLING_THIRD], FeeConcessionType::query()->where('name', 'Sibling')->firstOrFail(),
+                $heads['TUI'] ?? throw new LogicException('no tuition head'), ConcessionMethod::Percent, '0.1', null, $start, null, 'Third child in the school');
+            $this->as($school, $principal, fn (): FeeConcession => app(ApproveConcession::class)->handle($third));
+            $this->actAs($school, $accountant);
+            // The annual plan 5% off when paid within 30 days of issue (spec R4), set on the draft before it is published (a
+            // published term is frozen); quarterly and half-yearly keep the draft's, no discount.
+            app(PublishSchedule::class)->handle($draft, $start, $lines, [...$draft->rates(), FeePlan::Annual->value => '0.05'], [FeePlan::Annual->value => 30]);
 
-        app(SetPlanForMany::class)->handle($ids(self::HALF_YEARLY), FeePlan::HalfYearly, $start);
-        app(SetPlanForMany::class)->handle($ids([self::QUARTERLY]), FeePlan::Quarterly, $start);
+            app(SetPlanForMany::class)->handle($ids(self::HALF_YEARLY), FeePlan::HalfYearly, $start);
+            app(SetPlanForMany::class)->handle($ids([self::QUARTERLY]), FeePlan::Quarterly, $start);
 
-        // A quarter off tuition for one student, the accountant's proposal and the principal's approval.
-        $concession = app(ProposeConcession::class)->handle($enrolments[self::SCHOLAR], FeeConcessionType::query()->where('name', 'Scholarship')->firstOrFail(),
-            FeeHead::query()->where('code', 'TUI')->firstOrFail(), ConcessionMethod::Percent, '0.25', null, $start, null, 'Merit scholarship');
-        $this->as($school, $principal, fn (): FeeConcession => app(ApproveConcession::class)->handle($concession));
-        $this->actAs($school, $accountant);
+            // A quarter off tuition for one student, the accountant's proposal and the principal's approval.
+            $concession = app(ProposeConcession::class)->handle($enrolments[self::SCHOLAR], FeeConcessionType::query()->where('name', 'Scholarship')->firstOrFail(),
+                FeeHead::query()->where('code', 'TUI')->firstOrFail(), ConcessionMethod::Percent, '0.25', null, $start, null, 'Merit scholarship');
+            $this->as($school, $principal, fn (): FeeConcession => app(ApproveConcession::class)->handle($concession));
+            $this->actAs($school, $accountant);
+        } finally {
+            Carbon::setTestNow($now);
+        }
 
         // The old books' balances on the switch-over date: one owed, one in credit.
         $arrears = $enrolments[self::OPENING_ARREARS];
         app(RecordOpeningArrears::class)->handle($arrears->student_id, $arrears->id, Money::ngultrum(7_500), $start->subDays(10), 'Unpaid fees from the old books');
         app(RecordOpeningCredit::class)->handle($enrolments[self::OPENING_CREDIT]->student_id, Money::ngultrum(3_000), $enrolments[self::OPENING_CREDIT]->id);
 
-        // The annual payers' year charged on its own day, 1 March, as the nightly job would have: its offer runs to 31 March.
-        foreach (self::ANNUAL as $index) {
-            app(GenerateDues::class)->handle($enrolments[$index]->id, $start);
-        }
-        // One run's reads (heads, prices, calendar, settings) for every enrolment, as the nightly job shares them.
-        $context = new DuesContext;
-        foreach ($enrolments as $enrolment) {
-            app(GenerateDues::class)->handle($enrolment->id, $today, $context);
-        }
+        $this->duesOnTheirDays($year, $enrolments, $start, $today);
         // The returner's month away (September: May to August are charged by the rule), settled by the accountant. Its
-        // charge was issued today, unpaid, so it is cancelled at once.
+        // charge was issued on 1 September, so cancelling it in a later month waits for the principal (design 6.3),
+        // who approves it.
         $returner = FeeEnrolment::query()->where('enrolment_id', $enrolments[self::RETURNER]->id)->first();
         if ($returner !== null && $enrolments[self::RETURNER]->placements()->count() > 1) {
             app(SettleAwayMonths::class)->handle($returner, 'Away in September; back on 5 October');
+            $waiting = FeeAdjustmentRequest::query()->where('status', AdjustmentRequestStatus::Submitted)
+                ->whereIn('fee_charge_id', FeeCharge::query()->where('enrolment_id', $returner->enrolment_id)->select('id'))->get();
+            foreach ($waiting as $request) {
+                $this->as($school, $principal, fn (): FeeAdjustmentRequest => app(ApproveAdjustmentRequest::class)->handle($request));
+            }
+            $this->actAs($school, $accountant);
         }
-
         // School fees go to the school's account (1100) or the cash box; only the enrichment program's to its own (1110).
         $accounts = LedgerAccount::query()->whereIn('code', ['1100', '1110', '1010'])->pluck('id', 'code');
         $bank = $accounts['1100'] ?? throw new LogicException('no school bank account');
@@ -572,6 +583,32 @@ class DemoSeeder extends Seeder
         $this->deposits($school, $enrolments, $today, $bank, $accountant, $principal);
         // Everything owed and Nu. 4,000 more: held in advance. Written last: it marks the seed finished (seeded()).
         $pay(PaymentMethod::Mpay, $bank, self::LAST_PAYMENT_REF, [[15, ($owed[$enrolments[15]->student_id] ?? Money::zero())->plus(Money::ngultrum(4_000))]]);
+    }
+
+    /**
+     * Each charge issued on its own issue day, as the nightly job would have (pilot browser test, Major 7): the dues run
+     * for every enrolment on each issue day of the year's calendar up to today, the clock on that day, then today.
+     *
+     * @param  array<int, Enrolment>  $enrolments  in admission order
+     */
+    private function duesOnTheirDays(AcademicYear $year, array $enrolments, CarbonImmutable $start, CarbonImmutable $today): void
+    {
+        $days = FeePlanInstalment::query()->where('academic_year_id', $year->id)->where('issue_on', '>=', $start->toDateString())
+            ->where('issue_on', '<=', $today->toDateString())->distinct()->orderBy('issue_on')->pluck('issue_on')
+            ->map(fn (mixed $day): string => CarbonImmutable::parse((string) $day)->toDateString())->push($today->toDateString())->unique()->values()->all();
+        $now = Carbon::getTestNow();
+        try {
+            foreach ($days as $day) {
+                Carbon::setTestNow(CarbonImmutable::parse($day.' 10:00:00', 'UTC'));
+                // One run's reads (heads, prices, calendar, settings) for every enrolment, as the nightly job shares them.
+                $context = new DuesContext;
+                foreach ($enrolments as $enrolment) {
+                    app(GenerateDues::class)->handle($enrolment->id, CarbonImmutable::parse($day), $context);
+                }
+            }
+        } finally {
+            Carbon::setTestNow($now);
+        }
     }
 
     /**

@@ -334,6 +334,15 @@ function demoQuarterlyPayer(School $pilot): void
             ['2026-09-01', 3, 'Nu. 37,500.00'],
             ['2026-12-01', 3, 'Nu. 37,500.00'],
         ]);
+
+        // Each issued on its own issue day and due on the 10th, as the nightly job would have (pilot browser test,
+        // Major 7), never all on the seed day.
+        $dates = FeeCharge::query()->where('enrolment_id', $feeEnrolment->enrolment_id)->where('fee_head_id', FeeHead::query()->where('code', 'TUI')->sole()->id)
+            ->orderBy('covers_from')->get()->map(fn (FeeCharge $charge): array => [$charge->issued_on->toDateString(), $charge->due_on->toDateString()])->all();
+        expect($dates)->toBe([['2026-03-01', '2026-03-10'], ['2026-04-01', '2026-04-10'], ['2026-07-01', '2026-07-10'], ['2026-10-01', '2026-10-10']])
+            // And no schedule charge of the pilot's is dated after its row's issue day.
+            ->and(FeeCharge::query()->join('fee_plan_instalments as i', 'i.id', '=', 'fee_charges.fee_plan_instalment_id')
+                ->whereColumn('fee_charges.issued_on', '>', 'i.issue_on')->count())->toBe(0);
     });
 }
 
