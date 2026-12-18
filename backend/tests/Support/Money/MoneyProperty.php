@@ -304,12 +304,19 @@ final class MoneyProperty
     public static function run(int $seed, int $steps): array
     {
         $run = new self($seed);
-        $run->setUp();
+        // Nothing the run makes may depend on the machine's day or on what ran before it in this process (Z1: seed 6
+        // took another path after the demo seed): the clock is frozen before the school is made, and the factories'
+        // made-up values (names, a claim's guardian) come from the seed.
+        Carbon::setTestNow(CarbonImmutable::parse('2027-01-01 09:00', 'Asia/Thimphu'));
+        fake()->seed($seed);
 
         try {
+            $run->setUp();
+
             return $run->steps($steps);
         } finally {
             Carbon::setTestNow();
+            mt_srand();
         }
     }
 
@@ -634,7 +641,7 @@ final class MoneyProperty
      */
     public function generated(Enrolment $enrolment): void
     {
-        foreach (FeeCharge::query()->where('enrolment_id', $enrolment->id)->get() as $charge) {
+        foreach (FeeCharge::query()->where('enrolment_id', $enrolment->id)->orderBy('id')->get() as $charge) {
             if (isset($this->charges[$charge->id])) {
                 continue;
             }

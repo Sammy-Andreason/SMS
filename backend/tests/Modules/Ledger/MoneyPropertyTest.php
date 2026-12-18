@@ -259,6 +259,11 @@ function moneySeeds(): array
     // leavers through it, so 108 and 156 came back inside it and no longer settled any (none of the seven did). Seeds 1
     // to 180 at 160 steps, each its own test (6 parallel files): all keep the books right (3, 52, 54, 60 and 102 fall
     // under the floor); 20 settle a returned student's months away, and 40 joins the seven, which still do the rest.
+    // Z1: seed 6 took a shorter path (119 steps, no half-year leaver keeping a discount) when a demo seed had run
+    // before it in the same process: "pay a pay-by charge in time" picked by position from
+    // Outstanding::planDiscountFacts(), which read its charges with no order, so the table's row order after the demo
+    // seed's rolled-back writes chose another charge at step 1. The read is now in id order, and the run freezes the
+    // clock before it makes its school and seeds Faker with the seed: seed 6 replays the same 123 steps every time.
     return ['seed 6' => [6, 160], 'seed 16' => [16, 160], 'seed 40' => [40, 160], 'seed 108' => [108, 160], 'seed 131' => [131, 160], 'seed 141' => [141, 160], 'seed 143' => [143, 160], 'seed 156' => [156, 160]];
 }
 

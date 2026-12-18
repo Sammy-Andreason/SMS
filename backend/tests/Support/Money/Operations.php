@@ -1412,7 +1412,7 @@ final class Operations
      */
     private static function inForce(string $chargeId): array
     {
-        return array_values(Outstanding::allocationsInForce()->where('fee_allocations.fee_charge_id', $chargeId)->get()->map(fn (FeeAllocation $allocation): string => $allocation->id)->all());
+        return array_values(Outstanding::allocationsInForce()->where('fee_allocations.fee_charge_id', $chargeId)->orderBy('fee_allocations.id')->get()->map(fn (FeeAllocation $allocation): string => $allocation->id)->all());
     }
 
     /**

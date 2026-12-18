@@ -164,6 +164,7 @@ final class Outstanding
      * money: openCharges() (what the Allocator may place) and SettlePlanDiscount (whether the discount should be in
      * force) both read it. Read under the caller's fee enrolment locks, it is what holds now; with $releasing, as it
      * will hold once those allocations are released (a void working out its plan discounts first, pilot plan F2.3).
+     * In the order of the charges' ids, so a discount settling several charges posts them in the same order every time.
      *
      * @param  list<string>  $chargeIds
      * @param  list<string>  $releasing
@@ -174,7 +175,7 @@ final class Outstanding
         if ($chargeIds === []) {
             return [];
         }
-        $charges = FeeCharge::query()->whereIn('id', $chargeIds)->whereNotNull('plan_discount_amount')->get(['id', 'student_id', 'fee_head_id', 'description', 'amount', 'plan_discount_amount', 'plan_discount_by']);
+        $charges = FeeCharge::query()->whereIn('id', $chargeIds)->whereNotNull('plan_discount_amount')->orderBy('id')->get(['id', 'student_id', 'fee_head_id', 'description', 'amount', 'plan_discount_amount', 'plan_discount_by']);
         if ($charges->isEmpty()) {
             return [];
         }

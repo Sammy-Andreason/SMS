@@ -30,7 +30,10 @@ use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
+use Ramsey\Uuid\Uuid;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeConcessions;
 use Tests\Support\FeeDues;
@@ -475,4 +478,27 @@ it('keeps a class correction of a charge issued with no discount at all on its a
     // Nu. 14,000 and December to February at Nu. 39,900, Nu. 53,900, against the charge's share of Nu. 50,000:
     // Nu. 3,900, as before the fix (the charge was not issued in full for an offer).
     expect(payByCorrected95('V', 'VI', '0.1', '0', null))->toBe('Nu. 3,900.00');
+});
+
+it('reads the charges with an offer in the order of their ids, however the table holds them (Z1: a fixed money seed replays the same)', function (): void {
+    ['section' => $section] = payBySchool();
+    $pema = FeeEnrolments::enrol($section);
+    $karma = FeeEnrolments::enrol($section, 'Karma');
+    // Karma's charge is written first but with ids dated a day ahead, so the table holds it before Pema's while its id
+    // sorts after: a read with no order returns it first, as rows left by an earlier test in the same database can.
+    Str::createUuidsUsing(fn () => Uuid::uuid7(new DateTimeImmutable('+1 day')));
+    try {
+        FeeDues::generate($karma, '2026-03-01');
+    } finally {
+        Str::createUuidsNormally();
+    }
+    FeeDues::generate($pema, '2026-03-01');
+    $ids = [payByTuition($pema)->id, payByTuition($karma)->id];
+    expect($ids[0] < $ids[1])->toBeTrue();
+    // A plan that reads the table in its stored order (a larger table, or one with dead rows, is read so).
+    DB::statement('set local enable_indexscan = off');
+    DB::statement('set local enable_bitmapscan = off');
+    DB::statement('set local enable_indexonlyscan = off');
+
+    expect(array_keys(Outstanding::planDiscountFacts(array_reverse($ids))))->toBe($ids);
 });
