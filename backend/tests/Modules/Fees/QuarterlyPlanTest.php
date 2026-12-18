@@ -260,3 +260,21 @@ it('refuses a change to or from quarterly inside a charged quarter, and takes it
     expect($last($pema))->toBe(['2026-12-01..2026-12-31', 1, 'Nu. 12,500.00'])
         ->and($last($karma))->toBe(['2026-12-01..2027-02-28', 3, 'Nu. 37,500.00']);
 });
+
+it('issues each quarter on its own first day, due on the 10th, when the dues run reaches it (ledger m31)', function (): void {
+    Carbon::setTestNow('2026-03-01 10:00:00');
+    ['section' => $section] = quarterlySchool();
+    $pema = FeeEnrolments::enrol($section);
+    app(SetFeePlan::class)->handle($pema, FeePlan::Quarterly, CarbonImmutable::parse('2026-03-01'));
+    foreach (['2026-03-01', '2026-06-01', '2026-09-01', '2026-12-01'] as $day) {
+        Carbon::setTestNow($day.' 10:00:00');
+        FeeDues::generate($pema, $day);
+    }
+
+    expect(array_map(fn (array $row): array => [$row[1], ...array_slice($row, 4)], FeeDues::rows($pema)))->toBe([
+        ['2026-03-01..2026-05-31', '2026-03-01', '2026-03-10'],
+        ['2026-06-01..2026-08-31', '2026-06-01', '2026-06-10'],
+        ['2026-09-01..2026-11-30', '2026-09-01', '2026-09-10'],
+        ['2026-12-01..2027-02-28', '2026-12-01', '2026-12-10'],
+    ]);
+});

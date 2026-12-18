@@ -497,3 +497,31 @@ it('follows today\'s rule when the only settlement of a gap was a request the pr
         ->and(FeeAdjustmentRequest::query()->where('status', AdjustmentRequestStatus::Submitted)->sole()->amount->format())->toBe('Nu. 12,500.00')
         ->and(lrtAway($fe))->toBe([]);
 });
+
+it('gives a 20% discount back when a re-issue undoes a leaver\'s settlement that took it (R181 at a rate above a month\'s share; ledger m45)', function (): void {
+    $fixture = lrtSchool(rates: ['annual' => '0.20'], days: ['annual' => 30]);
+    $pema = lrtAnnual($fixture['section'], 'Pema');
+    FeePayments::record([new PaymentLineInput($pema->student_id, Money::ngultrum(120_000))], on: '2026-03-20');
+    $discounts = fn (): array => array_values(FeeChargeAdjustment::query()->where('kind', AdjustmentKind::PlanDiscount)
+        ->whereIn('fee_charge_id', FeeCharge::query()->where('enrolment_id', $pema->id)->select('id'))->orderBy('id')->get()
+        ->map(fn (FeeChargeAdjustment $a): string => $a->amount->format().($a->reverses_adjustment_id === null ? ' given' : ' taken back'))->all());
+    expect($discounts())->toBe(['Nu. 30,000.00 given'])->and(lrtOwed($pema))->toBe('Nu. 0.00');
+
+    // The fixture's year ends on 15 December, so the leaver of January the review names cannot be made; at 20% a
+    // leaver of December reaches the same path. Left on 10 December: January and February (Nu. 25,000) can be
+    // cancelled whole and still cover what was paid, so the settlement cancels them, the discount (Nu. 30,000, more
+    // than the months) is taken back, and Nu. 5,000 is owed.
+    Carbon::setTestNow('2026-12-11 10:00:00');
+    $fe = lrtLeave($pema, '2026-12-10');
+    expect(lrtSettle($fixture, $fe))->toBe(1)
+        ->and($discounts())->toBe(['Nu. 30,000.00 given', 'Nu. 30,000.00 taken back'])
+        ->and(lrtOwed($pema))->toBe('Nu. 5,000.00');
+
+    // Back on 14 December: the re-issue reverses the cancellation and the rule gives the discount again.
+    Carbon::setTestNow('2026-12-14 10:00:00');
+    lrtBack($pema, '2026-12-14');
+    app(ReissueCancelledMonths::class)->handle(FeeEnrolment::query()->where('enrolment_id', $pema->id)->sole(), CarbonImmutable::parse('2026-12-01'), 'Came back');
+    expect($discounts())->toBe(['Nu. 30,000.00 given', 'Nu. 30,000.00 taken back', 'Nu. 30,000.00 given'])
+        ->and(lrtCancelled($pema))->toBe([])
+        ->and(lrtOwed($pema))->toBe('Nu. 0.00');
+});

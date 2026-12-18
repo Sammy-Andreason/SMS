@@ -104,3 +104,16 @@ it('gives the discount of a pay-by instalment as the full price less the discoun
         // No rate, no discount.
         ->and(InstalmentAmount::discount(Money::ngultrum(12_500), 12, '0', $mode)->chhetrum)->toBe(0);
 });
+
+it('rounds each quarterly instalment once, so four quarters may differ from the annual price by a ngultrum or two (ledger m30)', function (): void {
+    // Nu. 10,001 a month at 5% off for each plan: a quarter is 30,003 x 0.95 = 28,502.85, so Nu. 28,503, four of them
+    // Nu. 1,14,012; the year in one is 1,20,012 x 0.95 = 1,14,011.40, so Nu. 1,14,011. One ngultrum apart, as the
+    // accountant was told (an owner question: each instalment is rounded once, never the year split).
+    $quarter = InstalmentAmount::of(Money::ngultrum(10_001), 3, '0.05', RoundingMode::HalfUpNgultrum);
+    $year = InstalmentAmount::of(Money::ngultrum(10_001), 12, '0.05', RoundingMode::HalfUpNgultrum);
+
+    expect($quarter->format())->toBe('Nu. 28,503.00')
+        ->and($quarter->times(4)->format())->toBe('Nu. 114,012.00')
+        ->and($year->format())->toBe('Nu. 114,011.00')
+        ->and($quarter->times(4)->minus($year)->format())->toBe('Nu. 1.00');
+});
