@@ -981,6 +981,16 @@ it('names a monthly payer\'s months away in the column and the re-issue dialog, 
         ->and(naReadmitted())->toBe([]);
 });
 
+it('gives the list of months away waiting to be settled one name on its tab, the home card and the close check (browser test M15)', function (): void {
+    $name = 'Months away to settle';
+
+    expect(__('fees.attention.tabs.away', ['count' => 2]))->toBe("{$name} (2)")
+        ->and(__('fees.attention.home.away'))->toBe($name)
+        ->and(__('ledger.close.check.fees.away_waiting'))->toContain($name)
+        ->and(trans_choice('fees.close.away_waiting', 1, ['count' => 1]))->toContain($name)
+        ->and(trans_choice('fees.close.away_waiting', 2, ['count' => 2]))->toContain($name);
+});
+
 it('names only the latest stay\'s months away for a monthly payer who left and came back twice', function (): void {
     ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
     Carbon::setTestNow('2026-12-10 10:00:00');
