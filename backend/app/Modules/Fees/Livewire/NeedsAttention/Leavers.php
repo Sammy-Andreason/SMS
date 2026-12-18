@@ -8,6 +8,7 @@ use App\Modules\Fees\Actions\SettleLeaver;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Queries\LeaverCharges;
+use App\Modules\Fees\Support\MonthLabels;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
 use App\Platform\Ui\Table\RowAction;
@@ -42,7 +43,7 @@ class Leavers extends Component
             Column::make('class', 'fees.attention.class')->format(fn (FeeEnrolment $row): string => $row->enrolment->schoolClass->name ?? ''),
             Column::make('left', 'fees.attention.left_on')->format(fn (FeeEnrolment $row): string => $row->enrolment->left_on?->translatedFormat(Column::DATE_FORMAT) ?? ''),
             // The day the months kept end (pilot plan F3.1): the leaving day, or the end of its half-year.
-            Column::make('through', 'fees.attention.charged_through')->format(fn (FeeEnrolment $row): string => LeaverCharges::chargedThrough($row->enrolment)?->translatedFormat(Column::DATE_FORMAT) ?? ''),
+            Column::make('through', 'fees.attention.charged_through')->format(fn (FeeEnrolment $row): string => ($through = LeaverCharges::chargedThrough($row->enrolment)) === null ? '' : MonthLabels::month($through)),
         ];
     }
 

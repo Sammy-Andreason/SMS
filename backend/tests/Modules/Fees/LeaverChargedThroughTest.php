@@ -387,8 +387,13 @@ it('shows on the leavers worklist the same cancellation SettleLeaver then makes:
     $plan = array_map(fn (LeaverCancellation $c): array => [$c->chargeId, $c->amount?->format(), $c->fromMonth?->toDateString(), $c->leavingFrom->toDateString()], LeaverCharges::plan($pema->refresh()));
     expect($plan)->toBe([[$charge->id, null, '2026-11-01', '2026-11-01']]);
 
-    // The worklist shows the day the student left and the day they are charged through.
-    Livewire::test(Leavers::class)->assertSee('Pema')->assertSee('14 Apr 2026')->assertSee('31 Aug 2026')->assertSee(__('fees.attention.charged_through'));
+    // The worklist shows the day the student left and the month they are charged through.
+    Livewire::test(Leavers::class)->assertSee('Pema')->assertSee('14 Apr 2026')->assertSee('August 2026')->assertDontSee('31 Aug 2026')->assertSee(__('fees.attention.charged_through'));
+    // Under the month rule: the month they left, never the leaving day again (pilot browser test, Major 9).
+    app(SaveSetting::class)->handle(LeaverChargedThrough::SETTING, LeaverChargedThrough::Month->value);
+    Livewire::test(Leavers::class)->assertSee('14 Apr 2026')->assertSee('April 2026')->assertSeeInOrder(['14 Apr 2026', 'April 2026']);
+    expect(substr_count((string) Livewire::test(Leavers::class)->html(), '14 Apr 2026'))->toBe(1);
+    lctHalfYear();
 
     // Paid in part: the principal decides; the request is what the worklist showed.
     expect(lctSettle($fe))->toBe(1);
