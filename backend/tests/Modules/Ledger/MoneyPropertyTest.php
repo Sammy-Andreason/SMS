@@ -250,11 +250,12 @@ function moneySeeds(): array
     // covers both).
     // Pilot plan F3.1: a seed a multiple of six charges leavers through the half-year (only 108 and 156 of the six
     // move), and every settlement is checked never to cancel, ask or take back anything on a charge with a plan
-    // discount in force and no concession (R198). The 30 multiples of six from 6 to 180 at 160 steps all keep the books
-    // right; a half-year settlement that cancelled something is reached by 12, 48 and 156, a half-year leaver keeping
-    // a discount by 6, 12, 66, 84, 138 and 174. The six still do every operation and count; 12 is added for the two new
-    // counts.
-    return ['seed 12' => [12, 160], 'seed 16' => [16, 160], 'seed 108' => [108, 160], 'seed 131' => [131, 160], 'seed 141' => [141, 160], 'seed 143' => [143, 160], 'seed 156' => [156, 160]];
+    // discount in force and no concession (R198). The 60 multiples of six from 6 to 360 at 160 steps, each its own
+    // test (6 parallel files), all keep the books right (54, 60, 102 and 324 fall under the floor); a half-year
+    // settlement that cancelled something is reached by 8 of them (156 among them), a half-year leaver whose
+    // discounted charge the settlement read and left whole by 6, 66, 84, 138, 204, 252 and 348. The six still do every
+    // operation and count; 6 is added for the new one.
+    return ['seed 6' => [6, 160], 'seed 16' => [16, 160], 'seed 108' => [108, 160], 'seed 131' => [131, 160], 'seed 141' => [141, 160], 'seed 143' => [143, 160], 'seed 156' => [156, 160]];
 }
 
 /**

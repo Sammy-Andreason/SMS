@@ -84,6 +84,7 @@ use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\Queries\ChargeFactsReader;
 use App\Modules\Fees\Queries\DepositsHeld;
+use App\Modules\Fees\Queries\LeaverCharges;
 use App\Modules\Fees\Queries\NeedsAttention;
 use App\Modules\Fees\Queries\OpeningBalances;
 use App\Modules\Fees\Queries\Outstanding;
@@ -1209,6 +1210,8 @@ final class Operations
             $touched = fn (): int => FeeChargeAdjustment::query()->whereIn('fee_charge_id', $discounted)->where('kind', AdjustmentKind::Cancellation)->count()
                 + FeeAdjustmentRequest::query()->whereIn('fee_charge_id', $discounted)->count();
             $untouched = $touched();
+            // Of those, the ones the settlement reads (a month after the one charged through): only these test R198.
+            $read = array_values(array_intersect($discounted, LeaverCharges::toSettle(Enrolment::query()->findOrFail($enrolment->id))->get()->map(fn (FeeCharge $charge): string => $charge->id)->all()));
             try {
                 $run->signInAccountant();
                 $made = app(SettleLeaver::class)->handle(FeeEnrolment::query()->where('enrolment_id', $enrolment->id)->sole(), 'Left the school');
@@ -1222,7 +1225,7 @@ final class Operations
                 // Pilot plan F3.1: a settlement under the half-year rule, and a half-year leaver who keeps a discount.
                 if (app(Settings::class)->string(LeaverChargedThrough::SETTING) === LeaverChargedThrough::HalfYear->value) {
                     $run->counts['leavers settled under the half-year rule'] += $made > 0 ? 1 : 0;
-                    $run->counts['plan discounts kept by a half-year leaver'] += $discounted === [] ? 0 : 1;
+                    $run->counts['plan discounts kept by a half-year leaver'] += $read === [] ? 0 : 1;
                 }
             } finally {
                 foreach ($before as $chargeId => $allocations) {
