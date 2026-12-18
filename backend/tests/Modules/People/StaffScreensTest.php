@@ -66,6 +66,39 @@ it('adds a staff member with facilitator and librarian roles', function (): void
     expect(is_array($roles) ? array_keys($roles) : [])->toBe(array_map(fn (Role $role): string => staffScreenRoleId($a, $role), Role::staff()));
 });
 
+it('sets the joining date on add and corrects it on edit, and shows a bad one under the field (browser test I1)', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::setupAdmin($a);
+    $facilitator = staffScreenRoleId($a, Role::Facilitator);
+
+    Livewire::test(StaffForm::class)
+        ->assertSee(__('people.staff.joined_on'))
+        ->set('name', 'Pema Joiner')->set('joinedOn', '2026-03-01')->set('roles', [$facilitator])
+        ->call('save')
+        ->assertHasNoErrors()
+        ->assertRedirect(route('people.staff', ['school' => $a]));
+    $staff = Staff::query()->where('name', 'Pema Joiner')->firstOrFail();
+    expect($staff->joined_on?->toDateString())->toBe('2026-03-01');
+
+    // The edit form opens with it, and corrects it.
+    Livewire::test(StaffForm::class, ['staff' => $staff])
+        ->assertSet('joinedOn', '2026-03-01')
+        ->set('joinedOn', '2026-02-15')
+        ->call('save')
+        ->assertHasNoErrors();
+    expect($staff->fresh()?->joined_on?->toDateString())->toBe('2026-02-15');
+
+    // A date that is not one shows under the field, and nothing changes.
+    $form = Livewire::test(StaffForm::class, ['staff' => $staff])->set('joinedOn', '2026-02-30')->call('save');
+    $form->assertHasErrors(['joinedOn'])->assertNoRedirect();
+    expect(livewireErrors($form)->first('joinedOn'))->toBe(__('people.staff.joined_on_invalid'))
+        ->and($staff->fresh()?->joined_on?->toDateString())->toBe('2026-02-15');
+
+    // Blank clears it.
+    Livewire::test(StaffForm::class, ['staff' => $staff])->set('joinedOn', '')->call('save')->assertHasNoErrors();
+    expect($staff->fresh()?->joined_on)->toBeNull();
+});
+
 it('shows the same result for a contact known elsewhere and an unknown one', function (): void {
     [$a, $b] = twoSchools();
     $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);

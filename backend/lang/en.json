@@ -374,6 +374,7 @@
     "people.staff.employment_type.part_time": "Part-time",
     "people.staff.employment_type.visiting": "Visiting",
     "people.staff.joined_on": "Joined",
+    "people.staff.joined_on_hint": "Their first day at the school. Leave days and the staff board count from it.",
     "people.staff.contract_ends_on": "Contract ends",
     "people.staff.probation_ends_on": "Probation ends",
     "people.staff.qualifications": "Qualifications",
