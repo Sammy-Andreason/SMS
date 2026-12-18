@@ -2,6 +2,7 @@
     The staff board on a day (StaffAttendance\Index): the day picker (`day`, $dayLabel in words, no later than $today),
     then four $groups (key, title with its count, rows of id, name, note and the marks it offers), each person's marks
     (Present, Absent and Leave; Present alone on approved leave) while $mayMark, each sending the group it was drawn in.
+    On a day that is not a school day, $notSchoolDay says so (and $groups is empty unless someone has a row that day).
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('leave.eyebrow')" :title="__('staff_attendance.board.title')" :subtitle="$dayLabel" />
@@ -16,6 +17,10 @@
     <div class="flex flex-wrap items-end gap-2">
         <x-ui::field.input type="date" name="day" modifier=".live" :label="__('staff_attendance.board.day')" :max="$today" />
     </div>
+
+    @if ($notSchoolDay !== null)
+        <p class="ui-note m-0">{{ $notSchoolDay }}</p>
+    @endif
 
     @foreach ($groups as $group)
         <section class="ui-panel flex flex-col gap-2" aria-labelledby="staff-group-{{ $group['key'] }}">
