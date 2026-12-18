@@ -187,14 +187,15 @@ it('confirms a claim into the default account and shows the receipt', function (
         // number, the paid date, who sent it, and the screenshot.
         ->assertSeeHtmlInOrder(['id="claim-panel-title"', 'Nu. 14,000.00', e(__('fees.payment.method.mbob')), e($claim->journal_number), '14 Nov 2026', 'Deki Dorji', e(__('fees.claims.view_screenshot')), 'wire:model.live="account"']);
     // No account chosen: refused under the select, before any confirm is asked.
-    $screen->set('account', '')->call('askConfirm')->assertHasErrors('account')->assertSet('asking', '');
+    $screen->set('account', '')->call('askConfirm')->assertSet('asking', '')->assertHasErrors('account');
     expect(FeePayment::query()->count())->toBe(0);
 
     // Confirm asks first (browser test M18), naming the amount, the child and the account; Cancel posts nothing, and a
     // confirm sent with no question open does nothing.
     $account = FeePayments::account('1100');
+    $accountName = LedgerAccount::query()->findOrFail($account)->name;
     $screen->set('account', $account)->call('askConfirm')->assertSet('asking', 'confirm')
-        ->assertSee(__('fees.claims.confirm_ask', ['amount' => 'Nu. 14,000.00', 'child' => $pema->fullName(), 'account' => $screen->viewData('opened')['accountOptions'][$account]]))
+        ->assertSee(__('fees.claims.confirm_ask', ['amount' => 'Nu. 14,000.00', 'child' => $pema->fullName(), 'account' => $accountName]))
         ->assertSee(__('fees.claims.confirm_warning'))
         ->call('stopAsking')->assertSet('asking', '')->assertSet('openId', $claim->id)
         ->call('confirm');
@@ -345,7 +346,7 @@ it('rejects with a reason and moves the claim to the rejected tab', function ():
     expect($claim->fresh()?->status)->toBe(ClaimStatus::Waiting);
     $screen->call('askReject')->assertSet('asking', 'reject')->assertSet('reason', '')
         ->assertSee(__('fees.claims.reject_ask', ['child' => $pema->fullName()]))
-        ->call('reject')->assertHasErrors('reason')->assertSet('asking', 'reject');
+        ->call('reject')->assertSet('asking', 'reject')->assertHasErrors('reason');
     expect($claim->fresh()?->status)->toBe(ClaimStatus::Waiting);
 
     $screen->set('reason', 'No such journal number on the statement')

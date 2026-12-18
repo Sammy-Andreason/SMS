@@ -87,7 +87,10 @@ class Reminders extends Component
         $this->requirePermission(FeesPermission::REMINDER_SCHEDULE);
 
         $repeat = ctype_digit(trim($this->repeatDays)) ? (int) trim($this->repeatDays) : 0;
-        if ($this->attempt(fn () => app(SaveReminderSettings::class)->handle($this->enabled, $this->days, $repeat, trim($this->sendAt), $this->template, $this->channel), fields: self::FIELDS)) {
+        $action = app(SaveReminderSettings::class);
+        // Every field's refusal at once (browser test M19); the Action checks them all again as it saves.
+        if ($this->checkAll($action->checks($this->days, $repeat, trim($this->sendAt), $this->template, $this->channel), self::FIELDS)
+            && $this->attempt(fn () => $action->handle($this->enabled, $this->days, $repeat, trim($this->sendAt), $this->template, $this->channel), fields: self::FIELDS)) {
             $this->showSaved(__('fees.reminders.saved'));
         }
     }

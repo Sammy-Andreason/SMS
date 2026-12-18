@@ -88,8 +88,7 @@ it('shows the months, the next month\'s checklist, and closes it for the account
     $screen->call('$refresh')->assertSee(__('ledger.periods.blocks'))
         ->assertDontSee(__('ledger.periods.close'))->assertSee(__('ledger.periods.put_right_first'));
     $screen->call('askClose', FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->id)
-        ->assertSet('asking', '')->assertHasErrors('formError')
-        ->assertDontSeeHtml('role="alertdialog"');
+        ->assertSet('asking', '')->assertDontSeeHtml('role="alertdialog"')->assertHasErrors('formError');
     expect(substr_count($screen->html(), e($blocked)))->toBe(1);
     $screen->call('confirmClose');
     $screen->assertSee(__('ledger.close.check.'.LedgerCloseChecks::NO_DRAFTS));

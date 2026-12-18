@@ -971,8 +971,8 @@ it('names a monthly payer\'s months away in the column and the re-issue dialog, 
 
     // What a re-issue does is unchanged: only December is reversed (one, said in the singular: M14); October and
     // November stay cancelled.
-    naPage('readmitted')->call('runRowAction', 'reissue', $fe->id, 'Back from 1 December')->assertHasNoErrors()
-        ->assertSee('One cancellation from December 2026 reversed.');
+    naPage('readmitted')->call('runRowAction', 'reissue', $fe->id, 'Back from 1 December')
+        ->assertSee('One cancellation from December 2026 reversed.')->assertHasNoErrors();
     $owed = [];
     foreach (FeeCharge::query()->where('covers_from', '>=', '2026-09-01')->orderBy('covers_from')->get() as $charge) {
         $owed[$charge->covers_from?->format('Y-m') ?? ''] = Outstanding::ofCharge($charge)->format();
