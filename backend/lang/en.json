@@ -4871,6 +4871,7 @@
     "fees.student.deposits.status.voided": "Void",
     "fees.student.deposits.status.part_released": "Part released",
     "fees.student.deposits.status.asked_back": "Asked back",
+    "fees.student.deposits.status.approved_to_pay": "Approved, refund to pay",
     "fees.student.deposits.status.released": "Released, :voucher of :date",
     "fees.student.deposits.status.released_on": "Released on :date",
     "fees.student.deposits.rejected_because": "Why rejected: :reason",

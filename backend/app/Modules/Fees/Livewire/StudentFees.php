@@ -624,7 +624,7 @@ class StudentFees extends Component
             $this->depositAccount = (string) array_key_first($accounts);
         }
         $asked = $this->asking === 'void_deposit' ? $deposits->firstWhere('id', $this->askingAbout) : null;
-        $statuses = self::depositStatuses($deposits, $releases, $available);
+        $statuses = self::depositStatuses($deposits, $releases);
 
         return [
             'shown' => $setUp || $deposits->isNotEmpty(),
@@ -643,7 +643,7 @@ class StudentFees extends Component
             'claimWaiting' => $this->depositing && $method !== null && $method !== PaymentMethod::Cheque && $method->needsReference()
                 && ($key = BankRefKey::normalise($this->depositRef)) !== '' && ClaimJournal::waiting($key),
             'deposits' => array_values($deposits->map(fn (FeeDeposit $row): array => [
-                'status' => $statuses[$row->id] ?? (string) __('fees.student.deposits.status.voided'),
+                'status' => ($statuses[$row->id] ?? null)['status'] ?? (string) __('fees.student.deposits.status.voided'),
                 'id' => $row->id,
                 'number' => $row->receipt_no,
                 'kind' => (string) __('fees.student.deposits.kind.'.$row->kind->value),
@@ -652,8 +652,9 @@ class StudentFees extends Component
                 'amount' => $row->amount->format(),
                 'voided' => $row->voided_at !== null,
                 'printUrl' => $row->kind === DepositKind::Received ? route('fees.deposits.print', ['school' => $school, 'deposit' => $row]) : null,
-                // Only while none of it is asked back or released: VoidDeposit refuses it otherwise (browser test, Major 3).
-                'canVoid' => $row->voided_at === null && $available->compare($row->amount) >= 0 && $void->allows($row),
+                // Only while none of this deposit is asked back or released, as its status says (browser fix review m2);
+                // VoidDeposit refuses on the pool (available below its amount), which a held deposit always passes.
+                'canVoid' => $row->voided_at === null && ($statuses[$row->id]['held'] ?? false) && $available->compare($row->amount) >= 0 && $void->allows($row),
             ])->all()),
             'releases' => array_values($releases->map(fn (FeeDepositRelease $row): array => [
                 'asked' => $row->requested_on->translatedFormat(Column::DATE_FORMAT),
@@ -671,38 +672,63 @@ class StudentFees extends Component
     }
 
     /**
-     * Each standing deposit's status in words (pilot browser test, Major 3): what the student's releases asked back,
-     * requested, approved or paid (all that DepositsHeld::available() takes off), is taken from the oldest deposit
-     * first; one with none of it taken is held, one with all of it taken is released (naming the latest paid release's
-     * voucher and day, or "asked back" while it is not paid yet), and one between is part released.
+     * Each standing deposit's status in words, and whether none of it is taken (pilot browser test, Major 3; browser fix
+     * review I1, m2). The releases that hold part of the deposits (requested, approved or paid: what
+     * DepositsHeld::available() takes off) are laid against the deposits oldest first, each taking from the oldest
+     * deposit not yet used up. A deposit none of which is taken is held; one partly taken is part released; one taken
+     * whole is worded by the release that took its last part: asked back while it waits, approved with a refund still
+     * to pay, released on the day it was approved when it has no refund (it posts then and is never marked paid), or
+     * released with the voucher and day once paid. A rejected or voided release takes nothing.
      *
      * @param  Collection<int, FeeDeposit>  $deposits
      * @param  Collection<int, FeeDepositRelease>  $releases
-     * @return array<string, string> by deposit id; voided ones left out
+     * @return array<string, array{status: string, held: bool}> by deposit id; voided ones left out
      */
-    private static function depositStatuses(Collection $deposits, Collection $releases, Money $available): array
+    private static function depositStatuses(Collection $deposits, Collection $releases): array
     {
-        $standing = $deposits->filter(fn (FeeDeposit $row): bool => $row->voided_at === null)->sortBy([['received_on', 'asc'], ['id', 'asc']]);
-        $taken = Money::sum(array_values($standing->map(fn (FeeDeposit $row): Money => $row->amount)->all()))->minusAllowingNegative($available);
-        $paid = $releases->first(fn (FeeDepositRelease $row): bool => $row->status === DepositReleaseStatus::Paid);
-        $released = match (true) {
-            $paid === null => (string) __('fees.student.deposits.status.asked_back'),
-            $paid->refund_no === null => (string) __('fees.student.deposits.status.released_on', ['date' => $paid->paid_on?->translatedFormat(Column::DATE_FORMAT) ?? '']),
-            default => (string) __('fees.student.deposits.status.released', ['voucher' => $paid->refund_no, 'date' => $paid->paid_on?->translatedFormat(Column::DATE_FORMAT) ?? '']),
-        };
+        $standing = $deposits->filter(fn (FeeDeposit $row): bool => $row->voided_at === null)->sortBy([['received_on', 'asc'], ['id', 'asc']])->values();
+        $holding = $releases->filter(fn (FeeDepositRelease $row): bool => in_array($row->status, DepositReleaseStatus::holding(), true))
+            ->sortBy([['requested_on', 'asc'], ['id', 'asc']])->values();
+        $parts = array_map(fn (FeeDepositRelease $row): array => [$row, $row->refund_amount->plus($row->damages_amount)->plus($row->fees_amount)], $holding->all());
 
         $statuses = [];
-        foreach ($standing as $row) {
-            $part = $taken->isPositive() ? $taken->min($row->amount) : Money::zero();
-            $taken = $taken->minusAllowingNegative($part);
-            $statuses[$row->id] = match (true) {
-                $part->isZero() => (string) __('fees.student.deposits.status.standing'),
-                $part->compare($row->amount) >= 0 => $released,
-                default => (string) __('fees.student.deposits.status.part_released'),
+        foreach ($standing as $deposit) {
+            $left = $deposit->amount;
+            $last = null;
+            while ($left->isPositive() && $parts !== []) {
+                [$release, $part] = $parts[0];
+                $taken = $part->min($left);
+                $left = $left->minus($taken);
+                $last = $release;
+                $part = $part->minus($taken);
+                if ($part->isPositive()) {
+                    $parts[0] = [$release, $part];
+                } else {
+                    array_shift($parts);
+                }
+            }
+            $statuses[$deposit->id] = match (true) {
+                $last === null => ['status' => (string) __('fees.student.deposits.status.standing'), 'held' => true],
+                $left->isPositive() => ['status' => (string) __('fees.student.deposits.status.part_released'), 'held' => false],
+                default => ['status' => self::releasedBy($last), 'held' => false],
             };
         }
 
         return $statuses;
+    }
+
+    /** A deposit taken whole, in words, by the release that took its last part (depositStatuses()). */
+    private static function releasedBy(FeeDepositRelease $release): string
+    {
+        $day = fn (?CarbonImmutable $on): string => $on?->translatedFormat(Column::DATE_FORMAT) ?? '';
+
+        return match (true) {
+            $release->status === DepositReleaseStatus::Requested => (string) __('fees.student.deposits.status.asked_back'),
+            $release->status === DepositReleaseStatus::Approved && $release->refund_amount->isPositive() => (string) __('fees.student.deposits.status.approved_to_pay'),
+            $release->status === DepositReleaseStatus::Approved => (string) __('fees.student.deposits.status.released_on', ['date' => $day($release->entry_date)]),
+            $release->refund_no === null => (string) __('fees.student.deposits.status.released_on', ['date' => $day($release->paid_on ?? $release->entry_date)]),
+            default => (string) __('fees.student.deposits.status.released', ['voucher' => $release->refund_no, 'date' => $day($release->paid_on)]),
+        };
     }
 
     /**

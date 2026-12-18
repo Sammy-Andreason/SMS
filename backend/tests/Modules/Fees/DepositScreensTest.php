@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Modules\Fees\Actions\ApproveDepositRelease;
+use App\Modules\Fees\Actions\Input\RecordDepositInput;
+use App\Modules\Fees\Actions\RecordDeposit;
 use App\Modules\Fees\Actions\RejectDepositRelease;
 use App\Modules\Fees\Actions\VoidDepositRelease;
 use App\Modules\Fees\DepositReleaseStatus;
@@ -10,16 +12,19 @@ use App\Modules\Fees\Livewire\Refunds\DepositReleases;
 use App\Modules\Fees\Livewire\StudentFees;
 use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeeDepositRelease;
+use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Ledger\Models\AccountMapping;
 use App\Modules\People\Models\Student;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
+use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\Models\SchoolModule;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Ui\Navigation;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -234,4 +239,71 @@ it('shows the principal\'s reason beside a rejected release on the student\'s fe
     Livewire::test(StudentFees::class, ['student' => Student::query()->findOrFail($studentId)])
         ->assertSee(__('fees.student.deposits.release_status.rejected'))
         ->assertSee('Damages not yet assessed');
+});
+
+/**
+ * The fees tab's deposits, newest first, as [status words, Void offered].
+ *
+ * @return list<array{string, bool}>
+ */
+function dsDeposits(string $studentId): array
+{
+    $data = Livewire::test(StudentFees::class, ['student' => Student::query()->findOrFail($studentId)])->viewData('deposit');
+    $rows = is_array($data) && is_array($data['deposits'] ?? null) ? $data['deposits'] : [];
+
+    return array_values(array_map(fn (mixed $row): array => [
+        is_array($row) && is_string($row['status'] ?? null) ? $row['status'] : '',
+        is_array($row) && ($row['canVoid'] ?? false) === true,
+    ], $rows));
+}
+
+it('words a deposit by the release that took it: asked back while waiting, held again once rejected or voided (browser fix review I1)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'student' => $studentId] = DepositReleaseFixtures::school();
+
+    // Asked back in whole and waiting for the principal.
+    $asked = DepositReleaseFixtures::ask($studentId, 12_500, 0, 0);
+    expect(dsDeposits($studentId))->toBe([[__('fees.student.deposits.status.asked_back'), false]]);
+
+    // Rejected: held again, and Void offered again.
+    FeeConcessions::decideAs($school, $principal, $accountant, fn (): FeeDepositRelease => app(RejectDepositRelease::class)->handle($asked, 'Not yet'));
+    expect(dsDeposits($studentId))->toBe([[__('fees.student.deposits.status.standing'), true]]);
+
+    // Approved with its refund still to pay: says so.
+    $approved = DepositReleaseFixtures::approved($school, $studentId, $principal, $accountant, 12_500, 0, 0);
+    expect(dsDeposits($studentId))->toBe([[__('fees.student.deposits.status.approved_to_pay'), false]]);
+
+    // Voided: held again.
+    app(VoidDepositRelease::class)->handle($approved, 'Asked for the wrong amount');
+    expect(dsDeposits($studentId))->toBe([[__('fees.student.deposits.status.standing'), true]]);
+});
+
+it('words a deposit kept whole for damages as released on the day it was approved, never "asked back" (browser fix review I1 a)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'student' => $studentId] = DepositReleaseFixtures::school();
+
+    // No refund part: it posts on approval and is never marked paid.
+    DepositReleaseFixtures::approved($school, $studentId, $principal, $accountant, 0, 12_500, 0);
+    expect(dsDeposits($studentId))->toBe([[__('fees.student.deposits.status.released_on', ['date' => '15 Nov 2026']), false]]);
+});
+
+it('words a deposit by the newer release still waiting, not by an older one already paid (browser fix review I1 b)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'student' => $studentId] = DepositReleaseFixtures::school();
+
+    $first = DepositReleaseFixtures::approved($school, $studentId, $principal, $accountant, 4_000, 0, 0);
+    DepositReleaseFixtures::markPaid($first->refresh());
+    expect(dsDeposits($studentId))->toBe([[__('fees.student.deposits.status.part_released'), false]]);
+
+    DepositReleaseFixtures::ask($studentId, 8_500, 0, 0);
+    expect(dsDeposits($studentId))->toBe([[__('fees.student.deposits.status.asked_back'), false]]);
+});
+
+it('offers Void only on a deposit with none of it asked back, the older one taken first (browser fix review m2)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'student' => $studentId] = DepositReleaseFixtures::school();
+    app(RecordDeposit::class)->handle(new RecordDepositInput((string) Str::uuid7(), $studentId, Money::ngultrum(5_000), CarbonImmutable::parse('2026-04-01'), PaymentMethod::BankTransfer, FeePayments::account(), 'BT-5002'));
+
+    DepositReleaseFixtures::approved($school, $studentId, $principal, $accountant, 3_000, 0, 0);
+    // Newest first: the 5,000 is held and may be voided; the older 12,500 is part released and may not.
+    expect(dsDeposits($studentId))->toBe([
+        [__('fees.student.deposits.status.standing'), true],
+        [__('fees.student.deposits.status.part_released'), false],
+    ]);
 });
