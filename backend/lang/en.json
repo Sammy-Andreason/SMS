@@ -4983,7 +4983,7 @@
     "fees.claims.confirm_ask": "Confirm :amount for :child, paid into :account?",
     "fees.claims.confirm_warning": "A receipt is recorded in the books and the parent is told. Only voiding the payment undoes it.",
     "fees.claims.reject_ask": "Reject this payment proof for :child?",
-    "fees.claims.reject_warning": "The parent is told it could not be matched, with your reason. It cannot be confirmed afterwards.",
+    "fees.claims.reject_warning": "The parent is told, with your reason. It cannot be confirmed afterwards.",
     "fees.claims.confirmed": "Confirmed. Receipt :receipt.",
     "fees.claims.print_receipt": "Print receipt",
     "fees.claims.rejected": "Rejected. The parent is told why.",
