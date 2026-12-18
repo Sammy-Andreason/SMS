@@ -1,8 +1,10 @@
 {{-- The school's home: the cards of the modules on that the viewer may see (HomeCards), each its counts or its note in
-     words, or a placeholder while none. --}}
+     words, or a placeholder while none (for a facilitator, $facilitator, that their screens are in the phone app). --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('ui.home.eyebrow')" :title="$school->name" :subtitle="__('ui.home.subtitle')" />
-    @if ($cards === [])
+    @if ($cards === [] && $facilitator)
+        <x-ui::empty-state :title="__('ui.home.facilitator_title')" :body="__('ui.home.facilitator_body')" />
+    @elseif ($cards === [])
         <x-ui::empty-state :title="__('ui.home.empty_title')" :body="__('ui.home.empty_body')" />
     @else
         <div class="grid gap-4 md:grid-cols-2">
