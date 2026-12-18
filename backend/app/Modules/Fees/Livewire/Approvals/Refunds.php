@@ -55,10 +55,10 @@ class Refunds extends Component
         return [
             RowAction::make('approve_refund', 'fees.approvals.approve')->permission(FeesPermission::REFUND_APPROVE)
                 ->confirm('fees.approvals.approve_refund_confirm')->warning(fn (FeeRefund $row): string => (string) __('fees.approvals.refund_warning'))
-                ->handle(fn (FeeRefund $row) => app(ApproveRefund::class)->handle($row)),
+                ->handle(fn (FeeRefund $row) => app(ApproveRefund::class)->handle($row))->done('ui.table.approved'),
             RowAction::make('reject_refund', 'fees.approvals.reject')->permission(FeesPermission::REFUND_APPROVE)
                 ->confirm('fees.approvals.reject_refund_confirm', reason: true)->tone('danger')
-                ->handle(fn (FeeRefund $row, ?string $reason) => app(RejectRefund::class)->handle($row, $reason)),
+                ->handle(fn (FeeRefund $row, ?string $reason) => app(RejectRefund::class)->handle($row, $reason))->done('ui.table.rejected'),
         ];
     }
 

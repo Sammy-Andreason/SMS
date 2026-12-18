@@ -224,7 +224,9 @@ it('lets the principal approve or reject a bill waiting, with its photo, and nev
     $after->call('runRowAction', 'reject_bill', $other->id, 'Wrong supplier on it')->assertSee(__('ui.table.rejected'))->assertHasNoErrors();
     $after->assertDontSee('INV-1')->assertDontSee('INV-2')
         ->assertSee(__('ui.table.nothing_waiting'))->assertDontSee(__('ui.table.empty_body'));
-    $after->set('search', 'INV-9')->assertSee(__('ui.table.empty_body'))->assertDontSee(__('ui.table.nothing_waiting'));
+    // A search from the address (the list has no search box): the kit's empty title, and no "clear the filters" on a
+    // list that has none (pilot browser test, Minor 11).
+    $after->set('search', 'INV-9')->assertSee(__('ui.table.empty_title'))->assertDontSee(__('ui.table.empty_body'))->assertDontSee(__('ui.table.nothing_waiting'));
     expect([$other->refresh()->status, $other->decision_reason])->toBe([BillStatus::Rejected, 'Wrong supplier on it']);
 
     // A colleague holding both roles never sees a bill they submitted, and may not decide it from here either.

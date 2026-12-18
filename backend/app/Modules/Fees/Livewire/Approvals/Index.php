@@ -51,9 +51,9 @@ class Index extends Component
     {
         return [
             RowAction::make('approve', 'fees.approvals.approve')->permission(FeesPermission::CONCESSION_APPROVE)->confirm('fees.approvals.approve_confirm')
-                ->handle(fn (FeeConcession $row) => app(ApproveConcession::class)->handle($row)),
+                ->handle(fn (FeeConcession $row) => app(ApproveConcession::class)->handle($row))->done('ui.table.approved'),
             RowAction::make('reject', 'fees.approvals.reject')->permission(FeesPermission::CONCESSION_APPROVE)->confirm('fees.approvals.reject_confirm', reason: true)->tone('danger')
-                ->handle(fn (FeeConcession $row, ?string $reason) => app(RejectConcession::class)->handle($row, $reason)),
+                ->handle(fn (FeeConcession $row, ?string $reason) => app(RejectConcession::class)->handle($row, $reason))->done('ui.table.rejected'),
         ];
     }
 

@@ -82,10 +82,10 @@ class DepositReleases extends Component
         return [
             RowAction::make('approve_deposit_release', 'fees.approvals.approve')->permission(FeesPermission::DEPOSIT_APPROVE)
                 ->confirm('fees.approvals.approve_deposit_confirm')->warning(fn (FeeDepositRelease $row): string => (string) __('fees.approvals.deposit_warning'))
-                ->handle(fn (FeeDepositRelease $row) => app(ApproveDepositRelease::class)->handle($row)),
+                ->handle(fn (FeeDepositRelease $row) => app(ApproveDepositRelease::class)->handle($row))->done('ui.table.approved'),
             RowAction::make('reject_deposit_release', 'fees.approvals.reject')->permission(FeesPermission::DEPOSIT_APPROVE)
                 ->confirm('fees.approvals.reject_deposit_confirm', reason: true)->tone('danger')
-                ->handle(fn (FeeDepositRelease $row, ?string $reason) => app(RejectDepositRelease::class)->handle($row, $reason)),
+                ->handle(fn (FeeDepositRelease $row, ?string $reason) => app(RejectDepositRelease::class)->handle($row, $reason))->done('ui.table.rejected'),
         ];
     }
 
