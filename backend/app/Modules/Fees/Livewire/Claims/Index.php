@@ -25,6 +25,7 @@ use App\Modules\Fees\Support\ReceiptLinks;
 use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\SchoolClock;
+use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\OffersPostOnToday;
 use App\Platform\Ui\Forms\OpensFiles;
@@ -44,7 +45,10 @@ use Livewire\Component;
  * opens a claim: the account to confirm it into (those RecordPayment takes for its method, the receiving account set
  * for the method first, ClaimAccounts), the duplicate finding for that account (DuplicateReference: the refusal
  * RecordPayment would give, and the warnings; ClaimJournal: a standing payment into another account, which
- * ConfirmPaymentClaim refuses too, P81, P82), Confirm and Reject with a reason.
+ * ConfirmPaymentClaim refuses too, P81, P82), and what is checked (the amount and method, the journal number, the paid
+ * date, who sent it and the screenshot: browser test M17), Confirm and Reject. Each asks first in a dialog (browser test
+ * M18, AsksToConfirm): Confirm names the amount, the child and the account (it posts a receipt); Reject takes the reason
+ * there. A confirm or reject sent with no question open about the claim opened does nothing.
  *
  * Confirm is shown only to a holder of fees.payment.record as well (plan N4) and refused to anyone else. It calls
  * ConfirmPaymentClaim; a refusal shows above the panel's buttons; after a closed-month refusal "Post on today's date
@@ -57,7 +61,7 @@ use Livewire\Component;
 #[Layout('ui::layouts.school')]
 class Index extends Component
 {
-    use HandlesFieldErrors, OffersPostOnToday, OpensFiles, RequiresPermission;
+    use AsksToConfirm, HandlesFieldErrors, OffersPostOnToday, OpensFiles, RequiresPermission;
 
     /** The writes (the forms walk in ScreenPermissionsTest): each acts on the claim opened, or the accounts typed. */
     public const array SUBMITS = ['confirm', 'reject', 'saveAccounts'];
@@ -77,9 +81,6 @@ class Index extends Component
 
     /** The account the opened claim is confirmed into. */
     public string $account = '';
-
-    /** Why the opened claim could not be matched (the parent reads it). */
-    public string $reason = '';
 
     /** The receiving accounts, as chosen ('' for none). */
     public string $mbobAccount = '';
@@ -138,29 +139,47 @@ class Index extends Component
 
     public function close(): void
     {
-        $this->reset('openId', 'account', 'reason');
+        $this->stopAsking();
+        $this->reset('openId', 'account');
         $this->clearPostOnToday();
-        $this->resetErrorBag();
     }
 
+    /** Asks to confirm the claim opened into the account chosen; with no account chosen, says so under it instead. */
+    public function askConfirm(): void
+    {
+        $this->requirePermission(FeesPermission::CLAIM_VERIFY);
+        $this->requirePermission(FeesPermission::PAYMENT_RECORD);
+        $claim = $this->opened();
+        if ($claim === null || ! $this->attempt(fn () => $this->chosenAccount(), fields: ['deposit_account_id' => 'account'])) {
+            return;
+        }
+        $this->ask('confirm', $claim->id);
+    }
+
+    /** Asks to reject the claim opened, with the reason the parent reads. */
+    public function askReject(): void
+    {
+        $this->requirePermission(FeesPermission::CLAIM_VERIFY);
+        $claim = $this->opened();
+        if ($claim !== null) {
+            $this->ask('reject', $claim->id);
+        }
+    }
+
+    /** The dialog's confirm: confirms the claim it was opened for. A refusal shows in the panel, the dialog closed. */
     public function confirm(): void
     {
         $this->requirePermission(FeesPermission::CLAIM_VERIFY);
         $this->requirePermission(FeesPermission::PAYMENT_RECORD);
         $claim = $this->opened();
-        if ($claim === null) {
+        if ($claim === null || $this->asked('confirm') !== $claim->id) {
             return;
         }
 
-        $payment = $this->handleFieldErrors(function () use ($claim): FeePayment {
-            if (! Str::isUuid($this->account)) {
-                throw new FieldError('deposit_account_id', 'fees.payment.deposit_account_invalid');
-            }
-
-            return app(ConfirmPaymentClaim::class)->handle($claim, $this->account, $this->postOnToday);
-        }, fields: ['deposit_account_id' => 'account']);
+        $payment = $this->handleFieldErrors(fn (): FeePayment => app(ConfirmPaymentClaim::class)->handle($claim, $this->chosenAccount(), $this->postOnToday), fields: ['deposit_account_id' => 'account']);
 
         if ($payment === null) {
+            $this->closeKeepingErrors();
             // Only a closed month the paid date is in is answered by posting on today's date (D19), as on the form.
             $this->offerPostOnTodayAfter(RecordPayment::PERIOD_CLOSED);
             $this->closeIfChecked();
@@ -175,11 +194,15 @@ class Index extends Component
         $this->showSaved(__('fees.claims.confirmed', ['receipt' => $payment->receipt_no]));
     }
 
+    /**
+     * The dialog's confirm: rejects the claim it was opened for with the reason typed. A blank reason is refused in the
+     * dialog, which stays open; any other refusal shows in the panel, the dialog closed.
+     */
     public function reject(): void
     {
         $this->requirePermission(FeesPermission::CLAIM_VERIFY);
         $claim = $this->opened();
-        if ($claim === null) {
+        if ($claim === null || $this->asked('reject') !== $claim->id) {
             return;
         }
 
@@ -190,6 +213,9 @@ class Index extends Component
             $this->showSaved($recorded === null ? __('fees.claims.rejected') : __('fees.claims.already_recorded_saved', ['receipt' => $recorded->receipt_no]));
 
             return;
+        }
+        if ($this->refusedField !== 'reason') {
+            $this->closeKeepingErrors();
         }
         $this->closeIfChecked();
     }
@@ -234,7 +260,7 @@ class Index extends Component
                 'rejected' => __('fees.claims.none.rejected'),
                 default => __('fees.claims.none.waiting'),
             },
-            'opened' => $opened === null ? null : $this->panel($opened),
+            'opened' => $opened === null ? null : $this->panel($opened, $this->row($opened, $owes[$opened->student_id] ?? Money::zero())),
             'mayConfirm' => $mayRecord,
             'maySetup' => $maySetup,
             'mbobOptions' => $maySetup ? app(DepositAccounts::class)->forMethod(PaymentMethod::Mbob) : [],
@@ -255,7 +281,8 @@ class Index extends Component
     private function closeIfChecked(): void
     {
         if ($this->refusedKey === 'fees.claim.not_waiting') {
-            $this->reset('openId', 'account', 'reason');
+            $this->closeKeepingErrors();
+            $this->reset('openId', 'account');
             $this->clearPostOnToday();
         }
     }
@@ -265,6 +292,12 @@ class Index extends Component
     {
         $this->close();
         $this->confirmedPaymentId = null;
+    }
+
+    /** The account chosen to confirm into, refused under its select when none is. */
+    private function chosenAccount(): string
+    {
+        return Str::isUuid($this->account) ? $this->account : throw new FieldError('deposit_account_id', 'fees.payment.deposit_account_invalid');
     }
 
     /** The claim open in the panel, while it is still there to check. */
@@ -303,11 +336,14 @@ class Index extends Component
     }
 
     /**
-     * The opened claim's panel: who it is for, the accounts offered, and the duplicate finding for the account chosen.
+     * The opened claim's panel: who it is for, what is checked (its row: the amount, method, journal number, paid date
+     * and sender; browser test M17), the accounts offered, the duplicate finding for the account chosen, and what the
+     * dialog asks.
      *
-     * @return array{child: string, accountOptions: array<string, string>, refusal: string|null, elsewhere: string|null, warnings: list<string>}
+     * @param  array{child: string, amount: string, method: string, journal: string, paidOn: string, sentBy: string, sentAt: string, note: string|null}  $row
+     * @return array{id: string, child: string, amount: string, method: string, journal: string, paidOn: string, sentBy: string, sentAt: string, note: string|null, accountOptions: array<string, string>, refusal: string|null, elsewhere: string|null, warnings: list<string>, question: string|null}
      */
-    private function panel(FeePaymentClaim $claim): array
+    private function panel(FeePaymentClaim $claim, array $row): array
     {
         $refusal = null;
         $elsewhere = null;
@@ -320,12 +356,28 @@ class Index extends Component
             $elsewhere = ClaimJournal::usedElsewhere($claim->journal_key, $this->account)?->message();
         }
 
+        $options = app(DepositAccounts::class)->forMethod($claim->method);
+        $question = match ($this->asked('confirm') === $claim->id ? 'confirm' : ($this->asked('reject') === $claim->id ? 'reject' : '')) {
+            'confirm' => (string) __('fees.claims.confirm_ask', ['amount' => $row['amount'], 'child' => $row['child'], 'account' => $options[$this->account] ?? '']),
+            'reject' => (string) __('fees.claims.reject_ask', ['child' => $row['child']]),
+            default => null,
+        };
+
         return [
-            'child' => $claim->student->fullName(),
-            'accountOptions' => app(DepositAccounts::class)->forMethod($claim->method),
+            'id' => $claim->id,
+            'child' => $row['child'],
+            'amount' => $row['amount'],
+            'method' => $row['method'],
+            'journal' => $row['journal'],
+            'paidOn' => $row['paidOn'],
+            'sentBy' => $row['sentBy'],
+            'sentAt' => $row['sentAt'],
+            'note' => $row['note'],
+            'accountOptions' => $options,
             'refusal' => $refusal,
             'elsewhere' => $elsewhere,
             'warnings' => $warnings,
+            'question' => $question,
         ];
     }
 }

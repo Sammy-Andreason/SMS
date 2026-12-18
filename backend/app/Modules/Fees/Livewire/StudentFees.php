@@ -319,7 +319,7 @@ class StudentFees extends Component
         $this->requirePermission(FeesPermission::CHARGE_ADJUST);
         $made = $this->handleFieldErrors(fn (): int => app(ApplyAdvance::class)->handle($this->recordId, app(SchoolClock::class)->today()), fields: ['entry_date' => 'formError']);
         if ($made !== null) {
-            session()->flash('status', __('fees.attention.advance_applied', ['count' => $made]));
+            session()->flash('status', trans_choice('fees.attention.advance_applied', $made, ['count' => $made]));
         }
     }
 

@@ -49,14 +49,16 @@ trait WorklistTab
     }
 
     /**
-     * After an action: the lists read again on the next render, and what it did in the flash.
+     * After an action: the lists read again on the next render, and what it did in the flash (a count picks its
+     * plural form: "One cancellation", never "1 cancellations"; browser test M14).
      *
      * @param  array<string, string|int>  $replace
      */
     protected function done(string $key, array $replace): void
     {
         $this->lists = [];
-        session()->flash('status', __($key, $replace));
+        $count = $replace['count'] ?? null;
+        session()->flash('status', is_int($count) ? trans_choice($key, $count, $replace) : __($key, $replace));
     }
 
     /** The column of the student's name, $name of each row, linked to their fees page ($id). */
