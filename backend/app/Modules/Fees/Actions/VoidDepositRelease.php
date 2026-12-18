@@ -37,8 +37,8 @@ use LogicException;
  *
  * Who (allows(), plan ruling R37, tightened by ruling C-8): a waiting release is withdrawn with fees.deposit.record
  * (the accountant, who asks for releases); an approved one as a fee payment is voided (D20), on the day it was decided:
- * fees.deposit.record on that school day, fees.deposit.approve (the principal) after it; a paid one the same on the day
- * it was marked paid (`paid_at`). The permission is asked again of the row under its lock, since a release approved or
+ * fees.deposit.record on that school day, fees.deposit.approve (the principal) after it; a paid one the same, only
+ * when it was both decided and marked paid (`paid_at`) on that day (ruling C-15). The permission is asked again of the row under its lock, since a release approved or
  * marked paid meanwhile is the principal's once that day has passed. Before the lock only one of the two is asked for,
  * and under it a void or rejected release is refused before its permission is asked (ruling C-9): an approver who
  * retries a void is told it is voided already, not refused fees.deposit.record.
@@ -128,15 +128,18 @@ final readonly class VoidDepositRelease
 
     /**
      * fees.deposit.record while it waits; once approved, the same-day rule (D20) on the day it was decided, and once
-     * paid on the day it was marked paid (`paid_at`): fees.deposit.record on that school day, for one who has it, and
-     * fees.deposit.approve otherwise (B2.5 review F1, ruling C-8: what the principal approved is undone after its day
-     * only by an approver).
+     * paid on the earlier of the day it was decided and the day it was marked paid (`paid_at`): fees.deposit.record on
+     * that school day, for one who has it, and fees.deposit.approve otherwise (B2.5 review F1, ruling C-8: what the
+     * principal approved is undone after its day only by an approver). Ruling C-15 (final review A, I1): a paid release
+     * is the accountant's to void only when it was both approved and marked paid today, else marking an old approval
+     * paid would let her undo it alone.
      */
     private function permissionFor(FeeDepositRelease $release): string
     {
+        $decided = fn () => $release->decided_at ?? throw new LogicException('An approved or paid release has the time it was decided.');
         $since = match ($release->status) {
-            DepositReleaseStatus::Paid => $release->paid_at ?? throw new LogicException('A paid release has the time it was marked paid.'),
-            DepositReleaseStatus::Approved => $release->decided_at ?? throw new LogicException('An approved release has the time it was decided.'),
+            DepositReleaseStatus::Paid => min($decided(), $release->paid_at ?? throw new LogicException('A paid release has the time it was marked paid.')),
+            DepositReleaseStatus::Approved => $decided(),
             default => null,
         };
 

@@ -181,6 +181,29 @@ it('refuses the accountant an approved, unpaid release the day after it was deci
     DepositReleases::assertTied($student);
 });
 
+it('refuses the accountant a release the principal approved on an earlier day, even when she marks it paid and voids it on one day, and lets the principal void it (ruling C-15)', function (): void {
+    ['school' => $school, 'student' => $student, 'principal' => $principal, 'accountant' => $accountant] = DepositReleases::school();
+    // Approved on the 15th; on the 24th the accountant marks the Nu. 8,000 paid and tries to void it that same day.
+    $release = DepositReleases::approved($school, $student, $principal, $accountant);
+    Carbon::setTestNow('2026-11-24 10:00:00');
+    DepositReleases::markPaid($release, on: '2026-11-24');
+    $release->refresh();
+
+    expect($release->status)->toBe(DepositReleaseStatus::Paid)
+        ->and(app(VoidDepositRelease::class)->allows($release))->toBeFalse()
+        ->and(fn () => vdrVoid($release))->toThrow(AuthorizationException::class)
+        ->and($release->refresh()->status)->toBe(DepositReleaseStatus::Paid)
+        ->and(Outstanding::perStudent()[$student]->format())->toBe('Nu. 10,500.00');
+
+    ActsInSchool::signedIn($school, $principal);
+    expect(app(VoidDepositRelease::class)->allows($release))->toBeTrue();
+    vdrVoid($release);
+
+    expect([$release->status, $release->voided_by_user_id])->toBe([DepositReleaseStatus::Void, $principal->id])
+        ->and(DepositsHeld::perStudent()[$student]->format())->toBe('Nu. 12,500.00');
+    DepositReleases::assertTied($student);
+});
+
 it('decides who may void a paid release from the row under its lock, not from a stale copy read while it was approved', function (): void {
     ['school' => $school, 'student' => $student, 'principal' => $principal, 'accountant' => $accountant] = DepositReleases::school();
     $release = DepositReleases::approved($school, $student, $principal, $accountant, 12_500, 0, 0);
@@ -199,6 +222,8 @@ it('locks the months of all its reversals in date order before it takes any jour
     $release = DepositReleases::approved($school, $student, $principal, $accountant);
     Carbon::setTestNow('2027-01-05 10:00:00');
     DepositReleases::markPaid($release, on: '2027-01-05');
+    // Approved on an earlier day: the principal voids it (ruling C-15).
+    ActsInSchool::signedIn($school, $principal);
 
     $seen = [];
     DB::listen(function (QueryExecuted $query) use (&$seen): void {
@@ -267,6 +292,8 @@ it('lands each reversal on its original day while that month is open, and on tod
     Carbon::setTestNow('2026-11-15 10:00:00');
     DepositReleases::markPaid($release, on: '2026-11-10');
     Periods::close(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
+    // Approved in March: the principal voids it (ruling C-15).
+    ActsInSchool::signedIn($school, $principal);
 
     vdrVoid($release);
 
