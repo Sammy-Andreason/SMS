@@ -108,7 +108,7 @@ class DepositReleases extends Component
     private function owedBy(string $studentId): Money
     {
         if ($this->owed === null) {
-            $this->owed = Outstanding::owedNow($this->waitingStudents(), CalendarDay::of(app(SchoolClock::class)->today()));
+            $this->owed = Outstanding::owedNow($this->waitingStudents(), self::today());
         }
 
         return $this->owed[$studentId] ?? Money::zero();
@@ -122,7 +122,7 @@ class DepositReleases extends Component
      */
     private function stillToBill(): array
     {
-        return $this->still ??= LeaverCharges::stillToBill($this->waitingStudents(), CalendarDay::of(app(SchoolClock::class)->today()));
+        return $this->still ??= LeaverCharges::stillToBill($this->waitingStudents(), self::today());
     }
 
     /**
@@ -133,7 +133,13 @@ class DepositReleases extends Component
      */
     private function offers(): array
     {
-        return $this->offers ??= PlanDiscountOffers::byStudent($this->waitingStudents(), CalendarDay::of(app(SchoolClock::class)->today()));
+        return $this->offers ??= PlanDiscountOffers::byStudent($this->waitingStudents(), self::today());
+    }
+
+    /** The school's today as a calendar day. */
+    private static function today(): CarbonImmutable
+    {
+        return CalendarDay::of(app(SchoolClock::class)->today());
     }
 
     /** @return list<string> the students of the waiting releases */

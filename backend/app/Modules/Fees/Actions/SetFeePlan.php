@@ -50,9 +50,7 @@ final readonly class SetFeePlan
         Transactions::run(function () use ($enrolment, $plan, $fromMonth, $userId): void {
             $locked = self::lockFeeEnrolment($this->ensure->handle($enrolment));
             // R41: a plan the year's calendar has no rows of would bill nothing, silently.
-            if (! CalendarPlans::has($enrolment->academic_year_id, $plan)) {
-                throw new FieldError('plan', 'fees.enrolment.plan_not_in_calendar', CalendarPlans::replace($enrolment->academic_year_id, $plan));
-            }
+            CalendarPlans::assertHas($enrolment->academic_year_id, $plan);
             self::applyLocked($locked, $plan, $fromMonth, $userId, self::planCovers([$locked->enrolment_id])[$locked->enrolment_id] ?? []);
         });
     }

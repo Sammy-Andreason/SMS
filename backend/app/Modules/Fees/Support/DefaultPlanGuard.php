@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Support;
 
 use App\Modules\Fees\FeePlan;
-use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\School\Models\AcademicYear;
 use App\Platform\Http\FieldError;
 use App\Platform\Settings\Contracts\SettingGuard;
@@ -40,13 +39,10 @@ final readonly class DefaultPlanGuard implements SettingGuard
         // Not ended, in order; of those, the ones with a calendar; of those, the first with no row of $plan.
         $running = array_values(AcademicYear::query()->where('ends_on', '>=', $this->clock->today()->toDateString())->orderBy('starts_on')->get()
             ->map(fn (AcademicYear $year): string => $year->id)->all());
-        $withCalendar = array_values(array_unique(FeePlanInstalment::query()->whereIn('academic_year_id', $running)->get(['academic_year_id'])
-            ->map(fn (FeePlanInstalment $row): string => $row->academic_year_id)->all()));
-        $billable = CalendarPlans::yearsWith($plan, $withCalendar);
-        foreach ($running as $yearId) {
-            if (in_array($yearId, $withCalendar, true) && ! in_array($yearId, $billable, true)) {
-                throw new FieldError(self::KEY, 'fees.setup.default_plan_not_in_calendar', CalendarPlans::replace($yearId, $plan));
-            }
+        $withCalendar = CalendarPlans::yearsWithCalendar($running);
+        $missing = array_values(array_diff(array_intersect($running, $withCalendar), CalendarPlans::yearsWith($plan, $withCalendar)));
+        if ($missing !== []) {
+            throw new FieldError(self::KEY, 'fees.setup.default_plan_not_in_calendar', CalendarPlans::replace($missing[0], $plan));
         }
     }
 }

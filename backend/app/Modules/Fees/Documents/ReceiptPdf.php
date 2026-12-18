@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Documents;
 
+use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentLine;
@@ -69,7 +70,7 @@ final readonly class ReceiptPdf
         $studentIds = array_values($lines->map(fn (FeePaymentLine $line): string => $line->student_id)->all());
         $owed = Outstanding::totals(Outstanding::openCharges($studentIds));
         // A live offer beside what is still owed (final review B, M11; ruling C-10's wording), as of the day it is drawn.
-        $offers = PlanDiscountOffers::byStudent($studentIds, CarbonImmutable::parse(app(SchoolClock::class)->today()->toDateString()));
+        $offers = PlanDiscountOffers::byStudent($studentIds, CalendarDay::of(app(SchoolClock::class)->today()));
         $classes = self::classesOn($studentIds, $payment->received_on);
 
         $students = [];

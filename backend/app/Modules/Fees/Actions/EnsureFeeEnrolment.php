@@ -85,9 +85,7 @@ final readonly class EnsureFeeEnrolment
 
             // R41: a default plan the year's calendar has no rows of would bill the student nothing, the once heads too.
             $plan = FeePlan::from($this->settings->string('fees.default_plan'));
-            if (! CalendarPlans::has($enrolment->academic_year_id, $plan)) {
-                throw new FieldError('plan', 'fees.enrolment.plan_not_in_calendar', CalendarPlans::replace($enrolment->academic_year_id, $plan));
-            }
+            CalendarPlans::assertHas($enrolment->academic_year_id, $plan);
 
             $feeEnrolment = FeeEnrolment::query()->create([
                 'enrolment_id' => $enrolment->id,
