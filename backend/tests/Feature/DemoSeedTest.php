@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Banking\Actions\RunMatcher;
 use App\Modules\Banking\Jobs\MatchBankLinesJob;
 use App\Modules\Fees\AdjustmentKind;
+use App\Modules\Fees\ClaimStatus;
 use App\Modules\Fees\DepositKind;
 use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\FeePlan;
@@ -18,6 +19,7 @@ use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Posting\ChargeIssued;
@@ -235,7 +237,13 @@ function demoMoneySide(School $pilot, School $second): void
             ->and(FeeCharge::query()->where('source', 'schedule')->count())->toBeGreaterThan(20)
             // The overpaid payment's Nu. 4,000 is held in advance; the opening credit was applied to dues as they were made.
             ->and(array_values(demoFormatted(Outstanding::advancePerStudent())))->toBe(['Nu. 4,000.00'])
-            ->and(FeeAllocation::query()->where('at_receipt', false)->count())->toBeGreaterThan(0);
+            ->and(FeeAllocation::query()->where('at_receipt', false)->count())->toBeGreaterThan(0)
+            // Two parents' payment proof waiting in the accountant's queue (plan, Phase F end), each sent from the app
+            // by the child's guardian, with a screenshot. They post nothing until confirmed.
+            ->and(FeePaymentClaim::query()->where('status', ClaimStatus::Waiting)->with('student')->orderBy('journal_key')->get()
+                ->map(fn (FeePaymentClaim $claim): array => [$claim->student->first_name, $claim->amount->format(), $claim->method->value, $claim->screenshot()->exists()])->all())
+            ->toBe([['Phuntsho', 'Nu. 14,000.00', 'mbob', true], ['Sonam', 'Nu. 14,000.00', 'mpay', true]])
+            ->and(FeePaymentClaim::query()->whereNot('status', ClaimStatus::Waiting)->count())->toBe(0);
         demoTies();
     });
     // The second school keeps books but not fees: nothing of Fees there to tie.

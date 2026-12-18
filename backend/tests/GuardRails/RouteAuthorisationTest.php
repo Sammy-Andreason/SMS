@@ -111,11 +111,14 @@ it('allows and denies each role exactly as the role-permission map says', functi
     $wrong = [];
     foreach ($routes as $route) {
         $method = RouteWalker::method($route);
-        $permission = (string) RouteWalker::permissionOf($route);
+        // Every `can:` of the route: one needing two lets in a holder of both only (since ruling T91 support holds the
+        // staff bank form's people.staff.manage, not its people.staff.private).
+        $permissions = RouteWalker::permissionsOf($route);
+        $permission = implode(' + ', $permissions);
         $response = RouteWalker::callAs($user, $route, RouteWalker::pathFor($route, $a));
         $status = $response->getStatusCode();
 
-        if ($registry->allows($role, $permission)) {
+        if (array_all($permissions, fn (string $key): bool => $registry->allows($role, $key))) {
             if (in_array($status, [302, 401, 403, 404], true)) {
                 $wrong[] = "{$method} {$route->uri()} ({$permission}) should allow {$role->value}, answered {$status}";
             }

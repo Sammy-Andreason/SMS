@@ -222,7 +222,20 @@ function moneySeeds(): array
     // (52, 173 and 180 make too few charges); a split instalment is reached by 1 (88), a bill payment posted on today
     // by 2, a petty cash voucher posted on today by 3; 4, 5, 16, 23, 24, 88 and 97 between them do every operation and
     // count (exact cover search).
-    return ['seed 4' => [4, 160], 'seed 5' => [5, 160], 'seed 16' => [16, 160], 'seed 23' => [23, 160], 'seed 24' => [24, 160], 'seed 88' => [88, 160], 'seed 97' => [97, 160]];
+    // Stage 2 part 3 F5 added "confirm a payment claim", which moved every seed again (the six missed a returned
+    // student's months away settled and an opening bill confirmed). Seeds 1 to 320 at 160 steps, each its own test:
+    // all pass but 252, which meets "A re-issue cancels no more than it reversed" in CancelCharge at step 127, as it
+    // does with each claim posted by the web form's RecordPayment instead (so not the claim's; reported in F5), and
+    // 312 once, out of shared memory under load, green on a rerun. The rarest: a bill payment posted on today (276
+    // and 293), a petty cash void reversed on today (208, 216 and 295) and a bill payment void reversed on today (5
+    // seeds). 36, 247, 293 and 295 between them do every operation and count.
+    // The merge of Stage 2 into the pilot plan (ruling R176) put both lines' operations in one pool, which moved every
+    // seed again (the eleven of both sides never re-issued a returned student's months). Seeds 1 to 180 at 160 steps,
+    // each its own test (6 parallel files): all keep the books right (3, 52, 54, 60, 100 and 102 do fewer than half
+    // their steps or too few charges). A split instalment is reached by 1 (143), a bill payment posted on today by 2,
+    // a bill payment void reversed on today by 2; 21, 50, 74, 105, 108 and 143 between them do every operation and
+    // count (exact cover search).
+    return ['seed 21' => [21, 160], 'seed 50' => [50, 160], 'seed 74' => [74, 160], 'seed 105' => [105, 160], 'seed 108' => [108, 160], 'seed 143' => [143, 160]];
 }
 
 /**

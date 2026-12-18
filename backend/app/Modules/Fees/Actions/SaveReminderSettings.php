@@ -10,7 +10,8 @@ use App\Platform\Http\FieldError;
 use App\Platform\Settings\Actions\SaveSetting;
 
 /**
- * Saves the school's overdue reminder settings together (D30; the Reminders screen): on or off, the days of the
+ * Saves the school's overdue reminder settings together (D30; the Reminders screen): on or off, how they go (the
+ * channel: `app` or `sms`, ReminderSettings::CHANNELS; Stage 2 part 3, P24), the days of the
  * steps (as typed, `3, 10, 20`: one to ReminderSettings::MAX_DAYS whole days above nothing, ascending, each once;
  * stored as the list setting's strings), the repeat after the last (1 to MAX_REPEAT days), the hour it is sent from
  * (a whole hour, `10:00`: the run is queued hourly, review I1), and the text (up to MAX_TEMPLATE characters). The
@@ -20,19 +21,23 @@ use App\Platform\Settings\Actions\SaveSetting;
  * Who may: whoever holds fees.reminder.manage or settings.money.manage (design 6.1 lists both, carry 5). The settings
  * registry holds that: each reminder setting names both permissions, any one of which SaveSetting accepts, so the
  * guard rail stays on the setting itself and a direct SaveSetting is held to the same rule; it is asked first
- * (SaveSetting::authorize), so a refused caller learns nothing of its input. Refusals are FieldErrors on `days`,
- * `repeat_days`, `send_at` or `template`; nothing is saved then. Audited through the settings.
+ * (SaveSetting::authorize), so a refused caller learns nothing of its input. Refusals are FieldErrors on `channel`,
+ * `days`, `repeat_days`, `send_at` or `template`; nothing is saved then. The text is checked whatever the channel:
+ * it is kept for a school that turns to SMS later. Audited through the settings.
  */
 final readonly class SaveReminderSettings
 {
-    private const array KEYS = [ReminderSettings::ENABLED, ReminderSettings::DAYS, ReminderSettings::REPEAT, ReminderSettings::SEND_AT, ReminderSettings::TEMPLATE];
+    private const array KEYS = [ReminderSettings::ENABLED, ReminderSettings::CHANNEL, ReminderSettings::DAYS, ReminderSettings::REPEAT, ReminderSettings::SEND_AT, ReminderSettings::TEMPLATE];
 
     public function __construct(private SaveSetting $save) {}
 
-    public function handle(bool $enabled, string $days, int $repeatDays, string $sendAt, string $template): void
+    public function handle(bool $enabled, string $days, int $repeatDays, string $sendAt, string $template, string $channel): void
     {
         $this->save->authorize(self::KEYS);
 
+        if (! in_array($channel, ReminderSettings::CHANNELS, true)) {
+            throw new FieldError('channel', 'fees.reminders.channel_invalid');
+        }
         $list = array_map(trim(...), explode(',', $days));
         if (ReminderSettings::parseDays($list) === null) {
             throw new FieldError('days', 'fees.reminders.days_invalid', ['max' => (string) ReminderSettings::MAX_DAYS]);
@@ -53,6 +58,7 @@ final readonly class SaveReminderSettings
 
         $this->save->many([
             ReminderSettings::ENABLED => $enabled,
+            ReminderSettings::CHANNEL => $channel,
             ReminderSettings::DAYS => $list,
             ReminderSettings::REPEAT => $repeatDays,
             ReminderSettings::SEND_AT => $sendAt,

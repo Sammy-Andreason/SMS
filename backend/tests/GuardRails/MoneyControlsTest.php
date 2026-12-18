@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
+use App\Modules\Leave\Models\LeaveRequest;
 use App\Modules\Payables\BillApprovalTier;
 use App\Modules\Payables\Models\Bill;
 use App\Platform\Approvals\Approvable;
@@ -52,6 +53,14 @@ it('declares a money control pair for every approval rule in the app', function 
             foreach (BillApprovalTier::cases() as $tier) {
                 $approvers[$class.':'.$tier->value] = (new Bill)->forceFill(['approval_tier' => $tier])->approvalRule()->permission;
             }
+
+            continue;
+        }
+        if ($class === LeaveRequest::class) {
+            // Leave days are not money (plan N9): no money pair. Its maker is every staff member (leave.request.create
+            // is held by every staff role, T37), so a pair with it would warn on every role that decides leave.
+            $leave = (new LeaveRequest)->approvalRule();
+            expect([$leave->permission, (new LeaveRequest)->approvalAmount()])->toBe(['leave.request.decide', null]);
 
             continue;
         }

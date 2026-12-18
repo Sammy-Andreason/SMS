@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Fees\Actions\VoidPayment;
+use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\DuplicateFinding;
 use App\Modules\Fees\Queries\DuplicateReference;
@@ -10,6 +11,7 @@ use App\Modules\Fees\Queries\DuplicateWarning;
 use App\Modules\Ledger\Actions\AddBankAccount;
 use Illuminate\Support\Carbon;
 use Tests\Support\ActsInSchool;
+use Tests\Support\FeeClaims;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
 
@@ -104,4 +106,38 @@ it('warns, without refusing, when a cheque number is already on that account', f
         // A cheque typed with an mBoB payment's number on that account: warned, not refused.
         ->and(DuplicateReference::lookup($bank, PaymentMethod::Cheque, 'MB1001')->refusal)->toBeNull()
         ->and(array_map(fn (array $w): array => [$w[0], $w[1]], drWarnings(DuplicateReference::lookup($bank, PaymentMethod::Cheque, 'MB1001'))))->toBe([['cheque', $mbob->receipt_no]]);
+});
+
+it('warns, without refusing, when payment proof with the number waits in the queue', function (): void {
+    ['pema' => $pema] = FeePayments::school();
+    $bank = FeePayments::account();
+    $deki = FeeClaims::guardian('Deki Dorji', $pema->student);
+    FeePaymentClaim::factory()->create(['student_id' => $pema->student_id, 'sent_by_guardian_id' => $deki->id, 'journal_number' => '7729 0415', 'journal_key' => '77290415']);
+    // A rejected proof holds nothing; nor does another school's waiting proof.
+    FeePaymentClaim::factory()->rejected()->create(['student_id' => $pema->student_id, 'sent_by_guardian_id' => $deki->id, 'journal_number' => '55500011', 'journal_key' => '55500011']);
+    FeeClaims::takenInAnotherSchool('66600022');
+    $queued = __('fees.payment.reference_warning.claim_waiting');
+
+    // Typed another way, by mBoB, MPay or a bank transfer: the warning, and no refusal (review I2, P105).
+    foreach ([PaymentMethod::Mbob, PaymentMethod::Mpay, PaymentMethod::BankTransfer] as $method) {
+        $finding = DuplicateReference::lookup($bank, $method, '77-29-04-15');
+        expect($finding->refusal)->toBeNull()
+            ->and($finding->warnings)->toBe([])
+            ->and($finding->claimWaiting)->toBeTrue()
+            ->and($finding->isClear())->toBeFalse()
+            ->and($finding->warningMessages())->toBe([$queued]);
+    }
+    expect($queued)->toBe('Payment proof with this number is waiting in the queue. Confirm it there instead.')
+        // A cheque number is no journal number: no proof is about it.
+        ->and(DuplicateReference::lookup($bank, PaymentMethod::Cheque, '77290415')->isClear())->toBeTrue()
+        ->and(DuplicateReference::lookup($bank, PaymentMethod::Mbob, '55500011')->isClear())->toBeTrue()
+        ->and(DuplicateReference::lookup($bank, PaymentMethod::Mbob, '66600022')->isClear())->toBeTrue();
+
+    // With a payment on another account as well: its warning first, then the queue's.
+    $other = app(AddBankAccount::class)->handle('Bhutan National Bank');
+    $elsewhere = FeePayments::record([[$pema->student_id, 1_000]], account: $other->id, ref: '77290415');
+    $both = DuplicateReference::lookup($bank, PaymentMethod::Mbob, '77290415');
+    expect(array_column(drWarnings($both), 0))->toBe(['other_account'])
+        ->and($both->warningMessages())->toBe([$both->warnings[0]->message(), $queued])
+        ->and($elsewhere->receipt_no)->toBe($both->warnings[0]->document->receipt_no);
 });

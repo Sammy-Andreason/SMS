@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\People\Livewire\Staff;
 
 use App\Modules\People\Actions\SaveStaff;
+use App\Modules\People\EmploymentType;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Platform\Authorization\Models\SchoolRole;
@@ -20,8 +21,12 @@ use Livewire\Component;
 
 /**
  * `/staff/create` and `/staff/{staff}/edit`: a staff member's name, number, contacts and roles (SaveStaff; the
- * last-admin rule shows under roles; removing your own admin role asks first, O19). Whatever the contacts match
- * elsewhere, this screen answers the same way: it never says whether the person already has a login.
+ * last-admin rule shows under roles; removing your own admin role asks first, O19), and their profile (P2): the
+ * employment type (optional, T6), the contract and probation end dates and the qualifications. Whatever the contacts
+ * match elsewhere, this screen answers the same way: it never says whether the person already has a login.
+ *
+ * The CID is shown and sent only for people.staff.private holders (T5): for anyone else it is never component state
+ * and never sent, so their save leaves it as it is.
  */
 #[Layout('ui::layouts.school')]
 class Form extends Component
@@ -39,8 +44,26 @@ class Form extends Component
 
     public string $phone = '';
 
+    /** Filled and sent only for people.staff.private holders. */
+    public string $cid = '';
+
+    public string $employmentType = '';
+
+    public string $contractEndsOn = '';
+
+    public string $probationEndsOn = '';
+
+    public string $qualifications = '';
+
     /** @var list<string> the ids of the school's roles held (checked by the Action), so a custom role survives a save */
     public array $roles = [];
+
+    /**
+     * Whether the CID was read into the form at mount (people.staff.private then). Only then is it shown and sent, and
+     * only while the permission still holds: a form opened without it never clears the stored CID (phase review M9).
+     */
+    #[Locked]
+    public bool $cidLoaded = false;
 
     /** The "you are removing your own admin role" question is open (owner decision O19). Set only by save(). */
     #[Locked]
@@ -49,6 +72,7 @@ class Form extends Component
     public function mount(?Staff $staff = null): void
     {
         $this->requirePermission('people.staff.manage');
+        $this->cidLoaded = $this->may('people.staff.private');
 
         if ($staff?->exists) {
             $this->recordId = $staff->id;
@@ -56,6 +80,11 @@ class Form extends Component
             $this->staffNo = $staff->staff_no ?? '';
             $this->email = $staff->email ?? '';
             $this->phone = $staff->phone ?? '';
+            $this->cid = $this->cidLoaded ? ($staff->cid ?? '') : '';
+            $this->employmentType = $staff->employment_type->value ?? '';
+            $this->contractEndsOn = $staff->contract_ends_on?->toDateString() ?? '';
+            $this->probationEndsOn = $staff->probation_ends_on?->toDateString() ?? '';
+            $this->qualifications = $staff->qualifications ?? '';
             // Read fresh, by id: a custom role the form sends back is kept by the save.
             /** @var list<string> $held */
             $held = $staff->roles()->pluck('role_id')->all();
@@ -93,18 +122,33 @@ class Form extends Component
         $this->confirmingOwnRole = false;
     }
 
+    /** Whether the CID field is the form's to show and send now: loaded at mount, and the permission still held. */
+    private function sendsCid(): bool
+    {
+        return $this->cidLoaded && $this->may('people.staff.private');
+    }
+
     private function persist(): void
     {
         $staff = $this->recordId === null ? null : Staff::query()->whereKey($this->recordId)->firstOrFail();
         $leaving = $this->removesOwnAdminRole();
 
-        $saved = $this->handleFieldErrors(fn (): Staff => app(SaveStaff::class)->handle([
+        $data = [
             'name' => $this->name,
             'staff_no' => $this->staffNo,
             'email' => $this->email,
             'phone' => $this->phone,
+            'employment_type' => $this->employmentType,
+            'contract_ends_on' => $this->contractEndsOn,
+            'probation_ends_on' => $this->probationEndsOn,
+            'qualifications' => $this->qualifications,
             'roles' => $this->roles,
-        ], $staff));
+        ];
+        if ($this->sendsCid()) {
+            $data['cid'] = $this->cid;
+        }
+
+        $saved = $this->handleFieldErrors(fn (): Staff => app(SaveStaff::class)->handle($data, $staff));
 
         if ($saved === null) {
             return;
@@ -139,6 +183,8 @@ class Form extends Component
         return view('people::livewire.staff-form', [
             'title' => $title,
             'roleOptions' => $roles,
+            'employmentTypes' => EmploymentType::options(),
+            'showCid' => $this->sendsCid(),
             'backUrl' => route('people.staff', ['school' => app(CurrentSchool::class)->require()]),
         ])->title($title);
     }

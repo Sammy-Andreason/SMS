@@ -33,8 +33,10 @@ use Carbon\CarbonImmutable;
  * (Queries\LeaverCharges::reissuable(): `leaving_from` set, review I3) is reversed, whole (ReverseAdjustment: the P4
  * mirrored under `reversed`), today. Then each such charge is put as a return makes it (LeaverSettlement::reissue(),
  * through CancelCharge::rework()): when the settlement began before $back, the months away (from its first month to
- * the month before $back) are cancelled again by amount, marked as months away (`leaving_to`), so they are never owed
- * again (ruling I4: the review's, made for the owner: no overbilling by default), and each concession is written again
+ * the month before $back) are cancelled again by amount, marked as months away (`leaving_to`), so they are not owed
+ * again (ruling I4: the review's, made for the owner: no overbilling by default) within what the settlement's marks
+ * took (seed 252, ruling M1: when money paid then was voided or released since, part of them stays owed, and the Away
+ * list offers it to Settle the months away), and each concession is written again
  * as it was issued on the charge, by share of what is kept (D13, review M9). That cancellation of the months away
  * needs no request of its own: it is part of the cancellation the principal approved (when one was asked), never more
  * than it and releasing nothing paid, so design 6.3's "part paid or past its issue month" is the approved request's,
@@ -101,8 +103,8 @@ final readonly class ReissueCancelledMonths
             foreach (FeeCharge::query()->whereIn('id', $marks->pluck('fee_charge_id'))->with('head')->orderBy('covers_from')->orderBy('id')->get() as $charge) {
                 $first = $marks->where('fee_charge_id', $charge->id)->map(fn (FeeChargeAdjustment $mark): CarbonImmutable => CalendarDay::of($mark->leaving_from ?? $back))->min();
                 $awayFrom = $first instanceof CarbonImmutable && $first->lessThan($back) ? $first : null;
-                $steps = LeaverSettlement::reissue(ChargeFactsReader::facts($charge), ChargeFactsReader::issuedConcessions($charge), $awayFrom, $back);
                 $reversed = Money::sum($marks->where('fee_charge_id', $charge->id)->map(fn (FeeChargeAdjustment $mark): Money => $mark->amount)->values()->all());
+                $steps = LeaverSettlement::reissue(ChargeFactsReader::facts($charge), ChargeFactsReader::issuedConcessions($charge), $awayFrom, $back, $reversed);
                 $this->cancel->rework($charge, $steps, $reason, $userId, $awayFrom === null ? null : [$awayFrom, $back->subMonth()], $reversed);
                 $away += $awayFrom === null ? 0 : 1;
             }

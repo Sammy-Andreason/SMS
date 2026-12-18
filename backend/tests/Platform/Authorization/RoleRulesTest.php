@@ -64,7 +64,7 @@ it('locks school.roles.manage, people.staff.view and people.staff.manage on the 
 
     // Elsewhere they are ordinary ticks (staff ones) or not offered (roles), never added.
     expect($rules->normalise(rrBuiltIn(Role::Principal), []))->not->toContain(...$keeps)
-        ->and($rules->normalise(rrCustom(), []))->toBe(['platform.files.download', 'platform.inbox.view', 'school.calendar.view']);
+        ->and($rules->normalise(rrCustom(), []))->toBe(['leave.request.create', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'staff.attendance.check_in']);
 });
 
 it('offers school.roles.manage on the school admin role and on no other', function (): void {
@@ -77,14 +77,15 @@ it('offers school.roles.manage on the school admin role and on no other', functi
         expect($rules->normalise(rrBuiltIn($role), ['school.roles.manage']))->not->toContain('school.roles.manage');
     }
     expect(rrOffered(rrCustom()))->not->toContain('school.roles.manage')
-        ->and($rules->normalise(rrCustom(), ['school.roles.manage', 'people.staff.manage']))->toBe(['people.staff.manage', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view']);
+        ->and($rules->normalise(rrCustom(), ['school.roles.manage', 'people.staff.manage']))->toBe(['leave.request.create', 'people.staff.manage', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'staff.attendance.check_in']);
 });
 
 it('never offers app.children.view, app.student.self, approvals.view, fees.reminder.schedule or platform.files.download', function (): void {
-    // Every staff role's three (never ticks) and the family apps' permissions (S50) are never offered either.
+    // Every staff role's five (never ticks) and the family apps' permissions (S50) are never offered either.
     $never = [
-        'app.children.view', 'app.student.self', 'approvals.view', 'fees.reminder.schedule', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view',
+        'app.children.view', 'app.student.self', 'approvals.view', 'fees.reminder.schedule', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'leave.request.create', 'staff.attendance.check_in',
         'child_leave.request', 'attendance.reports.view_child', 'attendance.reports.view_self', 'discipline.note.view_child', 'discipline.note.view_self',
+        'fees.child.view', 'fees.claim.create',
     ];
     $rules = app(RoleRules::class);
 
@@ -96,7 +97,7 @@ it('never offers app.children.view, app.student.self, approvals.view, fees.remin
     }
 
     // Every staff role holds the file download, ticked or not.
-    expect($rules->normalise(rrCustom(), []))->toBe(['platform.files.download', 'platform.inbox.view', 'school.calendar.view']);
+    expect($rules->normalise(rrCustom(), []))->toBe(['leave.request.create', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'staff.attendance.check_in']);
 
     // fees.reminder.schedule follows fees.reminder.manage or settings.money.manage.
     expect($rules->normalise(rrCustom(), ['fees.reminder.manage']))->toContain('fees.reminder.schedule')
@@ -121,8 +122,8 @@ it('grants approvals.view exactly when the role can decide an approval queue', f
         }
     }
     // Payables has two: the principal's and, above the principal's limit, the director's (pilot plan B1.3); Fees has
-    // four, the deposit releases the fourth (pilot plan B2.4b).
-    expect($queuePermissions)->toHaveCount(8);
+    // four, the deposit releases the fourth (pilot plan B2.4b); the leave requests are the ninth (Stage 2 part 2 L5).
+    expect($queuePermissions)->toHaveCount(9);
 
     foreach ($queuePermissions as $permission) {
         // The tick that holds it: a Fees approve permission is ticked as the set (its first key).

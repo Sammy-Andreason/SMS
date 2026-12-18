@@ -75,15 +75,16 @@ function lsSettle(string $leftOn, array $charges): array
 }
 
 /**
- * The re-issue as [kind, id, amount] rows.
+ * The re-issue as [kind, id, amount] rows, the settlement's marks having taken $reversed of the charge (ngultrum; by
+ * default its whole gross, which no settlement takes more of).
  *
  * @param  array<array-key, int>  $issued  ngultrum by concession id
  * @return list<array{string, string|null, string}>
  */
-function lsReissue(ChargeFacts $charge, array $issued = [], ?string $awayFrom = null, string $back = '2026-07-01'): array
+function lsReissue(ChargeFacts $charge, array $issued = [], ?string $awayFrom = null, string $back = '2026-07-01', ?int $reversed = null): array
 {
     return array_map(fn (CancellationStep $step): array => [$step->kind->value, $step->id, $step->amount->format()],
-        LeaverSettlement::reissue($charge, array_map(fn (int $ngultrum): Money => Money::ngultrum($ngultrum), $issued), $awayFrom === null ? null : CarbonImmutable::parse($awayFrom), CarbonImmutable::parse($back)));
+        LeaverSettlement::reissue($charge, array_map(fn (int $ngultrum): Money => Money::ngultrum($ngultrum), $issued), $awayFrom === null ? null : CarbonImmutable::parse($awayFrom), CarbonImmutable::parse($back), $reversed === null ? $charge->amount : Money::ngultrum($reversed)));
 }
 
 it('keeps the leaving month and the paid months', function (): void {
@@ -205,6 +206,18 @@ it('cancels the months away again only as far as a cancellation of unknown month
         ->and(lsReissue(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 30_000)], allocations: [lsPaid(35_000)]), [], '2026-05-01'))->toBe([['cancel', null, 'Nu. 19,000.00']])
         // Nu. 14,000 by hand leaves them whole (review I3).
         ->and(lsReissue(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 14_000)]), [], '2026-05-01'))->toBe([['cancel', null, 'Nu. 28,000.00']]);
+});
+
+it('cancels the months away again no further than the settlement took, when what was paid then is paid no more (money property seed 252)', function (): void {
+    // The settlement took Nu. 19,000 (what was owed then: Nu. 35,000 paid); the payment was voided before the return.
+    // Nothing paid now, so the months away would price at Nu. 26,000; the re-issue reversed only Nu. 19,000, and
+    // cancels no more than that (the principal approved no more).
+    expect(lsReissue(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 30_000)]), [], '2026-05-01', reversed: 19_000))->toBe([['cancel', null, 'Nu. 19,000.00']])
+        // The concession is written again on the larger part kept: Nu. 84,000 - 30,000 - 19,000 = Nu. 35,000 of it.
+        ->and(lsReissue(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 30_000), lsTaken(AdjustmentKind::Concession, 2_000, 'a-c', 'c-1')]), ['c-1' => 8_400], '2026-05-01', reversed: 19_000))
+        ->toBe([['reverse_concession', 'a-c', 'Nu. 2,000.00'], ['cancel', null, 'Nu. 19,000.00'], ['concede', 'c-1', 'Nu. 3,500.00']])
+        // A settlement that took more than the months away is not reached: they are cancelled at their share.
+        ->and(lsReissue(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 30_000)]), [], '2026-05-01', reversed: 26_001))->toBe([['cancel', null, 'Nu. 26,000.00']]);
 });
 
 /**

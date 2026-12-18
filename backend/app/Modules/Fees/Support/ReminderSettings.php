@@ -26,6 +26,16 @@ final readonly class ReminderSettings
 
     public const string OPENING_ARREARS = 'fees.opening_arrears_reminders';
 
+    /** How reminders go (Stage 2 part 3, P24): CHANNEL_APP (inbox, push and email; the default) or CHANNEL_SMS. */
+    public const string CHANNEL = 'fees.reminders.channel';
+
+    public const string CHANNEL_APP = 'app';
+
+    public const string CHANNEL_SMS = 'sms';
+
+    /** @var list<string> the channels a school may choose, in the screen's order */
+    public const array CHANNELS = [self::CHANNEL_APP, self::CHANNEL_SMS];
+
     /** The most reminder days a school may list (the setting's rule, and SaveReminderSettings'). */
     public const int MAX_DAYS = 10;
 
@@ -54,9 +64,7 @@ final readonly class ReminderSettings
     /** @return list<int> the steps' days after the oldest overdue due day */
     public function days(): array
     {
-        $stored = $this->settings->get(self::DAYS);
-
-        return self::parseDays(is_array($stored) ? array_values(array_filter($stored, is_string(...))) : [])
+        return self::parseDays($this->settings->list(self::DAYS))
             ?? throw new LogicException('The stored reminder days are not ascending whole days above nothing.');
     }
 
@@ -74,12 +82,25 @@ final readonly class ReminderSettings
     /** The hour of sendAt(), 0 to 23. */
     public function sendHour(): int
     {
-        return (int) substr($this->sendAt(), 0, 2);
+        // `HH:00` (SEND_AT_PATTERN) read as an int stops at the colon.
+        return (int) $this->sendAt();
     }
 
     public function template(): string
     {
         return $this->settings->string(self::TEMPLATE);
+    }
+
+    /** `app` or `sms` (CHANNELS). */
+    public function channel(): string
+    {
+        return $this->settings->string(self::CHANNEL);
+    }
+
+    /** Whether reminders go by the app (inbox, push and email) rather than by SMS. */
+    public function byApp(): bool
+    {
+        return $this->channel() === self::CHANNEL_APP;
     }
 
     public function openingArrears(): bool
@@ -98,7 +119,8 @@ final readonly class ReminderSettings
     {
         $parsed = [];
         foreach ($days as $day) {
-            if (preg_match('/^[1-9]\d{0,2}$/', $day) !== 1 || ($parsed !== [] && (int) $day <= $parsed[array_key_last($parsed)])) {
+            // The (int) in the comparison is for the type alone: PHP compares a numeric string with an int as numbers.
+            if (preg_match('/^[1-9]\d{0,2}$/', $day) !== 1 || ($parsed !== [] && (int) $day <= $parsed[array_key_last($parsed)])) { // @pest-mutate-ignore: RemoveIntegerCast
                 return null;
             }
             $parsed[] = (int) $day;

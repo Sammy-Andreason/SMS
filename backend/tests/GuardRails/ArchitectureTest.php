@@ -738,6 +738,33 @@ it('lets only the Ledger module reference Journal and JournalLine', function ():
     ]);
 });
 
+it('lets only LeaveLedgerWriter write the leave ledger', function (): void {
+    expect(ArchitectureRules::leaveLedgerWriters(appFiles()))->toBe([]);
+
+    $line = 'use App\Modules\Leave\Models\LeaveLedgerLine;';
+    $caught = ArchitectureRules::leaveLedgerWriters([
+        SourceFile::snippet('app/Modules/Leave/Actions/A.php', 'namespace App\Modules\Leave\Actions; '.$line.' class A { function f() { return LeaveLedgerLine::create([]); } }'),
+        SourceFile::snippet('app/Modules/Leave/Actions/B.php', 'namespace App\Modules\Leave\Actions; '.$line.' class B { function f() { $l = new LeaveLedgerLine; $l->save(); } }'),
+        SourceFile::snippet('app/Modules/Leave/Queries/C.php', 'namespace App\Modules\Leave\Queries; '.$line.' class C { function f() { LeaveLedgerLine::query()->insertOrIgnore([]); } }'),
+        SourceFile::snippet('app/Modules/Leave/Queries/D.php', 'namespace App\Modules\Leave\Queries; use Illuminate\Support\Facades\DB; class D { function f() { DB::table("leave_ledger")->insert([]); } }'),
+        SourceFile::snippet('app/Platform/Reporting/E.php', 'namespace App\Platform\Reporting; class E { const Q = "insert into leave_ledger (id) values (?)"; }'),
+        SourceFile::snippet('app/Modules/Leave/Support/F.php', 'namespace App\Modules\Leave\Support; class F { function f() { \App\Modules\Leave\Models\LeaveLedgerLine::forceCreate([]); } }'),
+        // Reading is not writing; the writer and a migration may write and name it.
+        SourceFile::snippet('app/Modules/Leave/Queries/Ok.php', 'namespace App\Modules\Leave\Queries; '.$line.' use Illuminate\Support\Facades\DB; class Ok { function f() { DB::table("leave_ledger")->sum("days"); return LeaveLedgerLine::query()->where("kind", "grant")->sum("days"); } }'),
+        SourceFile::snippet(ArchitectureRules::LEAVE_LEDGER_WRITER, 'namespace App\Modules\Leave\Ledger; '.$line.' class LeaveLedgerWriter { function f() { return LeaveLedgerLine::query()->create([]); } }'),
+        SourceFile::snippet('app/Modules/Leave/Database/Migrations/2027_01_12_000014_x.php', 'return new class { const Q = "insert into leave_ledger (id) values (1)"; };'),
+    ]);
+
+    expect($caught)->toBe([
+        'app/Modules/Leave/Actions/A.php:1 writes with LeaveLedgerLine::create(); only LeaveLedgerWriter writes the leave ledger',
+        'app/Modules/Leave/Actions/B.php:1 makes a new LeaveLedgerLine; only LeaveLedgerWriter writes the leave ledger',
+        'app/Modules/Leave/Queries/C.php:1 writes the leave ledger with ->insertOrIgnore(); only LeaveLedgerWriter writes it',
+        'app/Modules/Leave/Queries/D.php:1 writes the leave ledger with ->insert(); only LeaveLedgerWriter writes it',
+        'app/Platform/Reporting/E.php inserts into leave_ledger by name; only LeaveLedgerWriter writes the leave ledger',
+        'app/Modules/Leave/Support/F.php:1 writes with LeaveLedgerLine::forceCreate(); only LeaveLedgerWriter writes the leave ledger',
+    ]);
+});
+
 it('resets a module\'s setup only from a console command', function (): void {
     expect(ArchitectureRules::resetCallers(appFiles()))->toBe([]);
 

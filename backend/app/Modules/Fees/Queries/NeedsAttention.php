@@ -31,14 +31,15 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  *   those with a charge covering a month after the leaving month walked (simplify #1);
  * - readmitted(): fee enrolments of an active enrolment with a settlement's cancellation in force reaching the month
  *   it came back (LeaverCharges::returnMonth(), reissuable()), each with that month and, when the settlement began
- *   before it, the first month away (they stay cancelled, ReissueCancelledMonths);
+ *   before it, the first month away (cancelled again within what the settlement took, ReissueCancelledMonths);
  * - classCorrections(): charges priced from a schedule line for a class other than the enrolment's now (after
  *   ChangeClass, O9; FeeCharge::pricedForAnotherClass), not all cancelled, with no request waiting, not dealt with for
  *   that class (accepted or corrected: FeeClassAcceptance; a correction whose request was rejected is not);
  * - defaultPlans(): enrolments of the current year, active, still on the defaults (no fee enrolment yet, or one no
  *   one has confirmed: confirmed_by_user_id null);
- * - away(): fee enrolments (active, or left again: C12 review M4) re-admitted before being settled (C11 M6: no
- *   leaving day left, no settlement's mark), whose months away (LeaverCharges::aways(), every gap) are still charged and unpaid in part at least
+ * - away(): fee enrolments (active, or left again: C12 review M4) with a gap in their placements (C11 M6: re-admitted
+ *   before being settled, or settled and re-issued with part of the months away still owed, seed 252 ruling M1; a
+ *   settlement's mark is not looked for), whose months away (LeaverCharges::aways(), every gap) are still charged and unpaid in part at least
  *   (LeaverSettlement::away()), with the day they left, the first month away and the month they came back (Settle
  *   the months away, SettleAwayMonths);
  * - advance(): students holding advance (refunds asked for not counted, C10b) with a charge issued by today still
@@ -133,8 +134,9 @@ final class NeedsAttention
     }
 
     /**
-     * The fee enrolments of students re-admitted before being settled with months away to cancel; with $studentIds,
-     * only theirs.
+     * The fee enrolments of students with a gap in their placements and months away still to cancel (picked by the gap,
+     * not by the absence of a settlement's mark: a re-issue that left part of the months away owed lists them too, seed
+     * 252); with $studentIds, only theirs.
      *
      * @param  list<string>|null  $studentIds
      * @return array<string, list<array{left: CarbonImmutable, from: CarbonImmutable, back: CarbonImmutable}>> fee enrolment id => each gap with months to settle

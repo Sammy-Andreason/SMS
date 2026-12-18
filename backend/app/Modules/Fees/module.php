@@ -7,6 +7,7 @@ use App\Modules\Fees\Approvals\ConcessionsQueue;
 use App\Modules\Fees\Approvals\DepositReleasesQueue;
 use App\Modules\Fees\Approvals\RefundsQueue;
 use App\Modules\Fees\FeePlan;
+use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\FeesServiceProvider;
 use App\Modules\Fees\Reports\CollectionsByPeriod;
 use App\Modules\Fees\Reports\ConcessionsRefundsWriteOffs;
@@ -20,6 +21,7 @@ use App\Modules\Fees\Reports\ReceiptRegister;
 use App\Modules\Fees\Reports\SecurityDepositsHeld;
 use App\Modules\Fees\Reports\VoidedReceipts;
 use App\Modules\Fees\Support\AttentionHomeCard;
+use App\Modules\Fees\Support\ClaimsHomeCard;
 use App\Modules\Fees\Support\DefaultPlanGuard;
 use App\Modules\Fees\Support\FeesReady;
 use App\Modules\Fees\Support\FeesSourceLink;
@@ -60,12 +62,17 @@ return [
         'fees.report.view' => 'permission.fees.report.view',
         'fees.deposit.record' => 'permission.fees.deposit.record',
         'fees.deposit.approve' => 'permission.fees.deposit.approve',
+        // The parent app's fees and payment proof, and the accountant's queue of that proof (Stage 2 part 3).
+        FeesPermission::CHILD_VIEW => 'permission.'.FeesPermission::CHILD_VIEW,
+        FeesPermission::CLAIM_CREATE => 'permission.'.FeesPermission::CLAIM_CREATE,
+        FeesPermission::CLAIM_VERIFY => 'permission.'.FeesPermission::CLAIM_VERIFY,
     ],
     'roleGrants' => [
         'accountant' => [
             'fees.setup.manage', 'fees.enrolment.manage', 'fees.status.view', 'fees.payment.record', 'fees.charge.adjust',
             'fees.concession.manage', 'fees.refund.request', 'fees.writeoff.request', 'fees.reminder.manage', 'fees.reminder.schedule', 'fees.report.view',
             'fees.deposit.record',
+            FeesPermission::CLAIM_VERIFY,
         ],
         'principal' => [
             'fees.status.view', 'fees.payment.void', 'fees.concession.approve', 'fees.refund.approve', 'fees.writeoff.approve',
@@ -74,7 +81,10 @@ return [
         // The reminder schedule is the money settings' too (design 6.1): fees.reminder.schedule opens its screen.
         'school_admin' => [...$view, 'fees.reminder.schedule'],
         'support' => $view,
-        // Facilitator, librarian, parent and student: nothing (D33: a class facilitator does not see who has paid).
+        // A parent sees their own children's fees and sends payment proof in the app (Stage 2 part 3); both are kept
+        // off the staff Roles screen (PermissionRegistry::NOT_OFFERED, P40).
+        'parent' => [FeesPermission::CHILD_VIEW, FeesPermission::CLAIM_CREATE],
+        // Facilitator, librarian and student: nothing (D33: a class facilitator does not see who has paid).
     ],
     'nav' => [
         // The Fees group: the start page (switch.startRoute, so it shows while fees are off too), current on every
@@ -89,6 +99,8 @@ return [
         // Fee status, school to student (design 7.1, C12).
         ['group' => 'fees', 'route' => 'fees.status', 'labelKey' => 'fees.nav.status', 'icon' => 'list', 'permission' => 'fees.status.view'],
         ['group' => 'fees', 'route' => 'fees.payments', 'labelKey' => 'fees.nav.payments', 'icon' => 'list', 'permission' => 'fees.status.view', 'active' => ['fees.payments', 'fees.payments.receipt']],
+        // Parents' payment proof from the app, to confirm or reject (Stage 2 part 3, F6).
+        ['group' => 'fees', 'route' => 'fees.claims', 'labelKey' => 'fees.nav.claims', 'icon' => 'list', 'permission' => FeesPermission::CLAIM_VERIFY],
         // Refunds of advance and write-off requests, with their status (design 7.1, C10b).
         ['group' => 'fees', 'route' => 'fees.refunds', 'labelKey' => 'fees.nav.refunds', 'icon' => 'list', 'permission' => 'fees.refund.request', 'active' => ['fees.refunds', 'fees.refunds.*']],
         // The Needs attention worklist (design 7.1, C11).
@@ -139,12 +151,22 @@ return [
         // A whole hour (review I1): the run is queued hourly.
         'fees.reminders.send_at' => ['type' => 'string', 'default' => '10:00', 'rules' => ['regex:'.ReminderSettings::SEND_AT_PATTERN], 'permission' => $reminders],
         'fees.reminders.template' => ['type' => 'string', 'default' => ReminderText::DEFAULT, 'rules' => ['required', 'max:'.ReminderSettings::MAX_TEMPLATE], 'permission' => $reminders],
+        // How overdue reminders go (Stage 2 part 3, P24): `app` (inbox, push and email, the default) or `sms`.
+        'fees.reminders.channel' => ['type' => 'string', 'default' => 'app', 'rules' => ['in:app,sms'], 'permission' => $reminders],
+        // The bank accounts a parent's mBoB and MPay payment proof is posted to when confirmed, set by the accountant
+        // on the claims queue (P21); null until set.
+        'fees.claims.mbob_account' => ['type' => 'string', 'default' => null, 'nullable' => true, 'rules' => ['nullable', 'uuid'], 'permission' => FeesPermission::SETUP],
+        'fees.claims.mpay_account' => ['type' => 'string', 'default' => null, 'nullable' => true, 'rules' => ['nullable', 'uuid'], 'permission' => FeesPermission::SETUP],
     ],
     // The default plan is never one a running year's calendar cannot bill (F1.2 review F1).
     'settingGuards' => [DefaultPlanGuard::class],
-    // The overdue reminder (design 9.2): by SMS for now; push joins in Stage 2 as another channel.
+    // The overdue reminder (design 9.2) by SMS, and (Stage 2 part 3, P24) by the app, as fees.reminders.channel says.
+    // To the guardians: a parent's payment proof confirmed or not matched.
     'notifications' => [
         'fees.overdue_reminder' => ['channels' => ['sms']],
+        'fees.overdue_reminder_app' => ['channels' => ['inbox', 'push', 'email']],
+        'fees.claim_confirmed' => ['channels' => ['inbox', 'push', 'email']],
+        'fees.claim_rejected' => ['channels' => ['inbox', 'push', 'email']],
     ],
     'switch' => [
         'requires' => ['ledger'],
@@ -163,8 +185,8 @@ return [
     'settingsLinks' => [
         ['route' => 'fees.reminders', 'labelKey' => 'fees.reminders.settings_link'],
     ],
-    // The accountant's home: the Needs attention counts (design 6.2, C12).
-    'homeCards' => [AttentionHomeCard::class],
+    // The accountant's home: the Needs attention counts (design 6.2, C12), and the payment proof waiting (F6).
+    'homeCards' => [AttentionHomeCard::class, ClaimsHomeCard::class],
     // The journals screen's link from a fee journal to its receipt or the student's fees (plan M1).
     'sourceLinks' => [FeesSourceLink::class],
     // Banking's Reconcile screen offers Record payment on a money-in bank line, filled from it (plan M4, F3b).

@@ -1445,6 +1445,66 @@ final class ArchitectureRules
     /** The public website's controllers, which read only through PublicSite (website plan, Global Constraints). */
     public const string PUBLIC_SITE_HTTP = 'App\\Modules\\Website\\Http\\Public';
 
+    /** The one file that may write a leave ledger line (Stage 2 part 2 L2). */
+    public const string LEAVE_LEDGER_WRITER = 'app/Modules/Leave/Ledger/LeaveLedgerWriter.php';
+
+    private const string LEAVE_LEDGER_LINE = 'App\\Modules\\Leave\\Models\\LeaveLedgerLine';
+
+    /** Calls that write rows, on the model or a query of it. */
+    private const array LEAVE_LEDGER_WRITES = [
+        'create', 'forceCreate', 'createQuietly', 'forceCreateQuietly', 'createOrFirst', 'firstOrCreate', 'updateOrCreate',
+        'insert', 'insertOrIgnore', 'insertGetId', 'insertUsing', 'insertOrIgnoreUsing', 'upsert', 'make', 'fill', 'save',
+    ];
+
+    /**
+     * Only LeaveLedgerWriter writes a leave ledger line (plan L2: a balance is the sum of its lines, and every line is
+     * written under the staff row lock). Anywhere else under app/ is reported: `new LeaveLedgerLine`, a write called
+     * on the model (`LeaveLedgerLine::create`, `::insert`, ...) or on a query of it (`LeaveLedgerLine::query()->insert`),
+     * and an insert into the `leave_ledger` table by name (`DB::table('leave_ledger')->insert`, `insert into
+     * leave_ledger`). A migration may name the table.
+     *
+     * @param  list<SourceFile>  $files  every file under app/
+     * @return list<string>
+     */
+    public static function leaveLedgerWriters(array $files): array
+    {
+        $problems = [];
+
+        foreach ($files as $file) {
+            if ($file->path === self::LEAVE_LEDGER_WRITER || self::inMigrations($file)) {
+                continue;
+            }
+
+            foreach ($file->constructions(self::LEAVE_LEDGER_LINE, 0) as $new) {
+                $problems[] = "{$file->path}:{$new['line']} makes a new LeaveLedgerLine; only LeaveLedgerWriter writes the leave ledger";
+            }
+
+            foreach ($file->staticCalls() as $call) {
+                if ($call['class'] === self::LEAVE_LEDGER_LINE && in_array($call['method'], self::LEAVE_LEDGER_WRITES, true)) {
+                    $problems[] = "{$file->path}:{$call['line']} writes with LeaveLedgerLine::{$call['method']}(); only LeaveLedgerWriter writes the leave ledger";
+                }
+            }
+
+            $namesTable = array_any($file->strings(), fn (string $text): bool => preg_match('/^leave_ledger$/', $text) === 1);
+            foreach ($file->chainedCalls() as $call) {
+                if (! in_array($call['method'], self::LEAVE_LEDGER_WRITES, true)) {
+                    continue;
+                }
+                if (str_starts_with($call['root'], 'static:'.self::LEAVE_LEDGER_LINE.'::') || ($namesTable && in_array($call['root'], ['static:Illuminate\\Support\\Facades\\DB::table', 'static:DB::table'], true))) {
+                    $problems[] = "{$file->path}:{$call['line']} writes the leave ledger with ->{$call['method']}(); only LeaveLedgerWriter writes it";
+                }
+            }
+
+            foreach ($file->strings() as $text) {
+                if (preg_match('/\binsert\s+into\s+"?leave_ledger\b/i', $text) === 1) {
+                    $problems[] = "{$file->path} inserts into leave_ledger by name; only LeaveLedgerWriter writes the leave ledger";
+                }
+            }
+        }
+
+        return array_values(array_unique($problems));
+    }
+
     /**
      * What a public website controller may not do (website plan W2, "Public reads"): of its own module it uses only
      * Queries\PublicSite, Site\*, its own Http\Public classes, the module's root enums and its Models\ (as types), and

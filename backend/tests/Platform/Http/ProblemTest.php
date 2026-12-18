@@ -100,3 +100,11 @@ it('passes an HttpResponseException\'s own response through untouched', function
         ->assertHeader('X-Probe', 'kept')
         ->assertContent('I am a teapot');
 });
+
+it('words the detail by another key when given one, under the same code', function (): void {
+    $plain = json_decode((string) (new Problem(409, ProblemCodes::FEES_DUPLICATE_JOURNAL_NUMBER, replace: ['date' => '9 Nov 2026']))->toResponse()->getContent(), true);
+    $own = json_decode((string) (new Problem(409, ProblemCodes::FEES_DUPLICATE_JOURNAL_NUMBER, extra: ['first_used_on' => '2026-11-09'], replace: ['date' => '9 Nov 2026'], detailKey: 'fees.duplicate_journal_number_own'))->toResponse()->getContent(), true);
+
+    expect($plain)->toMatchArray(['code' => 'fees.duplicate_journal_number', 'detail' => __('fees.duplicate_journal_number', ['date' => '9 Nov 2026'])])
+        ->and($own)->toMatchArray(['code' => 'fees.duplicate_journal_number', 'detail' => __('fees.duplicate_journal_number_own'), 'first_used_on' => '2026-11-09']);
+});

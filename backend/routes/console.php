@@ -4,9 +4,11 @@ use App\Modules\Banking\Jobs\MatchBankLinesJob;
 use App\Modules\Fees\Jobs\ExpireOpeningImports;
 use App\Modules\Fees\Jobs\GenerateDuesJob;
 use App\Modules\Fees\Jobs\SendFeeRemindersJob;
+use App\Modules\Leave\Jobs\OpenLeaveYears;
 use App\Modules\Ledger\Jobs\EnsureNextFiscalYear;
 use App\Modules\Ledger\Jobs\VerifyLedgerJob;
 use App\Modules\People\Console\ExpireStudentImportsCommand;
+use App\Modules\People\Jobs\RemindStaffEndDates;
 use App\Platform\Http\Idempotency\PruneIdempotencyKeys;
 use App\Platform\Identity\Jobs\PruneLoginCodes;
 use App\Platform\Notifications\Console\RebuildSmsUsageCommand;
@@ -25,6 +27,16 @@ Schedule::call(fn (): int => ForEachSchool::dispatch(PruneIdempotencyKeys::class
 Schedule::call(fn (): int => ForEachSchool::dispatch(PruneInbox::class))->daily()->name(PruneInbox::SCHEDULE);
 // people:expire-imports: one ExpireStudentImports job per active school.
 Schedule::command(ExpireStudentImportsCommand::class, ['--all-schools'])->daily();
+// One RemindStaffEndDates per active school (People is core, always on): the principals reminded of each contract and
+// probation end within 30 days, once per staff member, kind and date (P5). Every hour, queued where it is 07:00 or later
+// in the school's own time zone (rulings T86, T93), so the principals read it in their morning and a missed hour, or an
+// end date set to today after the morning's run, is caught later the same day. Unlike the fee jobs it keeps no "run
+// today" mark: each later run finds its reminders already written and tells nobody.
+Schedule::call(fn (): int => ForEachSchool::dispatch(RemindStaffEndDates::class, when: RemindStaffEndDates::isDue(...)))->hourly()->name(RemindStaffEndDates::SCHEDULE);
+// One OpenLeaveYears per active school (Leave is always on): at 00:30 UTC (06:30 in Bhutan, so the school's own date has
+// already turned), the current leave year opened for joiners, types added since and each new year, in schools that
+// have pressed Grant now once (plan L2, T21, ruling T121). Each run after the day's first opens nothing.
+Schedule::call(fn (): int => ForEachSchool::dispatch(OpenLeaveYears::class))->dailyAt('00:30')->name(OpenLeaveYears::SCHEDULE);
 // One ExpireOpeningImports per active school (fees on or not: an import may wait while fees are off): opening balances
 // imports not committed within 7 days, their rows and upload purged (C15 review I2).
 Schedule::call(fn (): int => ForEachSchool::dispatch(ExpireOpeningImports::class))->daily()->name(ExpireOpeningImports::SCHEDULE);

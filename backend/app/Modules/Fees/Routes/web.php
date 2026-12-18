@@ -6,6 +6,7 @@ use App\Modules\Fees\Http\PrintDepositReceipt;
 use App\Modules\Fees\Http\PrintReceipt;
 use App\Modules\Fees\Livewire\Approvals;
 use App\Modules\Fees\Livewire\Calendar;
+use App\Modules\Fees\Livewire\Claims;
 use App\Modules\Fees\Livewire\Concessions;
 use App\Modules\Fees\Livewire\ConcessionTypes;
 use App\Modules\Fees\Livewire\FeeHeads;
@@ -145,4 +146,10 @@ Route::prefix('fees')->name('fees.')->middleware(['can:fees.reminder.manage', 'm
 // the principal's, the school admin's and support's (fees.report.view), never a facilitator's (D33).
 Route::prefix('fees')->name('fees.')->middleware(['can:fees.report.view', 'module:fees'])->group(function (): void {
     Route::livewire('/reports', Reports::class)->name('reports');
+});
+
+// The payment proof queue (Stage 2 part 3, F6): parents' mBoB and MPay payment proof, confirmed (with
+// fees.payment.record, checked by the screen and RecordPayment) or rejected by accounts (fees.claim.verify).
+Route::prefix('fees')->name('fees.')->middleware(['can:fees.claim.verify', 'module:fees'])->group(function (): void {
+    Route::livewire('/claims', Claims\Index::class)->name('claims');
 });

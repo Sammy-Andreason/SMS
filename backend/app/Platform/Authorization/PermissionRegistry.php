@@ -72,24 +72,27 @@ final class PermissionRegistry
 
     /**
      * Held by every staff role, never a tick. school.calendar.view is School's, named as a string as NOT_OFFERED names
-     * People's: the apps show the school calendar to every member of staff, a custom role's too (ruling S78).
+     * People's: the apps show the school calendar to every member of staff, a custom role's too (ruling S78). Checking
+     * in and asking for leave are Leave's, likewise: a cook whose only role is a custom one does both (part 2 T37).
      */
-    public const array EVERY_STAFF_ROLE = [self::FILES_DOWNLOAD, self::INBOX_VIEW, 'school.calendar.view'];
+    public const array EVERY_STAFF_ROLE = [self::FILES_DOWNLOAD, self::INBOX_VIEW, 'school.calendar.view', 'staff.attendance.check_in', 'leave.request.create'];
 
     /**
-     * Never offered on a staff role: the parent and student apps' (People's, Attendance's and Discipline's, S50), named
-     * as strings only, the way PLATFORM_GRANTS names roles. approvals.view is not offered either: RoleRules derives it
-     * from every registered approval queue's permission.
+     * Never offered on a staff role: the parent and student apps' (People's, Attendance's, Discipline's and Fees',
+     * S50, P40), named as strings only, the way PLATFORM_GRANTS names roles. approvals.view is not offered either:
+     * RoleRules derives it from every registered approval queue's permission.
      */
     public const array NOT_OFFERED = [
         'app.children.view', 'app.student.self',
         'child_leave.request', 'attendance.reports.view_child', 'attendance.reports.view_self',
         'discipline.note.view_child', 'discipline.note.view_self',
+        'fees.child.view', 'fees.claim.create',
     ];
 
     /** @var array<string, list<string>> */
     public const array PLATFORM_GRANTS = [
-        'school_admin' => ['platform.support.manage', self::SETTINGS_MODULES, self::SETTINGS_MONEY, self::SETTINGS_SCHOOL, self::FILES_DOWNLOAD, self::INBOX_VIEW, self::ROLES_MANAGE],
+        // approvals.view: the school admin decides leave (Stage 2 part 2 L5, N8).
+        'school_admin' => ['platform.support.manage', self::SETTINGS_MODULES, self::SETTINGS_MONEY, self::SETTINGS_SCHOOL, self::FILES_DOWNLOAD, self::INBOX_VIEW, self::ROLES_MANAGE, self::APPROVALS_VIEW],
         'principal' => [self::SETTINGS_MONEY, self::FILES_DOWNLOAD, self::INBOX_VIEW, self::APPROVALS_VIEW],
         'accountant' => [self::FILES_DOWNLOAD, self::INBOX_VIEW],
         'facilitator' => [self::FILES_DOWNLOAD, self::INBOX_VIEW],

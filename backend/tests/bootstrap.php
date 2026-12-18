@@ -15,8 +15,9 @@ TestDatabaseName::apply(TestDatabaseName::resolve());
 // test, and what PHPUnit and Pest keep of each finished test grows its heap by about 200 MB over the suite, under the
 // guard rails' parsed source (several hundred MB in ArchitectureTest), which outgrew phpunit.xml's 1G at about 3800
 // tests (Stage 2 part 1 fix wave, S271). phpunit.xml's <ini> has already run, so this overrides it. A parallel worker
-// (PARATEST set) keeps the 1G: it runs a share of the tests.
+// (PARATEST set) takes it too (merge of Stage 2 into the pilot plan, ruling R173): a worker is long-lived and runs its
+// share of the files one after another, and with both lines' code the worker that reached ArchitectureTest outgrew 1G.
 $serialLimit = getenv('SMS_SERIAL_MEMORY_LIMIT');
-if (is_string($serialLimit) && $serialLimit !== '' && getenv('PARATEST') === false) {
+if (is_string($serialLimit) && $serialLimit !== '') {
     ini_set('memory_limit', $serialLimit);
 }

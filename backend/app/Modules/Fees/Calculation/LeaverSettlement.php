@@ -29,13 +29,16 @@ use Carbon\CarbonImmutable;
  * the months away (from $awayFrom to the month before $back, when the settlement began before the return) cancelled
  * again by amount, their share of the gross, within what is owed and within what the settlement's rule leaves on
  * the months from the first away (a cancellation of unknown months counts against the later months, as in
- * forCharge()), so never more than the settlement took (review I4: they are never owed again); and each
+ * forCharge()), and within what the settlement's marks reversed took of the charge ($reversed: money paid when it
+ * was settled and voided or released since does not widen it, seed 252), so never more than the settlement took
+ * (review I4: not owed again, as far as that allows; when it does not, ruling M1, part of them stays owed and
+ * NeedsAttention::away() offers it to Settle the months away, priced by away() below); and each
  * concession as it was issued on the charge (review M9: not as the concession is now) written again on the part
  * kept, its share by gross, within what is owed (D13). The concessions in force are reversed first. Nothing when the
  * charge is already as that would make it.
  *
  * away(): a student who left and came back before being settled (C11 M6: re-admitted, so no leaving day is left on
- * the enrolment and no settlement's mark on its charges): the months away (from $awayFrom to the month before $back)
+ * the enrolment), or settled and re-issued with part of the months away still owed (seed 252, ruling M1): the months away (from $awayFrom to the month before $back)
  * cancelled by amount, their share of the gross, less what cancellations whose months are known already took of them
  * (by month, a settlement's or a re-issue's mark, a price correction's), within what is owed (nothing paid moves, D22),
  * marked from the first month away to the last.
@@ -232,9 +235,10 @@ final class LeaverSettlement
 
     /**
      * @param  array<array-key, Money>  $issued  each concession's amount as it was issued on the charge, by concession id
+     * @param  Money  $reversed  what the settlement's marks the re-issue reversed took of the charge
      * @return list<CancellationStep> the concessions to reverse, the months away to cancel, the concessions to write
      */
-    public static function reissue(ChargeFacts $charge, array $issued, ?CarbonImmutable $awayFrom, CarbonImmutable $back): array
+    public static function reissue(ChargeFacts $charge, array $issued, ?CarbonImmutable $awayFrom, CarbonImmutable $back, Money $reversed): array
     {
         if ($charge->coversFrom === null || $charge->coversTo === null) {
             return [];
@@ -245,8 +249,10 @@ final class LeaverSettlement
         $room = CancellationPlan::open($charge)->minus(self::paid($charge));
         // Their share of the gross, but never more than the settlement's own rule leaves on the months from the first
         // away (cancelFrom() by amount): a cancellation whose months are unknown counts against the later months
-        // there, so it does here, and the months away are never cancelled beyond what the settlement took (L3 fix).
-        $cancel = $charge->amount->allocate([$before, $away, count($months) - $before - $away])[1]->min($room)->min(self::cancelFrom($charge, $months, false, $before));
+        // there, so it does here, and the months away are never cancelled beyond what the settlement took (L3 fix). Nor
+        // beyond what its marks did take, $reversed (seed 252): the settlement took only what was owed then, and money
+        // paid then and voided or released since leaves more room now, but the principal approved no more.
+        $cancel = $charge->amount->allocate([$before, $away, count($months) - $before - $away])[1]->min($room)->min(self::cancelFrom($charge, $months, false, $before))->min($reversed);
         $kept = CancellationPlan::uncancelled($charge)->minus($cancel);
 
         $inForce = [];

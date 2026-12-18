@@ -11,13 +11,16 @@ use App\Modules\Fees\Actions\ReissueCancelledMonths;
 use App\Modules\Fees\Actions\RejectAdjustmentRequest;
 use App\Modules\Fees\Actions\RejectRefund;
 use App\Modules\Fees\Actions\ReleaseAllocation;
+use App\Modules\Fees\Actions\ReverseAdjustment;
 use App\Modules\Fees\Actions\SetFeePlan;
 use App\Modules\Fees\Actions\SettleAwayMonths;
 use App\Modules\Fees\Actions\SettleLeaver;
+use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Actions\VoidRefund;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\Calculation\CancellationStep;
 use App\Modules\Fees\Calculation\LeaverCancellation;
+use App\Modules\Fees\Calculation\LeaverSettlement;
 use App\Modules\Fees\CancellationStepKind;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Livewire\NeedsAttention;
@@ -29,7 +32,9 @@ use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeClassAcceptance;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
+use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeeScheduleVersion;
+use App\Modules\Fees\Queries\ChargeFactsReader;
 use App\Modules\Fees\Queries\NeedsAttention as Worklist;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\Support\MonthLabels;
@@ -409,6 +414,109 @@ it('re-issues no more than it reversed when the month at the settlement\'s mark 
         ->and($away->amount->format())->toBe('Nu. 19,000.00')
         ->and($away->amount->compare($reversed))->toBeLessThanOrEqual(0)
         ->and(Outstanding::ofCharge($half)->format())->toBe('Nu. 0.00');
+});
+
+/**
+ * Money property seed 252, through the real Actions: a half-year March to August (Nu. 84,000), Nu. 30,000 cancelled
+ * by hand (no months named), Nu. 35,000 paid, left on 10 April; the settlement takes what is owed, Nu. 19,000 marked
+ * from May, and the principal approves it. Then $between runs (the student away), and she comes back on 6 July.
+ *
+ * @return array{fe: FeeEnrolment, half: FeeCharge, payment: FeePayment, reversed: Money, pema: Enrolment}
+ */
+function naSeed252(Closure $between): array
+{
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
+    app(SetFeePlan::class)->handle($pema, FeePlan::HalfYearly, CarbonImmutable::parse('2026-03-01'));
+    $half = FeeCancellations::chargeFor($pema, '2026-03-01');
+    app(CancelCharge::class)->handle($half, Money::ngultrum(30_000), null, 'Overcharged');
+    $payment = FeePayments::record([[$pema->student_id, 35_000]]);
+    $fe = FeeEnrolment::query()->where('enrolment_id', $pema->id)->sole();
+    $student = Student::query()->findOrFail($pema->student_id);
+    app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-04-10'], $student);
+    app(SettleLeaver::class)->handle($fe, 'Left');
+    foreach (FeeAdjustmentRequest::query()->where('status', 'submitted')->get() as $request) {
+        FeeCancellations::approve($school, $request, $principal, $accountant);
+    }
+    $reversed = FeeChargeAdjustment::query()->where('fee_charge_id', $half->id)->whereNotNull('leaving_from')->sole()->amount;
+    $between($half, $payment, $accountant);
+    app(ReadmitStudent::class)->handle($student->refresh(), naSection($pema), CarbonImmutable::parse('2026-07-06'));
+
+    return ['fe' => $fe, 'half' => $half, 'payment' => $payment, 'reversed' => $reversed, 'pema' => $pema];
+}
+
+/** Before the return the seed 252 payment is voided, or its allocation released to advance: nothing is paid on the half-year now. */
+function naTakeBack(string $how): Closure
+{
+    return function (FeeCharge $half, FeePayment $payment) use ($how): void {
+        if ($how === 'void') {
+            app(VoidPayment::class)->handle($payment, 'The transfer was reversed');
+        } else {
+            app(ReleaseAllocation::class)->handle(FeeAllocation::query()->where('fee_charge_id', $half->id)->sole(), 'Moved to advance');
+        }
+    };
+}
+
+it('re-issues no more than the settlement took after the money paid then was taken back before the return (money property seed 252)', function (string $how): void {
+    ['fe' => $fe, 'half' => $half, 'reversed' => $reversed] = naSeed252(naTakeBack($how));
+
+    // Back in July: May and June would price at Nu. 26,000 now nothing is paid, but the re-issue reversed only the Nu.
+    // 19,000 the principal approved, and cancels no more than that (the second half-year's mark is reversed too). The
+    // half-year owes the rest: Nu. 35,000.
+    expect(app(ReissueCancelledMonths::class)->handle($fe, CarbonImmutable::parse('2026-07-01'), 'Back from 6 July'))->toBe(2);
+    $away = FeeChargeAdjustment::query()->whereNotNull('leaving_to')->where('fee_charge_id', $half->id)->sole();
+    expect($reversed->format())->toBe('Nu. 19,000.00')
+        ->and([$away->amount->format(), $away->leaving_from?->toDateString(), $away->leaving_to?->toDateString()])->toBe(['Nu. 19,000.00', '2026-05-01', '2026-06-01'])
+        ->and(Outstanding::ofCharge($half)->format())->toBe('Nu. 35,000.00')
+        ->and(naReadmitted())->toBe([]);
+})->with(['void', 'release']);
+
+it('PINNED, awaiting the owner\'s choice between Nu. 7,000 and Nu. 9,000: after the seed 252 re-issue the Away list offers the rest of the months away at Nu. 9,000, not counting the hand cancellation (review-reissue I1)', function (string $how): void {
+    ['fe' => $fe, 'half' => $half, 'pema' => $pema] = naSeed252(naTakeBack($how));
+    app(ReissueCancelledMonths::class)->handle($fe, CarbonImmutable::parse('2026-07-01'), 'Back from 6 July');
+
+    // Today's behaviour, pinned until the owner decides (ruling M1). The re-issue counted the Nu. 30,000 hand
+    // cancellation against the later months (L3) and left Nu. 7,000 of May and June owed. The Away list lists her by
+    // the gap alone, prices May and June at their share (Nu. 28,000) less only the cancellations with known months
+    // (the re-issue's Nu. 19,000), so Nu. 9,000; nothing is paid on the half-year, so all of it fits. Overdue
+    // reminders stop while she is listed. If the owner picks Nu. 7,000, Worklist::away() changes and so does this.
+    $offer = LeaverSettlement::away($half->id, ChargeFactsReader::facts($half), CarbonImmutable::parse('2026-05-01'), CarbonImmutable::parse('2026-07-01'));
+    expect(naAway())->toBe([$fe->id => [['2026-04-10', '2026-05-01', '2026-07-01']]])
+        ->and([$offer?->amount?->format(), $offer?->leavingFrom->toDateString(), $offer?->leavingTo?->toDateString()])->toBe(['Nu. 9,000.00', '2026-05-01', '2026-06-01'])
+        ->and(Worklist::awaitingSettlement())->toBe([$pema->student_id]);
+
+    // Settle the months away then cancels that Nu. 9,000 at once (the half-year is unpaid and was issued this month,
+    // so design 6.3 asks no principal), marked May to June: the half-year owes Nu. 26,000.
+    expect(app(SettleAwayMonths::class)->handle($fe, 'Away May and June'))->toBe(1)
+        ->and(FeeAdjustmentRequest::query()->where('status', 'submitted')->exists())->toBeFalse();
+    $marks = FeeChargeAdjustment::query()->where('fee_charge_id', $half->id)->whereNotNull('leaving_to')->orderBy('amount')->get();
+    expect($marks->map(fn (FeeChargeAdjustment $m): array => [$m->amount->format(), $m->leaving_from?->toDateString(), $m->leaving_to?->toDateString()])->all())
+        ->toBe([['Nu. 9,000.00', '2026-05-01', '2026-06-01'], ['Nu. 19,000.00', '2026-05-01', '2026-06-01']])
+        ->and(Outstanding::ofCharge($half)->format())->toBe('Nu. 26,000.00')
+        ->and(naAway())->toBe([]);
+})->with(['void', 'release']);
+
+it('re-issues no more than the settlement took when the hand cancellation was reversed before the return (review-reissue M-b, seed 252\'s second route)', function (): void {
+    // No screen reverses a hand cancellation today (only CancelCharge's concessions and a re-issue's marks are
+    // reversed), so it is reversed here directly, as a later screen might: the payment stands.
+    ['fe' => $fe, 'half' => $half, 'reversed' => $reversed, 'pema' => $pema] = naSeed252(function (FeeCharge $half, FeePayment $payment, User $accountant): void {
+        $hand = FeeChargeAdjustment::query()->where('fee_charge_id', $half->id)->where('kind', AdjustmentKind::Cancellation)->whereNull('leaving_from')->sole();
+        Transactions::run(fn () => app(ReverseAdjustment::class)->handle($hand, CarbonImmutable::parse('2026-11-15'), 'Cancelled in error', $accountant->id));
+    });
+    // Before the return: Nu. 84,000 less the settlement's Nu. 19,000 less Nu. 35,000 paid, Nu. 30,000 owed.
+    expect(Outstanding::ofCharge($half)->format())->toBe('Nu. 30,000.00');
+
+    // Back in July: with the hand cancellation gone, May and June would price at their whole share, Nu. 28,000, more
+    // than the Nu. 19,000 the re-issue reverses; it cancels no more than that. The half-year owes Nu. 30,000 still.
+    expect(app(ReissueCancelledMonths::class)->handle($fe, CarbonImmutable::parse('2026-07-01'), 'Back from 6 July'))->toBe(2);
+    $away = FeeChargeAdjustment::query()->whereNotNull('leaving_to')->where('fee_charge_id', $half->id)->sole();
+    expect($reversed->format())->toBe('Nu. 19,000.00')
+        ->and([$away->amount->format(), $away->leaving_from?->toDateString(), $away->leaving_to?->toDateString()])->toBe(['Nu. 19,000.00', '2026-05-01', '2026-06-01'])
+        ->and(Outstanding::ofCharge($half)->format())->toBe('Nu. 30,000.00')
+        ->and(Outstanding::ofCharge(FeeCancellations::chargeFor($pema, '2026-09-01'))->format())->toBe('Nu. 84,000.00')
+        ->and(naReadmitted())->toBe([])
+        // The books: the receivable holds what her charges owe, this half-year's Nu. 30,000 and the second half-year's
+        // Nu. 84,000 charged again (ledger:verify after the test ties the subledger to the books).
+        ->and(app(PartyBalances::class)->balance('fees.receivable', PartyKind::Student, $pema->student_id)->format())->toBe('Nu. 114,000.00');
 });
 
 it('answers a second re-issue with nothing to re-issue after the student left and came back twice (L3 fix round 3, money property seed 24)', function (): void {

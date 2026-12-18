@@ -12,6 +12,14 @@ use App\Modules\School\Models\Section;
 use App\Modules\School\SectionStatus;
 use App\Platform\Authorization\Role;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Carbon;
+use Tests\Support\ActsInSchool;
+use Tests\Support\StaffBoard;
+
+afterEach(function (): void {
+    Carbon::setTestNow();
+    ActsInSchool::none();
+});
 
 /**
  * A staff member holding the built-in $role in the current school.
@@ -177,4 +185,100 @@ it('answers the same through the RollCallTakers contract, by section and staff i
             ->and($takers->sectionIdsOf($karma->id, rollCallDay()))->toBe([$fiveA->id])
             ->and($takers->sectionIdsOf($deki->id, rollCallDay()))->toBe([$fiveB->id]);
     });
+});
+
+/**
+ * StaffBoard's school (Karma's casual leave approved for Wednesday 10 to Friday 12 March 2027, Pema the principal,
+ * the clock at Wednesday 10 March) with class V's sections of 2027: A with Karma as its class facilitator, B with
+ * Tshering.
+ *
+ * @return array{StaffBoard, Section, Section}
+ */
+function leaveRollCall(): array
+{
+    $board = StaffBoard::school();
+
+    [$fiveA, $fiveB] = inSchool($board->leave->school, function () use ($board): array {
+        $year = AcademicYear::query()->where('name', '2027')->sole();
+        $five = SchoolClass::factory()->create(['name' => 'V', 'position' => 7]);
+
+        return [rollCallSection($year, $five, 'A', $board->leave->karmaStaff), rollCallSection($year, $five, 'B', $board->tshering)];
+    });
+
+    return [$board, $fiveA, $fiveB];
+}
+
+/** Who takes $section's roll call on $day, through RollCallTaker and through the RollCallTakers contract alike. */
+function takerOn(StaffBoard $board, Section $section, string $day): ?string
+{
+    return inSchool($board->leave->school, function () use ($section, $day): ?string {
+        $date = CarbonImmutable::parse($day);
+        $taker = app(RollCallTaker::class)->forSection($section, $date);
+        expect(app(RollCallTakers::class)->takerOf($section->id, $date))->toBe($taker);
+
+        return $taker;
+    });
+}
+
+/**
+ * The sections $staff takes roll call for on $day, through RollCallTaker and through the RollCallTakers contract alike.
+ *
+ * @return list<string>
+ */
+function sectionsOn(StaffBoard $board, Staff $staff, string $day): array
+{
+    return inSchool($board->leave->school, function () use ($staff, $day): array {
+        $date = CarbonImmutable::parse($day);
+        $ids = sectionIds(app(RollCallTaker::class)->sectionsFor($staff->id, $date));
+        expect(app(RollCallTakers::class)->sectionIdsOf($staff->id, $date))->toBe($ids);
+
+        return $ids;
+    });
+}
+
+it('hands a section to the principal on a day its class facilitator is on approved leave', function (): void {
+    [$board, $fiveA, $fiveB] = leaveRollCall();
+    $pema = $board->leave->principalStaff->id;
+
+    // Today, and a day of the leave still to come (a child's leave asked for it goes to whoever stands in).
+    expect(takerOn($board, $fiveA, '2027-03-10'))->toBe($pema)
+        ->and(takerOn($board, $fiveA, '2027-03-11'))->toBe($pema)
+        // Tshering's section stays with Tshering.
+        ->and(takerOn($board, $fiveB, '2027-03-10'))->toBe($board->tshering->id);
+});
+
+it('gives it back the day after the leave ends', function (): void {
+    [$board, $fiveA] = leaveRollCall();
+    $karma = $board->leave->karmaStaff->id;
+
+    expect(takerOn($board, $fiveA, '2027-03-09'))->toBe($karma)
+        ->and(takerOn($board, $fiveA, '2027-03-12'))->toBe($board->leave->principalStaff->id)
+        ->and(takerOn($board, $fiveA, '2027-03-13'))->toBe($karma)
+        ->and(takerOn($board, $fiveA, '2027-03-15'))->toBe($karma);
+});
+
+it('leaves the facilitator\'s sections out of sectionsFor while away, and the principal\'s list gains them', function (): void {
+    [$board, $fiveA, $fiveB] = leaveRollCall();
+    $leave = $board->leave;
+
+    expect(sectionsOn($board, $leave->karmaStaff, '2027-03-10'))->toBe([])
+        ->and(sectionsOn($board, $leave->principalStaff, '2027-03-10'))->toBe([$fiveA->id])
+        ->and(sectionsOn($board, $board->tshering, '2027-03-10'))->toBe([$fiveB->id])
+        // Back after the leave.
+        ->and(sectionsOn($board, $leave->karmaStaff, '2027-03-15'))->toBe([$fiveA->id])
+        ->and(sectionsOn($board, $leave->principalStaff, '2027-03-15'))->toBe([]);
+});
+
+it('keeps the class facilitator for a half-day leave', function (): void {
+    [$board, $fiveA] = leaveRollCall();
+    $leave = $board->leave;
+
+    // Monday 15 March: Karma asks for half the day and Pema approves it that morning, which writes today's leave mark.
+    Carbon::setTestNow('2027-03-15 02:00:00');
+    $half = $leave->approve($leave->principal, $leave->ask($leave->karma, ['from_date' => '2027-03-15', 'to_date' => '2027-03-15', 'half_day' => true]));
+
+    expect($half->half_day)->toBeTrue()
+        ->and(takerOn($board, $fiveA, '2027-03-15'))->toBe($leave->karmaStaff->id)
+        ->and(sectionsOn($board, $leave->karmaStaff, '2027-03-15'))->toBe([$fiveA->id])
+        ->and(sectionsOn($board, $leave->principalStaff, '2027-03-15'))->toBe([]);
 });

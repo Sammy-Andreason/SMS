@@ -6,6 +6,7 @@ namespace App\Modules\Fees\Queries;
 
 use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\ChargeSource;
+use App\Modules\Fees\ClaimStatus;
 use App\Modules\Fees\RefundStatus;
 use App\Modules\Fees\ReminderOutcome;
 use App\Modules\Fees\Support\ReminderSettings;
@@ -22,14 +23,17 @@ use Illuminate\Support\Facades\DB;
  *
  * Overdue is fee status's rule (C12 carry; ChargeStatus, and Outstanding::overdue(), the one SQL of it, with the same
  * grace days): owed above nothing on a charge whose due day plus the grace days is before today, owed being
- * Outstanding::owed()'s one statement. Unlike fee status, three things are left out:
+ * Outstanding::owed()'s one statement. Unlike fee status, four things are left out:
  *
  * - a charge with a cancellation or write-off request waiting for the principal (design 9.2, plan N3: it may not be
  *   owed at all);
  * - unless the school asked for them (`fees.opening_arrears_reminders`, D53), an opening balance's charge (C15);
  * - a student waiting to be settled (NeedsAttention::awaitingSettlement(): a leaver to settle, or months away to
  *   settle; review I2, ruled on the owner's behalf), whose charges the settlement will cancel in part. Once settled,
- *   what is still owed for the months attended is reminded.
+ *   what is still owed for the months attended is reminded;
+ * - a student with payment proof waiting for accounts (a waiting claim; Phase F review I1, P104): the family has paid,
+ *   by their word, and is not told to pay until accounts reject the proof. False proof pauses the reminders only until
+ *   then. No reminder row is written, so the step is owed again on the first run after the claim is checked.
  *
  * What is left is net of the advance the student may still use (review I1): a student it covers is not in arrears.
  *
@@ -51,7 +55,8 @@ final class StudentsInArrears
     /**
      * on(), each with what its reminders so far say (the sender's and the preview's one read, review M7: the reminders
      * are read only for these students, by the unique index): the day of the last reminder that took a step for
-     * this oldest due day, the day of the last SMS sent for any charge, and whether a reminder was written today.
+     * this oldest due day, the day of the last reminder that told the family (an SMS sent, or a notice by the app:
+     * ReminderOutcome::told()) for any charge, and whether a reminder was written today.
      * $waiting is who waits to be settled (NeedsAttention::awaitingSettlement()), when the caller read it already: a
      * run reads it once and passes it to each student's re-read (C13 review N2); null reads it here.
      *
@@ -61,15 +66,18 @@ final class StudentsInArrears
      */
     public static function withReminders(CarbonImmutable $today, ?array $studentIds = null, ?array $waiting = null): array
     {
-        $taking = array_map(fn (ReminderOutcome $outcome): string => $outcome->value, ReminderOutcome::taking());
-        $marks = implode(', ', array_fill(0, count($taking), '?'));
+        [$takingIn, $taking] = self::outcomesIn(ReminderOutcome::taking());
+        [$toldIn, $told] = self::outcomesIn(ReminderOutcome::told());
         $day = $today->toDateString();
 
         $rows = DB::query()->fromSub(self::arrears($today, $studentIds), 'a')
             ->selectRaw('a.student_id, a.amount, a.since')
-            ->selectRaw("(select max(r.reminder_date)::text from fee_reminders r where r.student_id = a.student_id and r.oldest_due_on = a.since::date and r.outcome in ({$marks})) as last_taken", $taking)
-            ->selectRaw('(select max(r.reminder_date)::text from fee_reminders r where r.student_id = a.student_id and r.outcome = ?) as last_sent', [ReminderOutcome::Sent->value])
+            ->selectRaw("(select max(r.reminder_date)::text from fee_reminders r where r.student_id = a.student_id and r.oldest_due_on = a.since::date and r.outcome in ({$takingIn})) as last_taken", $taking)
+            ->selectRaw("(select max(r.reminder_date)::text from fee_reminders r where r.student_id = a.student_id and r.outcome in ({$toldIn})) as last_sent", $told)
             ->selectRaw('exists (select 1 from fee_reminders r where r.student_id = a.student_id and r.reminder_date = ?) as done_today', [$day])
+            ->whereNotExists(fn (QueryBuilder $claim) => $claim->selectRaw('1')->from('fee_payment_claims')
+                ->whereColumn('fee_payment_claims.student_id', 'a.student_id')
+                ->where('fee_payment_claims.status', ClaimStatus::Waiting->value))
             ->orderBy('a.student_id')->get();
 
         $waiting = $rows->isEmpty() ? [] : array_flip($waiting ?? NeedsAttention::awaitingSettlement($studentIds));
@@ -79,8 +87,9 @@ final class StudentsInArrears
             if (isset($waiting[$row->student_id])) {
                 continue;
             }
+            // The cast is for the type alone: the bigint column is read as an int already.
             $arrears[$row->student_id] = [
-                'amount' => Money::chhetrum((int) $row->amount),
+                'amount' => Money::chhetrum((int) $row->amount), // @pest-mutate-ignore: RemoveIntegerCast
                 'since' => CarbonImmutable::parse($row->since),
                 'lastTaken' => $row->last_taken === null ? null : CarbonImmutable::parse($row->last_taken),
                 'lastSent' => $row->last_sent === null ? null : CarbonImmutable::parse($row->last_sent),
@@ -89,6 +98,18 @@ final class StudentsInArrears
         }
 
         return $arrears;
+    }
+
+    /**
+     * The placeholders of an `in (...)` of $outcomes (one or more), and the outcomes to bind (the query binds an enum
+     * by its value).
+     *
+     * @param  list<ReminderOutcome>  $outcomes
+     * @return array{literal-string, list<ReminderOutcome>}
+     */
+    private static function outcomesIn(array $outcomes): array
+    {
+        return [str_repeat('?, ', count($outcomes) - 1).'?', $outcomes];
     }
 
     /**

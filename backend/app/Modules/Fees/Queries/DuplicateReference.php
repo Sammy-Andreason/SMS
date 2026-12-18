@@ -26,6 +26,10 @@ use Illuminate\Database\Eloquent\Collection;
  * (cash, an opening credit), or nothing typed, finds nothing. A standing security deposit, not a cheque, into the same
  * account with the key (pilot plan B2.2a, R22) is a warning of its own kind, after the payments: RecordPayment
  * refuses it unless the clerk ticks "the same transfer", so the form shows the tick with it. Never for a cheque.
+ * Payment proof from a parent waiting in the queue with the key (ClaimJournal::waiting) is a warning too, for any
+ * method but a cheque, whose number is no journal number (Phase F review I2, P105): the clerk confirms the proof
+ * instead, so the parent is told it is matched. The claims queue does not show it: there the proof opened is that
+ * waiting claim.
  *
  * standingDeposits() is the deposits' own rule, as their index holds it per student (RecordDeposit, RecordPayment).
  */
@@ -54,7 +58,11 @@ final class DuplicateReference
             }
         }
 
-        return new DuplicateFinding($standing === null ? null : DuplicateBankReference::of($standing), $warnings);
+        return new DuplicateFinding(
+            $standing === null ? null : DuplicateBankReference::of($standing),
+            $warnings,
+            $method !== PaymentMethod::Cheque && ClaimJournal::waiting($key),
+        );
     }
 
     /**

@@ -24,6 +24,7 @@ use App\Modules\Fees\Actions\RecordPayment;
 use App\Modules\Fees\Actions\RequestDepositRelease;
 use App\Modules\Fees\Actions\SaveFeeHead;
 use App\Modules\Fees\Actions\SaveInstalment;
+use App\Modules\Fees\Actions\SendPaymentClaim;
 use App\Modules\Fees\Actions\SetPlanForMany;
 use App\Modules\Fees\Actions\SwitchFeesOn;
 use App\Modules\Fees\ConcessionMethod;
@@ -34,6 +35,7 @@ use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\PaymentMethod;
@@ -53,6 +55,7 @@ use App\Modules\People\Actions\SaveStaff;
 use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\GuardianRole;
 use App\Modules\People\Models\Enrolment;
+use App\Modules\People\Models\Student;
 use App\Modules\School\Actions\MakeYearCurrent;
 use App\Modules\School\Actions\SaveAcademicYear;
 use App\Modules\School\Actions\SaveClass;
@@ -76,6 +79,7 @@ use Database\Seeders\Demo\ActsAs;
 use Database\Seeders\Demo\DemoBooks;
 use Database\Seeders\Demo\PilotChart;
 use Illuminate\Database\Seeder;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
@@ -106,7 +110,9 @@ use LogicException;
  *    one student quarterly, three half-yearly and two annual, the rest monthly; one 25%
  *    scholarship (proposed by the accountant, approved by the principal); one opening arrears and one opening
  *    credit; dues generated to today; payments by mBoB, MPay and cash, one shared by a sibling pair and one that
- *    leaves money in advance. Second Demo School has no fees (Books set up the same way, fees off).
+ *    leaves money in advance; and two parents' payment proof waiting in the accountant's queue, each sent from the
+ *    app (SendPaymentClaim) by the child's guardian, signed in, with a generated screenshot. They post nothing until
+ *    confirmed. Second Demo School has no fees (Books set up the same way, fees off).
  *  - Both schools (accounting plan G6, Demo\DemoBooks): Payables and Banking on, the opening figures and journal, a
  *    year of bills, payments, petty cash, transfers, bank charges and interest to today, a statement a month for
  *    each bank built from the books and matched, every month but the latest two reconciled and closed, and the
@@ -199,6 +205,9 @@ class DemoSeeder extends Seeder
 
     private const int OPENING_CREDIT = 11;
 
+    /** The pilot's waiting payment proof: [student index, method, journal number as typed], Nu. 14,000 each, paid today. */
+    private const array CLAIMS = [[16, 'mbob', '7729 0415'], [17, 'mpay', '8831-0522']];
+
     /** @var list<string> invented names */
     private const array FIRST_NAMES = [
         'Kinley', 'Kinzang', 'Ugyen', 'Yeshi', 'Choki', 'Dechen', 'Jamyang', 'Pelden', 'Rinzin', 'Sangay',
@@ -239,6 +248,9 @@ class DemoSeeder extends Seeder
         $accountant = self::userFor('accounts@demo-pilot-school.example');
         $principal = self::userFor('principal@demo-pilot-school.example');
         app(CurrentSchool::class)->run($pilot, fn () => $this->as($pilot, $accountant, fn () => $this->money($pilot, $pilotYear, $accountant, $principal)));
+        // Each claim's guardian signs in as the app's sign-in binds them (outside any school), then sends the proof.
+        $parents = array_map(fn (array $claim): User => self::userFor(sprintf('parent%d@%s.example', $claim[0] + 1, self::PILOT)), self::CLAIMS);
+        app(CurrentSchool::class)->run($pilot, fn () => $this->claims($pilot, $parents));
 
         // A year of books for each school (accounting plan G6): the second school's Books set up first. The second
         // school's budget is the seed's last write (seeded()).
@@ -352,6 +364,39 @@ class DemoSeeder extends Seeder
         }
 
         return $year;
+    }
+
+    /**
+     * The pilot's waiting payment proof (CLAIMS), each sent by its guardian's user ($parents, in CLAIMS order) through
+     * the app's Action, with a small PNG made here as the screenshot.
+     *
+     * @param  list<User>  $parents
+     */
+    private function claims(School $school, array $parents): void
+    {
+        $today = app(SchoolClock::class)->today();
+        $students = Student::query()->orderBy('admission_no')->get()->all();
+        foreach (self::CLAIMS as $n => [$index, $method, $journal]) {
+            $shot = self::screenshot();
+            try {
+                $this->as($school, $parents[$n], fn (): FeePaymentClaim => app(SendPaymentClaim::class)->handle($students[$index],
+                    ['amount' => '14000', 'method' => $method, 'journal_number' => $journal, 'paid_on' => $today->toDateString(), 'note' => null],
+                    new UploadedFile($shot, 'payment.png', 'image/png', null, true)));
+            } finally {
+                @unlink($shot);
+            }
+        }
+    }
+
+    /** A temporary PNG file standing for a phone's payment screenshot; the caller deletes it. */
+    private static function screenshot(): string
+    {
+        $image = imagecreatetruecolor(320, 200) ?: throw new LogicException('GD could not make the screenshot');
+        imagefill($image, 0, 0, (int) imagecolorallocate($image, 240, 244, 248));
+        $path = (string) tempnam(sys_get_temp_dir(), 'demo-proof');
+        imagepng($image, $path);
+
+        return $path;
     }
 
     /** The first of March of the academic year today falls in (or follows, before March). */

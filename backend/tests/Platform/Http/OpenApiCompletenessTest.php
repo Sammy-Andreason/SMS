@@ -41,7 +41,13 @@ function openApiOperations(): array
 }
 
 /**
- * The API's routes, keyed as the description's operations ("post /v1/...").
+ * The one API route kept out of the description, by name: the signed file link the app opens (plan F2, P49), which
+ * answers a file, not JSON, and takes no token. Only this name is skipped, so any other undescribed route still fails.
+ */
+const UNDESCRIBED_API_ROUTE = 'platform.files.app';
+
+/**
+ * The API's routes, keyed as the description's operations ("post /v1/..."), but for UNDESCRIBED_API_ROUTE.
  *
  * @return array<string, RoutingRoute>
  */
@@ -50,7 +56,7 @@ function apiRoutes(): array
     $routes = [];
 
     foreach (Route::getRoutes()->getRoutes() as $route) {
-        if (! str_starts_with($route->uri(), 'api/')) {
+        if (! str_starts_with($route->uri(), 'api/') || $route->getName() === UNDESCRIBED_API_ROUTE) {
             continue;
         }
         foreach ($route->methods() as $method) {
@@ -178,4 +184,14 @@ it('names no contact or identity field anywhere', function (): void {
     $contact = array_filter(array_unique(propertyNames(committedOpenApi())), fn (string $name): bool => preg_match('/phone|email|mobile|(^|_)cid($|_)|address/i', $name) === 1);
 
     expect(array_values($contact))->toBe([]);
+});
+
+it('keeps a problem\'s own member that the action declares, as an optional field', function (): void {
+    // The claim POST's 409 carries first_used_on with fees.duplicate_journal_number, never with resource.id_conflict
+    // (Phase F review minor 5): a client generated from the file has the field to read the date from.
+    $conflict = data_get(openApiOperations()['post /v1/schools/{school}/children/{student}/fees/claims'], 'responses.409.content.application/problem+json.schema');
+
+    expect(data_get($conflict, 'properties.first_used_on.type'))->toBe('string')
+        ->and(data_get($conflict, 'properties.code.enum'))->toBe(['fees.duplicate_journal_number', 'resource.id_conflict'])
+        ->and(data_get($conflict, 'required'))->toBe(['type', 'title', 'status', 'code', 'detail']);
 });

@@ -123,7 +123,7 @@ final readonly class FeeRace
         $owner->transaction(function () use ($owner, $school): void {
             FactPurge::on($owner);
             $owner->select("select set_config('app.school_id', ?, true)", [$school->id]);
-            foreach (['fee_reminders', 'fee_deposit_releases', 'fee_deposits', 'fee_refunds', 'fee_allocations', 'fee_payment_lines', 'fee_payments', 'fee_class_acceptances', 'fee_charge_adjustments', 'fee_adjustment_requests', 'fee_concessions', 'fee_concession_types', 'fee_charges'] as $table) {
+            foreach (['fee_reminders', 'fee_deposit_releases', 'fee_deposits', 'fee_refunds', 'fee_allocations', 'fee_payment_lines', 'fee_payment_claims', 'fee_payments', 'fee_class_acceptances', 'fee_charge_adjustments', 'fee_adjustment_requests', 'fee_concessions', 'fee_concession_types', 'fee_charges'] as $table) {
                 $owner->table($table)->delete();
             }
             $owner->statement('alter table fee_schedule_lines disable trigger fee_schedule_lines_published');
@@ -133,7 +133,7 @@ final readonly class FeeRace
             $owner->table('fee_schedule_versions')->delete();
         });
         ActsInSchool::purgeFacts($school, [
-            'fee_opening_imports', 'journal_lines', 'journals', 'document_counters', 'notification_deliveries', 'sms_usage_monthly', 'fee_enrolment_plans', 'fee_enrolments', 'fee_plan_instalments', 'enrolment_placements', 'enrolments', 'guardian_students', 'guardians', 'students',
+            'fee_opening_imports', 'files', 'journal_lines', 'journals', 'document_counters', 'notification_deliveries', 'sms_usage_monthly', 'fee_enrolment_plans', 'fee_enrolments', 'fee_plan_instalments', 'enrolment_placements', 'enrolments', 'guardian_students', 'guardians', 'students',
             'classes', 'academic_years', 'fee_heads', 'ledger_account_mappings', 'fiscal_periods', 'fiscal_years', 'ledger_accounts', 'school_settings',
         ]);
     }

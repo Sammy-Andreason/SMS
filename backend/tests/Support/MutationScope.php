@@ -49,6 +49,18 @@ final class MutationScope
         'App\Modules\Attendance\Listeners',
         'App\Modules\Attendance\Jobs',
         'App\Modules\Discipline\Actions',
+        // Stage 2 part 2 L1: the leave year, leave days (a part year's grant, a request's days) and the starting types.
+        'App\Modules\Leave\Support',
+        // Stage 2 part 2 L2: the leave ledger's one writer and the yearly opening (grant, carry-forward, lapse).
+        'App\Modules\Leave\Ledger',
+        // Stage 2 part 2 Phase L fix wave (review I2): the leave Actions, which hold every balance guard (ask, approve,
+        // reject, cancel, adjust, the year start), and the leave queries, which read the balance and the closed year.
+        'App\Modules\Leave\Actions',
+        'App\Modules\Leave\Queries',
+        // Stage 2 part 3 Phase G fix wave (review I2): the principal's app, its two Actions (decide leave, remind the
+        // roll-call takers) and its four queries (what waits, how many, today's board and who is remindable).
+        'App\Modules\Overview\Actions',
+        'App\Modules\Overview\Queries',
     ];
 
     /**
@@ -68,6 +80,45 @@ final class MutationScope
         'app/Modules/Website/Actions/ReceiveMessage.php',
         // Phase A fix wave: which user's phone a push token reaches.
         'app/Platform/Notifications/PushTokens.php',
+        // Stage 2 Part 2 Phase P fix wave: the staff record's private details (who may change or read the CID, the bank
+        // account, the documents and the positions) and the end-date reminder that tells each date once. The rest of
+        // People's Actions are run by the suite but not mutated.
+        'app/Modules/People/Actions/AddStaffDocument.php',
+        'app/Modules/People/Actions/ChangeStaffBankAccount.php',
+        'app/Modules/People/Actions/ChangeStaffPosition.php',
+        'app/Modules/People/Actions/DownloadStaffDocument.php',
+        'app/Modules/People/Actions/SaveStaff.php',
+        'app/Modules/People/Actions/VoidStaffDocument.php',
+        'app/Modules/People/Jobs/RemindStaffEndDates.php',
+        'app/Modules/People/Queries/StaffEndReminders.php',
+        // Stage 2 part 2 Phase L fix wave (review I2): when each leave year opens, and how a ledger line reads back.
+        'app/Modules/Leave/Jobs/OpenLeaveYears.php',
+        'app/Modules/Leave/Models/LeaveLedgerLine.php',
+        // Stage 2 part 2 landing: who takes a section's roll call on a day and answers its child leave (Phase D), and
+        // the waiting child leave listed to that one person (review Minor 4). The rest of Attendance\Queries is
+        // screens' and reports' reads, run by the suite but not mutated.
+        'app/Modules/Attendance/Queries/RollCallTaker.php',
+        'app/Modules/Attendance/Queries/ChildLeaveQueue.php',
+        // Stage 2 part 3 F5: confirming and rejecting a parent's payment proof (one posts through RecordPayment), and
+        // their shared check of who may decide it and whom it tells (P77: these three, not all of Fees\Actions).
+        'app/Modules/Fees/Actions/ConfirmPaymentClaim.php',
+        'app/Modules/Fees/Actions/RejectPaymentClaim.php',
+        'app/Modules/Fees/Support/ClaimCheck.php',
+        // Phase F fix wave (review minors 3 and 4): the rest of the claim Actions, the journal number rule, and the two
+        // rules of what a parent may see of another family (the shared receipt, the child guard).
+        'app/Modules/Fees/Actions/SendPaymentClaim.php',
+        'app/Modules/Fees/Actions/SaveClaimAccounts.php',
+        'app/Modules/Fees/Queries/ClaimJournal.php',
+        'app/Modules/Fees/Queries/ChildFees.php',
+        'app/Modules/Fees/Http/Api/V1/ChildGuard.php',
+        'app/Modules/Fees/Support/ClaimsHomeCard.php',
+        // Phase F fix wave: the overdue reminders, who is in arrears, who is told, and what they read.
+        'app/Modules/Fees/Actions/SaveReminderSettings.php',
+        'app/Modules/Fees/Actions/SendFeeReminders.php',
+        'app/Modules/Fees/Queries/StudentsInArrears.php',
+        'app/Modules/Fees/Support/ReminderRecipient.php',
+        'app/Modules/Fees/Support/ReminderSettings.php',
+        'app/Modules/Fees/Support/ReminderText.php',
     ];
 
     /**
@@ -82,6 +133,7 @@ final class MutationScope
         'app/Platform/Notifications/Push/PushResult.php',
         // A promoted constructor with an empty body.
         'app/Platform/Http/Idempotency/ServerErrorRolledBack.php',
+        'app/Modules/Leave/Queries/LeaveBalance.php',
     ];
 
     /**

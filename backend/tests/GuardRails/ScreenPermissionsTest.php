@@ -15,6 +15,7 @@ use App\Modules\Banking\Livewire\Statements\Import as BankStatementImport;
 use App\Modules\Banking\Livewire\Transfers\Form as TransferForm;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Livewire\Calendar;
+use App\Modules\Fees\Livewire\Claims\Index as ClaimsQueue;
 use App\Modules\Fees\Livewire\Concessions\End as ConcessionEnd;
 use App\Modules\Fees\Livewire\Concessions\Form as ConcessionForm;
 use App\Modules\Fees\Livewire\ConcessionTypes\Form as ConcessionTypeForm;
@@ -25,6 +26,17 @@ use App\Modules\Fees\Livewire\Payments\Record as PaymentRecord;
 use App\Modules\Fees\Livewire\Reminders;
 use App\Modules\Fees\Livewire\Schedule;
 use App\Modules\Fees\Livewire\StartFees;
+use App\Modules\Leave\Livewire\Balances\Index as LeaveBalances;
+use App\Modules\Leave\Livewire\Balances\Staff as LeaveStaffBalances;
+use App\Modules\Leave\Livewire\Requests\Index as LeaveRequestsIndex;
+use App\Modules\Leave\Livewire\Requests\Show as LeaveRequestsShow;
+use App\Modules\Leave\Livewire\StaffAttendance\Index as StaffAttendance;
+use App\Modules\Leave\Livewire\Types\Form as LeaveTypeForm;
+use App\Modules\Leave\Livewire\Types\Index as LeaveTypes;
+use App\Modules\Leave\Models\LeaveLedgerLine;
+use App\Modules\Leave\Models\LeaveRequest;
+use App\Modules\Leave\Models\LeaveYearOpening;
+use App\Modules\Leave\Models\StaffAttendanceDay;
 use App\Modules\Ledger\Actions\ApplyChartTemplate;
 use App\Modules\Ledger\Livewire\Accounts\Form as AccountForm;
 use App\Modules\Ledger\Livewire\Accounts\Index as AccountIndex;
@@ -43,8 +55,12 @@ use App\Modules\Payables\Livewire\PettyCash\Voucher as PettyCashVoucherForm;
 use App\Modules\Payables\Livewire\Start as PayablesStart;
 use App\Modules\Payables\Livewire\Suppliers\Form as SupplierForm;
 use App\Modules\People\Livewire\GuardiansWithoutEmail;
+use App\Modules\People\Livewire\Staff\BankAccountForm as StaffBankAccountForm;
+use App\Modules\People\Livewire\Staff\DocumentForm as StaffDocumentForm;
 use App\Modules\People\Livewire\Staff\Form as StaffForm;
 use App\Modules\People\Livewire\Staff\Index as StaffIndex;
+use App\Modules\People\Livewire\Staff\PositionForm as StaffPositionForm;
+use App\Modules\People\Livewire\Staff\Show as StaffShow;
 use App\Modules\People\Livewire\Students\ChangeSection as ChangeSectionForm;
 use App\Modules\People\Livewire\Students\Create as StudentCreate;
 use App\Modules\People\Livewire\Students\Edit as StudentEdit;
@@ -53,6 +69,9 @@ use App\Modules\People\Livewire\Students\Index as StudentIndex;
 use App\Modules\People\Livewire\Students\MarkLeft as MarkLeftForm;
 use App\Modules\People\Livewire\Students\Promote as PromoteForm;
 use App\Modules\People\Livewire\Students\Readmit as ReadmitForm;
+use App\Modules\People\Models\Staff as StaffRecord;
+use App\Modules\People\Models\StaffDocument;
+use App\Modules\People\Models\StaffRole;
 use App\Modules\School\Livewire\AcademicYears\Form as YearForm;
 use App\Modules\School\Livewire\AcademicYears\Index as YearIndex;
 use App\Modules\School\Livewire\Calendar\Index as SchoolCalendarIndex;
@@ -72,8 +91,12 @@ use App\Modules\Website\Livewire\People as WebsitePeople;
 use App\Modules\Website\Livewire\Posts\Form as PostForm;
 use App\Modules\Website\Livewire\Start as WebsiteStart;
 use App\Platform\Audit\Models\PlatformAuditEvent;
+use App\Platform\Authorization\Models\SchoolRole;
+use App\Platform\Authorization\Models\SchoolRolePermission;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
+use App\Platform\Identity\Identifier;
+use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\Models\User;
 use App\Platform\Owner\Http\EnsurePlatformOwner;
 use App\Platform\Settings\Livewire\Modules;
@@ -290,6 +313,9 @@ it('refuses every row action of every kit table to a role that may only view the
             'Subjects.restore' => 'school.subject.manage',
             'Suppliers.archive' => 'payables.supplier.manage',
             'Suppliers.restore' => 'payables.supplier.manage',
+            // The leave types (Stage 2 part 2 L1); the route is leave.types.manage's too.
+            'Types.archive' => 'leave.types.manage',
+            'Types.restore' => 'leave.types.manage',
         ]);
 });
 
@@ -353,6 +379,8 @@ it('refuses mount and save on every form screen without its permission', functio
         BankStatementImport::class => 'banking.statement.import',
         TransferForm::class => 'banking.transfer.create',
         Calendar::class => 'fees.setup.manage',
+        // The payment proof queue (F6): Confirm, Reject and the receiving accounts.
+        ClaimsQueue::class => 'fees.claim.verify',
         ConcessionTypeForm::class => 'fees.setup.manage',
         ConcessionEnd::class => 'fees.concession.manage',
         ConcessionForm::class => 'fees.concession.manage',
@@ -362,6 +390,10 @@ it('refuses mount and save on every form screen without its permission', functio
         Reminders::class => 'fees.reminder.schedule',
         Schedule::class => 'fees.setup.manage',
         StartFees::class => 'fees.setup.manage',
+        // Approve and Turn down of a leave request, each from its confirm dialog (Stage 2 part 2 L5).
+        LeaveRequestsShow::class => 'leave.request.decide',
+        // A leave type and its policy (Stage 2 part 2 L1).
+        LeaveTypeForm::class => 'leave.types.manage',
         AccountForm::class => 'ledger.setup.manage',
         BooksSetup::class => 'ledger.setup.manage',
         BudgetForm::class => 'ledger.budget.manage',
@@ -376,7 +408,14 @@ it('refuses mount and save on every form screen without its permission', functio
         PettyCashVoucherForm::class => 'payables.pettycash.spend',
         PayablesStart::class => 'payables.supplier.manage',
         SupplierForm::class => 'payables.supplier.manage',
+        // A staff member's bank account (P3): the route also needs people.staff.private, and the screen checks both on
+        // every request (StaffBankAccountTest walks a manager without it, which no built-in role is).
+        StaffBankAccountForm::class => 'people.staff.manage',
+        // A staff member's documents (P4): people.staff.private, and the route and the screen also need people.staff.view
+        // (ruling T94), both checked on every request (StaffDocumentsTest walks a role with private and without view).
+        StaffDocumentForm::class => 'people.staff.private',
         StaffForm::class => 'people.staff.manage',
+        StaffPositionForm::class => 'people.staff.manage',
         ChangeSectionForm::class => 'people.student.manage',
         StudentCreate::class => 'people.student.manage',
         StudentEdit::class => 'people.student.manage',
@@ -405,6 +444,186 @@ it('refuses mount and save on every form screen without its permission', functio
         RoleForm::class => 'school.roles.manage',
         SchoolProfile::class => 'settings.school.manage',
     ]);
+});
+
+it('refuses the leave year start, mount and save, to every role without leave.types.manage', function (): void {
+    // The Leave types list is a kit table whose own write, the leave year's start month, is saveYearStart(), not a
+    // form's save(): opening the list seeds the starting types (T50), which the form walk would read as a write.
+    [$a] = twoSchools();
+    $admin = screenUser($a, Role::SchoolAdmin);
+
+    expect(ScreenPermissions::routePermission(LeaveTypes::class))->toBe('leave.types.manage');
+
+    $outsiders = array_map(fn (Role $role): User => screenUser($a, $role), ScreenPermissions::rolesWithout('leave.types.manage'));
+    expect($outsiders)->not->toBeEmpty();
+
+    // Seeded once by the admin, so what follows writes nothing that is allowed.
+    ActsInSchool::signedIn($a, $admin);
+    Livewire::test(LeaveTypes::class)->assertOk();
+    ActsInSchool::none();
+    $before = auditCount($a);
+
+    $route = ScreenPermissions::routesOf(LeaveTypes::class)[0];
+    foreach ($outsiders as $outsider) {
+        expect(RouteWalker::callAs($outsider, $route, RouteWalker::pathFor($route, $a))->getStatusCode())->toBe(403);
+
+        ActsInSchool::signedIn($a, $admin);
+        $mounted = Livewire::test(LeaveTypes::class)->assertOk()->set('yearStartMonth', '7');
+        ActsInSchool::signedIn($a, $outsider);
+        $mounted->call('saveYearStart')->assertForbidden();
+        ActsInSchool::none();
+    }
+
+    expect(auditCount($a))->toBe($before);
+});
+
+it('refuses the leave balances to every role without leave.balance.view_all, and Grant now and Adjust without their own', function (): void {
+    // The two screens are on leave.balance.view_all; their writes need their own permission, checked on every request:
+    // Grant now (confirmGrant) leave.types.manage, Adjust (saveAdjustment) leave.balance.adjust.
+    [$a] = twoSchools();
+    $admin = screenUser($a, Role::SchoolAdmin);
+    expect(ScreenPermissions::routePermission(LeaveBalances::class))->toBe('leave.balance.view_all')
+        ->and(ScreenPermissions::routePermission(LeaveStaffBalances::class))->toBe('leave.balance.view_all');
+
+    $outsiders = array_map(fn (Role $role): User => screenUser($a, $role), ScreenPermissions::rolesWithout('leave.balance.view_all'));
+    expect($outsiders)->not->toBeEmpty();
+    foreach ([LeaveBalances::class, LeaveStaffBalances::class] as $screen) {
+        foreach (ScreenPermissions::routesOf($screen) as $route) {
+            $path = RouteWalker::pathFor($route, $a);
+            foreach ($outsiders as $outsider) {
+                expect(RouteWalker::callAs($outsider, $route, $path)->getStatusCode())->toBe(403);
+            }
+            expect(RouteWalker::callAs($admin, $route, $path)->getStatusCode())->toBe(200);
+        }
+    }
+
+    // No built-in role sees the balances without managing the types, so Grant now is probed with a custom role that
+    // only sees them.
+    $email = 'leave-viewer@example.com';
+    $staff = inSchool($a, function () use ($email): StaffRecord {
+        $role = SchoolRole::factory()->create(['name' => 'Leave viewer']);
+        SchoolRolePermission::factory()->create(['role_id' => $role->id, 'permission' => 'leave.balance.view_all', 'granted' => true]);
+        $staff = StaffRecord::factory()->create(['email' => $email]);
+        StaffRole::factory()->forRole($role)->create(['staff_id' => $staff->id]);
+
+        return $staff;
+    });
+    $viewer = app(IdentityBinder::class)->onVerified(Identifier::parse($email) ?? throw new LogicException('Not an email.'));
+    // Every role that sees the balances but may not adjust them (made first: making a user writes audit events).
+    $adjusters = array_map(fn (Role $role): User => screenUser($a, $role), ScreenPermissions::rolesWithout('leave.balance.adjust', has: 'leave.balance.view_all'));
+    expect($adjusters)->not->toBeEmpty();
+    $before = auditCount($a);
+
+    ActsInSchool::signedIn($a, $admin);
+    $grant = Livewire::test(LeaveBalances::class)->assertOk()->assertSee(__('leave.balances.grant_now'))->call('askGrant');
+    ActsInSchool::signedIn($a, $viewer);
+    $grant->call('confirmGrant')->assertForbidden();
+    Livewire::test(LeaveBalances::class)->assertOk()->assertDontSee(__('leave.balances.grant_now'))->call('askGrant')->assertForbidden();
+
+    // Adjust: those roles, and the custom viewer.
+    foreach ([...$adjusters, $viewer] as $user) {
+        ActsInSchool::signedIn($a, $admin);
+        $form = Livewire::test(LeaveStaffBalances::class, ['staff' => $staff])->assertOk()
+            ->set('adjustDays', '2')->set('adjustNote', 'Opening balance');
+        ActsInSchool::signedIn($a, $user);
+        $form->call('saveAdjustment')->assertForbidden();
+        Livewire::test(LeaveStaffBalances::class, ['staff' => $staff])->assertOk()->assertDontSee(__('leave.adjust.title', ['year' => 2026]))
+            ->assertDontSee(__('leave.adjust.title', ['year' => 2027]));
+    }
+    ActsInSchool::none();
+
+    expect(inSchool($a, fn (): int => LeaveYearOpening::query()->count() + LeaveLedgerLine::query()->count()))->toBe(0)
+        ->and(auditCount($a))->toBe($before);
+});
+
+it('refuses the leave requests, route, mount, the dialogs and the decisions, to every role without leave.request.decide', function (): void {
+    // The list and the request are on leave.request.decide (Stage 2 part 2 L5). Opening a dialog (askApprove,
+    // askReject) and deciding (confirmApprove, confirmReject) check it again on every request, so a page opened by a
+    // decider and acted on after the access changed is refused, and nothing is decided.
+    [$a] = twoSchools();
+    $admin = screenUser($a, Role::SchoolAdmin);
+    expect(ScreenPermissions::routePermission(LeaveRequestsIndex::class))->toBe('leave.request.decide')
+        ->and(ScreenPermissions::routePermission(LeaveRequestsShow::class))->toBe('leave.request.decide');
+
+    $outsiders = array_map(fn (Role $role): User => screenUser($a, $role), ScreenPermissions::rolesWithout('leave.request.decide'));
+    expect($outsiders)->not->toBeEmpty();
+    $request = inSchool($a, fn (): LeaveRequest => LeaveRequest::factory()->create());
+    ActsInSchool::none();
+    $before = auditCount($a);
+
+    foreach ($outsiders as $outsider) {
+        ActsInSchool::signedIn($a, $outsider);
+        Livewire::test(LeaveRequestsIndex::class)->assertForbidden();
+        Livewire::test(LeaveRequestsShow::class, ['request' => $request])->assertForbidden();
+
+        foreach (['askApprove', 'askReject', 'confirmApprove', 'confirmReject'] as $method) {
+            ActsInSchool::signedIn($a, $admin);
+            $page = Livewire::test(LeaveRequestsShow::class, ['request' => $request])->assertOk();
+            if (str_starts_with($method, 'confirm')) {
+                $page->call(str_replace('confirm', 'ask', $method))->set('reason', 'A reason given');
+            }
+            ActsInSchool::signedIn($a, $outsider);
+            $page->call($method)->assertForbidden();
+        }
+        ActsInSchool::none();
+    }
+
+    expect(inSchool($a, fn (): string => $request->refresh()->status->value))->toBe('waiting')
+        ->and(inSchool($a, fn (): int => LeaveLedgerLine::query()->count()))->toBe(0)
+        ->and(auditCount($a))->toBe($before);
+});
+
+it('refuses the staff attendance to every role without staff.attendance.view, and marking without staff.attendance.mark', function (): void {
+    // The staff board (Stage 2 part 2 D1) is neither a kit table nor a form: its write, mark(), needs its own
+    // permission, which the route's view permission does not give, so it is pinned here. Refused on mount without
+    // view; mark() is refused, on every request, to every role without mark, both on a page it opened itself (with
+    // view) and on one opened by the admin.
+    [$a] = twoSchools();
+    $admin = screenUser($a, Role::SchoolAdmin);
+    expect(ScreenPermissions::routePermission(StaffAttendance::class))->toBe('staff.attendance.view');
+
+    $outsiders = array_map(fn (Role $role): User => screenUser($a, $role), ScreenPermissions::rolesWithout('staff.attendance.view'));
+    expect($outsiders)->not->toBeEmpty()
+        ->and(ScreenPermissions::rolesWithout('staff.attendance.mark', has: 'staff.attendance.view'))->toBe([]);
+    // No built-in staff role sees the board without marking (support does, and is walked too), so marking is also
+    // probed with a custom role that only sees it.
+    $email = 'board-viewer@example.com';
+    $staff = inSchool($a, function () use ($email): StaffRecord {
+        $role = SchoolRole::factory()->create(['name' => 'Board viewer']);
+        SchoolRolePermission::factory()->create(['role_id' => $role->id, 'permission' => 'staff.attendance.view', 'granted' => true]);
+        $staff = StaffRecord::factory()->create(['email' => $email]);
+        StaffRole::factory()->forRole($role)->create(['staff_id' => $staff->id]);
+
+        return $staff;
+    });
+    $viewers = [app(IdentityBinder::class)->onVerified(Identifier::parse($email) ?? throw new LogicException('Not an email.'))];
+    ActsInSchool::none();
+    $viewers[] = ActsInSchool::asSupport($a);
+    ActsInSchool::none();
+    $before = auditCount($a);
+
+    foreach ($outsiders as $outsider) {
+        ActsInSchool::signedIn($a, $outsider);
+        Livewire::test(StaffAttendance::class)->assertForbidden();
+        ActsInSchool::none();
+    }
+
+    foreach ([...$outsiders, ...$viewers] as $user) {
+        ActsInSchool::signedIn($a, $admin);
+        $page = Livewire::test(StaffAttendance::class)->assertOk();
+        ActsInSchool::signedIn($a, $user);
+        $page->call('mark', $staff->id, 'present', 'not_marked')->assertForbidden();
+        ActsInSchool::none();
+    }
+
+    foreach ($viewers as $viewer) {
+        ActsInSchool::signedIn($a, $viewer);
+        Livewire::test(StaffAttendance::class)->assertOk()->call('mark', $staff->id, 'absent', 'not_marked')->assertForbidden();
+        ActsInSchool::none();
+    }
+
+    expect(inSchool($a, fn (): int => StaffAttendanceDay::query()->count()))->toBe(0)
+        ->and(auditCount($a))->toBe($before);
 });
 
 it('refuses the module switches, mount and switch, to every role without settings.modules.manage', function (): void {
@@ -454,6 +673,59 @@ it('refuses the parents with no email list, route and mount, to every role witho
         $mounted->call('nextPage')->assertForbidden();
         ActsInSchool::none();
     }
+});
+
+it('refuses the staff page, route and mount, to every role without people.staff.view', function (): void {
+    // A read-only page in its own view (P2), neither a kit table nor a form: pinned here. Refused on mount, and on a
+    // later request too (the access is resolved per request).
+    [$a] = twoSchools();
+    $admin = screenUser($a, Role::SchoolAdmin);
+    $staff = RouteWalker::makeIn($a, StaffRecord::class);
+    $outsiders = array_map(fn (Role $role): User => screenUser($a, $role), ScreenPermissions::rolesWithout('people.staff.view'));
+
+    expect(ScreenPermissions::routePermission(StaffShow::class))->toBe('people.staff.view')
+        ->and($outsiders)->not->toBeEmpty();
+
+    foreach ($outsiders as $outsider) {
+        ActsInSchool::signedIn($a, $outsider);
+        Livewire::test(StaffShow::class, ['staff' => $staff])->assertForbidden();
+
+        ActsInSchool::signedIn($a, $admin);
+        $mounted = Livewire::test(StaffShow::class, ['staff' => $staff])->assertOk();
+        ActsInSchool::signedIn($a, $outsider);
+        $mounted->call('$refresh')->assertForbidden();
+        ActsInSchool::none();
+    }
+});
+
+it('refuses the staff page\'s documents, download and void, to every role without people.staff.private', function (): void {
+    // The Documents section of the staff page (P4): its buttons are the page's own methods, not a kit table's row
+    // actions, so they are pinned here. Each is refused on a page someone who may opened (the access is per request).
+    [$a] = twoSchools();
+    $admin = screenUser($a, Role::SchoolAdmin);
+    $staff = RouteWalker::makeIn($a, StaffRecord::class);
+    $document = inSchool($a, fn (): StaffDocument => StaffDocument::factory()->create(['staff_id' => $staff->getKey()]));
+    // Every role that may open the page but not see private details.
+    $outsiders = array_map(fn (Role $role): User => screenUser($a, $role), ScreenPermissions::rolesWithout('people.staff.private', has: 'people.staff.view'));
+    expect($outsiders)->not->toBeEmpty();
+    $before = auditCount($a);
+
+    foreach ($outsiders as $outsider) {
+        foreach (['download', 'askVoidOf'] as $method) {
+            ActsInSchool::signedIn($a, $admin);
+            $page = Livewire::test(StaffShow::class, ['staff' => $staff])->assertOk();
+            ActsInSchool::signedIn($a, $outsider);
+            $page->call($method, $document->id)->assertForbidden();
+        }
+        ActsInSchool::signedIn($a, $admin);
+        $page = Livewire::test(StaffShow::class, ['staff' => $staff])->call('askVoidOf', $document->id)->set('reason', 'Not theirs');
+        ActsInSchool::signedIn($a, $outsider);
+        $page->call('void')->assertForbidden();
+        ActsInSchool::none();
+    }
+
+    expect(auditCount($a))->toBe($before)
+        ->and(inSchool($a, fn (): mixed => StaffDocument::query()->findOrFail($document->id)->voided_at))->toBeNull();
 });
 
 it('refuses the attendance reports, route and mount, to every role without attendance.reports.view_own', function (): void {

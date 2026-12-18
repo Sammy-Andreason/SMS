@@ -25,12 +25,13 @@ function attendanceStrings(): array
 it('declares attendance and discipline as feature modules with no switch', function (): void {
     $modules = app(ModuleList::class);
 
-    foreach (['attendance', 'discipline'] as $key) {
+    // Attendance also reads Leave, for whether a class facilitator is away (part 2 D2, T2).
+    foreach (['attendance' => ['school', 'people', 'leave'], 'discipline' => ['school', 'people']] as $key => $dependsOn) {
         $manifest = $modules->manifest($key);
         expect($manifest)->toBeInstanceOf(ModuleManifest::class)
             ->and($manifest?->tier)->toBe(ModuleManifest::TIER_FEATURE)
             ->and($manifest?->isSwitchable())->toBeFalse()
-            ->and($manifest?->dependsOn)->toBe(['school', 'people']);
+            ->and($manifest?->dependsOn)->toBe($dependsOn);
     }
 
     // Always on in any school, never on the module switch.

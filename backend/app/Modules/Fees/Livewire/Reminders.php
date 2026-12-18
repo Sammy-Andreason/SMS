@@ -23,14 +23,18 @@ use Livewire\Attributes\Layout;
 use Livewire\Component;
 
 /**
- * `/fees/reminders` (design 7.1, 9.2, D30, D31; C13): overdue SMS reminders on or off, the days of the steps, the
+ * `/fees/reminders` (design 7.1, 9.2, D30, D31; C13): overdue reminders on or off, how they go (Stage 2 part 3,
+ * P24: "In the app and by email", the default, or "By SMS"), the days of the steps, the
  * repeat after the last, the time of day, and the text with its placeholders (SaveReminderSettings); a preview of who
  * would get one today, read as the run reads it (SendFeeReminders::due(): the same arrears, steps and recipients),
  * a page of it (PREVIEW) with how many in all (the arrears and their reminders read in one statement, the
  * reminders only those of the students in arrears, by the unique index: review M7; nothing at all while off, M8),
  * each with the text they would get and its SMS segments (G16); this month's SMS count against the school's cap;
- * and a warning while no SMS gateway is set up (phase C review I5). The log is its own page (RemindersLog). Never a
- * guardian's phone.
+ * and a warning while no SMS gateway is set up (phase C review I5). The SMS parts (the cap, the gateway warning, the
+ * text and its segments) show only while the form's choice is SMS; by the app the preview names the guardian the
+ * app tells (no phone needed, P25) with the notice's fixed text (P26). The screen follows the choice on the form, not
+ * the saved one (P93), so each choice shows what it means before it is saved. The log is its own page
+ * (RemindersLog). Never a guardian's phone.
  * fees.reminder.schedule (the accountant's, the principal's and the school admin's: the holders of either setting
  * permission, E1 review I2), checked on mount and on save; the Action checks the settings' own permissions. The log is
  * linked for fees.reminder.manage only.
@@ -47,10 +51,13 @@ class Reminders extends Component
     private const array FIELDS = [
         'repeat_days' => 'repeatDays', 'send_at' => 'sendAt',
         ReminderSettings::ENABLED => 'enabled', ReminderSettings::DAYS => 'days', ReminderSettings::REPEAT => 'repeatDays',
-        ReminderSettings::SEND_AT => 'sendAt', ReminderSettings::TEMPLATE => 'template',
+        ReminderSettings::SEND_AT => 'sendAt', ReminderSettings::TEMPLATE => 'template', ReminderSettings::CHANNEL => 'channel',
     ];
 
     public bool $enabled = true;
+
+    /** How reminders go: `app` or `sms` (ReminderSettings::CHANNELS). */
+    public string $channel = ReminderSettings::CHANNEL_APP;
 
     /** The days of the steps as typed: `3, 10, 20`. */
     public string $days = '';
@@ -67,6 +74,7 @@ class Reminders extends Component
 
         $settings = app(ReminderSettings::class);
         $this->enabled = $settings->enabled();
+        $this->channel = $settings->channel();
         $this->days = implode(', ', $settings->days());
         $this->repeatDays = (string) $settings->repeatDays();
         $this->sendAt = $settings->sendAt();
@@ -78,7 +86,7 @@ class Reminders extends Component
         $this->requirePermission(FeesPermission::REMINDER_SCHEDULE);
 
         $repeat = ctype_digit(trim($this->repeatDays)) ? (int) trim($this->repeatDays) : 0;
-        if ($this->attempt(fn () => app(SaveReminderSettings::class)->handle($this->enabled, $this->days, $repeat, trim($this->sendAt), $this->template), fields: self::FIELDS)) {
+        if ($this->attempt(fn () => app(SaveReminderSettings::class)->handle($this->enabled, $this->days, $repeat, trim($this->sendAt), $this->template, $this->channel), fields: self::FIELDS)) {
             $this->showSaved(__('fees.reminders.saved'));
         }
     }
@@ -97,7 +105,8 @@ class Reminders extends Component
         $shown = array_slice($due, 0, self::PREVIEW);
         $ids = array_map(fn ($one): string => $one->studentId, $shown);
         $students = Student::query()->whereIn('id', $ids)->get()->keyBy('id');
-        $guardians = ReminderRecipient::forStudents($ids);
+        $bySms = $this->channel === ReminderSettings::CHANNEL_SMS;
+        $guardians = ReminderRecipient::forStudents($ids, needsPhone: $bySms);
 
         $rows = [];
         foreach ($shown as $one) {
@@ -105,7 +114,7 @@ class Reminders extends Component
             if ($student === null) {
                 continue;
             }
-            $text = $sender->text($one, $student->first_name, $today);
+            $text = $bySms ? $sender->text($one, $student->first_name, $today) : $sender->notice($one, $student->first_name, $today)->body;
             $rows[] = [
                 'student' => $student->fullName(),
                 'url' => route('fees.students.show', ['school' => app(CurrentSchool::class)->require(), 'student' => $student->id]),
@@ -114,14 +123,16 @@ class Reminders extends Component
                 'amount' => $one->amount->format(),
                 'since' => $one->since->translatedFormat('j F Y'),
                 'text' => $text,
-                'segments' => $sms->segments($text),
+                'segments' => $bySms ? $sms->segments($text) : null,
             ];
         }
 
         return view('fees::livewire.reminders', [
             'on' => $on,
-            // No SMS gateway set up (phase C review I5): the run reminds nobody, and the screen says why.
-            'noGateway' => ! app(Notifier::class)->smsReady(),
+            'bySms' => $bySms,
+            'channels' => array_combine(ReminderSettings::CHANNELS, array_map(fn (string $channel): string => (string) __('fees.reminders.channel_'.$channel), ReminderSettings::CHANNELS)),
+            // By SMS with no SMS gateway set up (phase C review I5): the run reminds nobody, and the screen says why.
+            'noGateway' => $bySms && ! app(Notifier::class)->smsReady(),
             'rows' => $rows,
             'total' => count($due),
             'more' => count($due) - count($rows),

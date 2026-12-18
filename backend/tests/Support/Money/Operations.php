@@ -20,6 +20,7 @@ use App\Modules\Fees\Actions\ApproveConcession;
 use App\Modules\Fees\Actions\ApproveDepositRelease;
 use App\Modules\Fees\Actions\ApproveRefund;
 use App\Modules\Fees\Actions\CancelCharge;
+use App\Modules\Fees\Actions\ConfirmPaymentClaim;
 use App\Modules\Fees\Actions\GenerateDues;
 use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\Input\RecordDepositInput;
@@ -74,6 +75,7 @@ use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Models\FeeScheduleVersion;
@@ -178,7 +180,7 @@ use Tests\Support\Pdf;
  * petty cash float (out of the float refused when it would take any day below nothing, as a voucher is), a transfer
  * voided (a top-up already spent refused), a bank charge or interest (the default counter account or one chosen) and
  * its void; pilot plan B2.2a and B2.2b a security deposit taken and voided, and B2.3 an opening deposit, valid only
- * while the switch-over month is open.
+ * while the switch-over month is open; Stage 2 part 3 F5 a parent's payment claim confirmed through RecordPayment.
  */
 final class Operations
 {
@@ -245,6 +247,7 @@ final class Operations
                 new Operation('propose and approve a concession', ApproveConcession::class, 2, self::concession(...)),
                 new Operation('record a payment', RecordPayment::class, 3, self::payment(...)),
                 new Operation('record a payment for a closed month on today\'s date', RecordPayment::class, 2, self::paymentOnToday(...)),
+                new Operation('confirm a payment claim', ConfirmPaymentClaim::class, 2, self::claim(...)),
                 new Operation('apply advance', ApplyAdvance::class, 2, self::applyAdvance(...)),
                 new Operation('pay a pay-by charge in time', SettlePlanDiscount::class, 2, self::payInTime(...)),
                 new Operation('void a payment', VoidPayment::class, 2, self::voidPayment(...)),
@@ -794,6 +797,30 @@ final class Operations
     private static function depositReleasesWaiting(MoneyProperty $run): array
     {
         return array_values(FeeDepositRelease::query()->whereKey(array_keys($run->depositReleases))->where('status', DepositReleaseStatus::Requested)->orderBy('id')->get(['id'])->map(fn (FeeDepositRelease $release): string => $release->id)->all());
+    }
+
+    /**
+     * A parent's payment proof (F5): a waiting claim made by factory for one of the real school's students, by mBoB or
+     * MPay, on a day of the run's months up to today, for part of what they owe or up to half as much again (advance),
+     * with a journal number of its own (all digits, so never one of payment()'s), then confirmed by the accountant into
+     * the run's bank account through RecordPayment (P6). A replay confirms the same claim again and is refused as
+     * checked already; its paid date in a closed month is a valid refusal, the claim left waiting.
+     */
+    private static function claim(MoneyProperty $run): Step
+    {
+        $on = min($run->date(), CalendarDay::of(app(SchoolClock::class)->today()));
+        $student = $run->pick($run->enrolments)->student_id;
+        $amount = Money::chhetrum(max(1, intdiv((Outstanding::perStudent()[$student]->chhetrum ?? 0) * $run->rng->getInt(1, 150), 100)));
+        $journal = (string) (70_000_000 + FeePaymentClaim::query()->count() + 1);
+        $claim = FeePaymentClaim::factory()->create([
+            'student_id' => $student, 'amount' => $amount, 'method' => $run->pick([PaymentMethod::Mbob, PaymentMethod::Mpay]),
+            'journal_number' => $journal, 'journal_key' => $journal, 'paid_on' => $on->toDateString(),
+        ]);
+
+        return new Step('confirm a payment claim', "claim {$claim->id} of {$amount->format()} paid on {$on->toDateString()}, confirmed", function () use ($run, $claim): void {
+            $run->signInAccountant();
+            $run->paid(app(ConfirmPaymentClaim::class)->handle($claim, $run->bankAccountId));
+        }, [self::PAYMENT_PERIOD_CLOSED, 'form|fees.claim.not_waiting'], $run->monthOf($on));
     }
 
     /**

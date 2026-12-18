@@ -15,11 +15,14 @@ use App\Modules\Fees\Support\ReminderDue;
 use App\Modules\Fees\Support\ReminderRecipient;
 use App\Modules\Fees\Support\ReminderSettings;
 use App\Modules\Fees\Support\ReminderText;
+use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\Student;
 use App\Platform\Audit\AuditWriter;
 use App\Platform\Database\ScrubbedFailure;
 use App\Platform\Database\Transactions;
+use App\Platform\Identity\SubjectKind;
 use App\Platform\Money\Money;
+use App\Platform\Notifications\AppNotice;
 use App\Platform\Notifications\Notifier;
 use App\Platform\Notifications\Recipient;
 use App\Platform\Notifications\SmsCapReached;
@@ -48,14 +51,28 @@ use Throwable;
  * student's transaction back, is reported and counted `failed`, and the run goes on: one bad row never stops the
  * school's reminders.
  *
+ * By the app (`fees.reminders.channel` = `app`, the default; Stage 2 part 3, P24 to P26), the same students, steps,
+ * claims and rows, but each is told through Notifier::notify() as `fees.overdue_reminder_app`: an inbox row for the
+ * guardian ReminderRecipient names with no phone needed (P25), a push to each phone they are signed in on (the
+ * type, the school and the student only), and an email when they have one (the fixed subject, naming no child).
+ * The text is the fixed `fees.notice.overdue.*` lines (notice()): the school's template is the SMS's only (P26).
+ * Recorded `notified`, or `skipped_no_parent` for a student with no current guardian; any error `failed`, reported
+ * as the SMS's are. No SMS gateway is needed and the SMS cap does not apply.
+ *
  * Writes one `fees.reminder.run` audit event with the counts (design 6.4: counts, not one per SMS), which is also the
- * day's "done" mark (SendFeeRemindersJob::isDue). Switched off (`fees.reminders.enabled`), it does nothing. With no
- * SMS gateway set up (Notifier::smsReady(), phase C review I5) it reminds nobody, writes no reminder, and its audit
- * says `no_gateway`; the Reminders screen says so too. A job's
+ * day's "done" mark (SendFeeRemindersJob::isDue). Switched off (`fees.reminders.enabled`), it does nothing. By SMS
+ * with no SMS gateway set up (Notifier::smsReady(), phase C review I5) it reminds nobody, writes no reminder, and its
+ * audit says `no_gateway`; the Reminders screen says so too. A job's
  * Action: there is no person to check a permission of (the settings are SaveReminderSettings').
  */
 final readonly class SendFeeReminders
 {
+    /** The notification type of a reminder by the app (module.php: inbox, push and email). */
+    public const string APP_TYPE = 'fees.overdue_reminder_app';
+
+    /** What the app opens from a reminder: the child's fees (its id is the student's). */
+    public const string NOTICE_TARGET = 'fees.child';
+
     public function __construct(
         private Notifier $notifier,
         private ReminderSettings $reminders,
@@ -67,17 +84,18 @@ final readonly class SendFeeReminders
      * $progress, when given, is told the counts after each student (the job keeps them for a timeout's audit).
      *
      * @param  (Closure(array<string, mixed>): void)|null  $progress
-     * @return array{enabled: bool, as_of: string, no_gateway: bool, in_arrears: int, due: int, sent: int, skipped_no_phone: int, skipped_cap: int, failed: int, already: int, stopped_at_cap: bool}
+     * @return array{enabled: bool, as_of: string, no_gateway: bool, in_arrears: int, due: int, sent: int, skipped_no_phone: int, skipped_cap: int, failed: int, notified: int, skipped_no_parent: int, already: int, stopped_at_cap: bool}
      */
     public function handle(CarbonImmutable $today, ?Closure $progress = null): array
     {
-        $counts = ['enabled' => $this->reminders->enabled(), 'as_of' => $today->toDateString(), 'no_gateway' => false, 'in_arrears' => 0, 'due' => 0, 'sent' => 0, 'skipped_no_phone' => 0, 'skipped_cap' => 0, 'failed' => 0, 'already' => 0, 'stopped_at_cap' => false];
+        $counts = ['enabled' => $this->reminders->enabled(), 'as_of' => $today->toDateString(), 'no_gateway' => false, 'in_arrears' => 0, 'due' => 0, 'sent' => 0, 'skipped_no_phone' => 0, 'skipped_cap' => 0, 'failed' => 0, 'notified' => 0, 'skipped_no_parent' => 0, 'already' => 0, 'stopped_at_cap' => false];
         if (! $counts['enabled']) {
             return $counts;
         }
-        // No SMS gateway set up (phase C review I5): nobody is reminded and no step is used up; the run's audit says
-        // so, and the steps are owed the first run after a gateway is set up.
-        if (! $this->notifier->smsReady()) {
+        // By SMS with no SMS gateway set up (phase C review I5): nobody is reminded and no step is used up; the run's
+        // audit says so, and the steps are owed the first run after a gateway is set up. The app needs none.
+        $byApp = $this->reminders->byApp();
+        if (! $byApp && ! $this->notifier->smsReady()) {
             $counts['no_gateway'] = true;
             $this->audit->record(ReminderOutcome::RUN_AUDIT, after: $counts);
 
@@ -94,7 +112,7 @@ final readonly class SendFeeReminders
 
         foreach ($due as $one) {
             try {
-                $outcome = $this->remind($one->studentId, $today, $waiting);
+                $outcome = $this->remind($one->studentId, $today, $waiting, $byApp);
             } catch (Throwable $e) {
                 // Never the error itself: a query's bindings may hold the guardian's phone (review M10).
                 report(ScrubbedFailure::of("Fee reminder for student [{$one->studentId}]", $e));
@@ -127,6 +145,8 @@ final readonly class SendFeeReminders
     {
         $today = CarbonImmutable::parse($today->toDateString());
         $arrears ??= StudentsInArrears::withReminders($today);
+        // Nobody in arrears: nobody is due, and the reminder days are not read (stored days that fall back stop a run
+        // only when someone is in arrears).
         if ($arrears === []) {
             return [];
         }
@@ -140,7 +160,8 @@ final readonly class SendFeeReminders
             }
             $step = ReminderSchedule::stepDue($owed['since'], $today, $days, $repeat, $owed['lastTaken'], $owed['lastSent'], ReminderSettings::MIN_GAP_DAYS);
             if ($step !== null) {
-                $due[] = new ReminderDue((string) $studentId, $step, $owed['amount'], $owed['since']);
+                // The cast is for the type alone: a student id key is a UUID, never read as an int.
+                $due[] = new ReminderDue((string) $studentId, $step, $owed['amount'], $owed['since']); // @pest-mutate-ignore: RemoveStringCast
             }
         }
 
@@ -154,6 +175,27 @@ final readonly class SendFeeReminders
     }
 
     /**
+     * What $one's reminder by the app says (P26): the fixed `fees.notice.overdue.*` lines with the first name, the
+     * amount (Money::format) and the overdue day (ReminderText::day), opening the child's fees. The title and body
+     * are the inbox's and the email's text; the email's subject names no child and no amount, and a push carries
+     * neither (the Notifier).
+     */
+    public function notice(ReminderDue $one, string $firstName, CarbonImmutable $today): AppNotice
+    {
+        $values = ['first_name' => $firstName, 'amount' => $one->amount->format(), 'date' => ReminderText::day($one->since, $today)];
+
+        // The (string) casts are for the type alone: each key is a line of lang/en.json, so __() gives a string.
+        return new AppNotice(
+            (string) __('fees.notice.overdue.title', $values), // @pest-mutate-ignore: RemoveStringCast
+            (string) __('fees.notice.overdue.body', $values), // @pest-mutate-ignore: RemoveStringCast
+            self::NOTICE_TARGET,
+            $one->studentId,
+            $one->studentId,
+            (string) __('fees.notice.overdue.subject'), // @pest-mutate-ignore: RemoveStringCast
+        );
+    }
+
+    /**
      * One student's reminder in its own transaction: what it came to, or null when it was not owed after all. The
      * arrears are read again under the claim (a payment, a request or another run since the list was read), but who
      * waits to be settled is the run's $waiting (C13 review N2): it changes only when a student leaves or comes back,
@@ -162,22 +204,28 @@ final readonly class SendFeeReminders
      *
      * @param  list<string>  $waiting
      */
-    private function remind(string $studentId, CarbonImmutable $today, array $waiting): ?ReminderOutcome
+    private function remind(string $studentId, CarbonImmutable $today, array $waiting, bool $byApp): ?ReminderOutcome
     {
-        return Transactions::run(function () use ($studentId, $today, $waiting): ?ReminderOutcome {
+        return Transactions::run(function () use ($studentId, $today, $waiting, $byApp): ?ReminderOutcome {
             ReminderClaims::claim($studentId, $today);
             // Read again under the claim: paid, a request made, or written by another run, since the list was read.
             $one = $this->due($today, StudentsInArrears::withReminders($today, [$studentId], $waiting))[0] ?? null;
             if ($one === null) {
                 return null;
             }
-            FeeEnrolmentLocks::students([$studentId]);
+            // The lock order of a student's fee work (design 5.5): the student FOR KEY SHARE first. The reminder's own
+            // insert takes the same lock through its foreign key, so leaving it out changes only when the lock is
+            // taken, which no single test can see; it keeps the order every fee writer shares.
+            FeeEnrolmentLocks::students([$studentId]); // @pest-mutate-ignore: RemoveMethodCall,RemoveArrayItem
             $student = Student::query()->findOrFail($studentId);
-            $guardian = ReminderRecipient::forStudents([$studentId])[$studentId] ?? null;
+            $guardian = ReminderRecipient::forStudents([$studentId], needsPhone: ! $byApp)[$studentId] ?? null;
 
             $delivery = null;
             $guardianId = null;
-            if ($guardian === null || $guardian->phone === null) {
+            if ($byApp) {
+                $guardianId = $guardian?->id;
+                $outcome = $guardian === null ? ReminderOutcome::SkippedNoParent : $this->notifyByApp($guardian, $one, $student->first_name, $today);
+            } elseif ($guardian === null || $guardian->phone === null) {
                 $outcome = ReminderOutcome::SkippedNoPhone;
             } else {
                 $guardianId = $guardian->id;
@@ -208,5 +256,22 @@ final readonly class SendFeeReminders
 
             return $outcome;
         });
+    }
+
+    /**
+     * Tells $guardian of $one by the app: `notified`, or `failed` when the Notifier raised (its own transaction, a
+     * savepoint, rolled back: no inbox row, push or email is left), reported by its class and the student only.
+     */
+    private function notifyByApp(Guardian $guardian, ReminderDue $one, string $firstName, CarbonImmutable $today): ReminderOutcome
+    {
+        try {
+            $this->notifier->notify(self::APP_TYPE, new Recipient(SubjectKind::Guardian->value, $guardian->id, null, $guardian->email), $this->notice($one, $firstName, $today));
+
+            return ReminderOutcome::Notified;
+        } catch (Throwable $e) {
+            report(ScrubbedFailure::of("Fee reminder notice for student [{$one->studentId}]", $e));
+
+            return ReminderOutcome::Failed;
+        }
     }
 }

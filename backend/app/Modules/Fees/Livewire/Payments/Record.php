@@ -376,7 +376,7 @@ class Record extends Component
         if ($finding->refusal !== null) {
             $this->addError('bankRef', $finding->refusal->message());
         }
-        $this->warnings = array_map(fn (DuplicateWarning $warning): string => $warning->message(), $finding->warnings);
+        $this->warnings = $finding->warningMessages();
         $this->offerSameTransfer = array_any($finding->warnings, fn (DuplicateWarning $warning): bool => $warning->kind === DuplicateWarningKind::Deposit);
     }
 

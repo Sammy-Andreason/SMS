@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Attendance\Queries;
 
+use App\Modules\Leave\Contracts\StaffAway;
 use App\Modules\People\Models\Staff;
 use App\Modules\School\Models\Section;
 use App\Platform\Authorization\Role;
@@ -55,10 +56,13 @@ final readonly class RollCallTaker
             ->toBase();
     }
 
-    /** Part 1: always false. Part 2 replaces only this body with its approved-leave check (through a Leave contract). */
+    /**
+     * Whether $staffId is away on $date, asked of Leave's StaffAway (Stage 2 part 2 D2, T35): approved full-day leave or
+     * an office leave mark, unless they are marked present that day. Up to two queries a call (T211).
+     */
     private function isAway(string $staffId, CarbonImmutable $date): bool
     {
-        return false;
+        return app(StaffAway::class)->isAwayOn($staffId, $date);
     }
 
     /** @param  list<string>  $activeStaff  the ids of the not-archived staff among the class facilitators */
@@ -79,7 +83,9 @@ final readonly class RollCallTaker
      */
     private static function ids(array $ids): array
     {
-        return array_values(array_filter($ids, is_string(...)));
+        // For the type checker: pluck('id') of a uuid key is already a list of strings, so both wrappers are
+        // equivalent mutants (Phase D fix wave, T226).
+        return array_values(array_filter($ids, is_string(...))); // @pest-mutate-ignore: UnwrapArrayFilter,UnwrapArrayValues
     }
 
     /** The first not-archived staff member holding the built-in principal role, by name (S41). */

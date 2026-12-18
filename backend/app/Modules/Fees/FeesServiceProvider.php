@@ -23,6 +23,7 @@ use App\Modules\Fees\Models\FeeEnrolmentHead;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Models\FeeScheduleLine;
@@ -88,6 +89,7 @@ class FeesServiceProvider extends ServiceProvider
             'fees.class_acceptance' => FeeClassAcceptance::class,
             'fees.deposit' => FeeDeposit::class,
             'fees.deposit_release' => FeeDepositRelease::class,
+            FeePaymentClaim::TARGET_KIND => FeePaymentClaim::class,
         ]);
     }
 }

@@ -137,12 +137,12 @@ it('creates a custom role holding exactly the ticked permissions', function (): 
         ->and($role->description)->toBe('Keeps the school website')
         ->and($role->built_in)->toBeNull()
         ->and($role->fresh()?->built_in)->toBeNull()
-        ->and($role->grantedKeys())->toBe(['people.student.view', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'school.structure.view'])
-        ->and(array_filter(ssrRows($role)))->toBe(['people.student.view' => true, 'platform.files.download' => true, 'platform.inbox.view' => true, 'school.calendar.view' => true, 'school.structure.view' => true]);
+        ->and($role->grantedKeys())->toBe(['leave.request.create', 'people.student.view', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'school.structure.view', 'staff.attendance.check_in'])
+        ->and(array_filter(ssrRows($role)))->toBe(['leave.request.create' => true, 'people.student.view' => true, 'platform.files.download' => true, 'platform.inbox.view' => true, 'school.calendar.view' => true, 'school.structure.view' => true, 'staff.attendance.check_in' => true]);
 
     // A together set ticked as its first permission is stored whole; what follows from it (approvals.view) too.
     $approver = ssrSave(['name' => 'Fee approver', 'permissions' => ['fees.concession.approve']]);
-    expect($approver->grantedKeys())->toBe(['approvals.view', 'fees.cancellation.approve', 'fees.concession.approve', 'fees.deposit.approve', 'fees.refund.approve', 'fees.writeoff.approve', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view']);
+    expect($approver->grantedKeys())->toBe(['approvals.view', 'fees.cancellation.approve', 'fees.concession.approve', 'fees.deposit.approve', 'fees.refund.approve', 'fees.writeoff.approve', 'leave.request.create', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'staff.attendance.check_in']);
 });
 
 it('refuses anyone without school.roles.manage, support included', function (): void {
@@ -182,7 +182,7 @@ it('keeps the locked ticks on the school admin role whatever is sent', function 
     $saved = ssrSave(['name' => $admin->name, 'permissions' => []], $admin);
 
     expect($saved->built_in)->toBe(Role::SchoolAdmin)
-        ->and($saved->grantedKeys())->toBe(['people.staff.manage', 'people.staff.view', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'school.roles.manage'])
+        ->and($saved->grantedKeys())->toBe(['leave.request.create', 'people.staff.manage', 'people.staff.view', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'school.roles.manage', 'staff.attendance.check_in'])
         ->and(app(RoleRules::class)->locked($saved))->toBe(['people.staff.manage', 'people.staff.view', 'school.roles.manage']);
 });
 
@@ -224,7 +224,7 @@ it('records a removed permission as taken away, not deleted', function (): void 
 
     $role = ssrSave(['name' => 'Website editor', 'permissions' => ['school.structure.view']], $role);
     expect(array_intersect_key(ssrRows($role), array_flip(['people.student.view', 'platform.files.download', 'school.structure.view'])))->toBe(['people.student.view' => false, 'platform.files.download' => true, 'school.structure.view' => true])
-        ->and($role->grantedKeys())->toBe(['platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'school.structure.view']);
+        ->and($role->grantedKeys())->toBe(['leave.request.create', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'school.structure.view', 'staff.attendance.check_in']);
 
     // Ticked again: the same row, granted again.
     $row = SchoolRolePermission::query()->where('role_id', $role->id)->where('permission', 'people.student.view')->sole();
@@ -262,9 +262,9 @@ it('stores every offered tick a custom role leaves off as false, a together set 
         ->and($rows)->toHaveKey('fees.refund.approve', false)
         ->and($rows)->not->toHaveKey('approvals.view')
         ->and($rows)->not->toHaveKey('fees.reminder.schedule')
-        ->and($role->grantedKeys())->toBe(['platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'school.structure.view'])
+        ->and($role->grantedKeys())->toBe(['leave.request.create', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'school.structure.view', 'staff.attendance.check_in'])
         // Nothing changed in what the role may do beyond its ticks, so the event names only those.
-        ->and(ssrChanges($role)[0]->after)->toBe(['added' => ['platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'school.structure.view'], 'removed' => []]);
+        ->and(ssrChanges($role)[0]->after)->toBe(['added' => ['leave.request.create', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'school.structure.view', 'staff.attendance.check_in'], 'removed' => []]);
 });
 
 it('audits the permissions added and removed in one event, with who did it', function (): void {
@@ -278,7 +278,7 @@ it('audits the permissions added and removed in one event, with who did it', fun
 
     $events = ssrChanges($role);
     expect($events)->toHaveCount(2)
-        ->and($events[0]->after)->toBe(['added' => ['people.student.view', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view'], 'removed' => []])
+        ->and($events[0]->after)->toBe(['added' => ['leave.request.create', 'people.student.view', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'staff.attendance.check_in'], 'removed' => []])
         ->and($events[1]->after)->toBe(['added' => ['school.class.manage', 'school.structure.view'], 'removed' => ['people.student.view']])
         ->and($events[1]->actor_user_id)->toBe($admin->id)
         ->and($events[1]->subject_type)->toBe('platform.school_role')
@@ -360,7 +360,7 @@ it('refuses deleting a built-in role, and a custom role still held by an archive
     $holders = app(RoleHolders::class);
     expect(refusedWith(fn () => app(DeleteSchoolRole::class)->handle($custom)))->toBe('role|settings.roles.delete_held')
         ->and(SchoolRole::query()->find($custom->id))->not->toBeNull()
-        ->and(array_filter(ssrRows($custom)))->toBe(['people.student.view' => true, 'platform.files.download' => true, 'platform.inbox.view' => true, 'school.calendar.view' => true])
+        ->and(array_filter(ssrRows($custom)))->toBe(['leave.request.create' => true, 'people.student.view' => true, 'platform.files.download' => true, 'platform.inbox.view' => true, 'school.calendar.view' => true, 'staff.attendance.check_in' => true])
         // The list counts active holders only; the delete counts the archived one too.
         ->and($holders->isHeld($custom->id))->toBeTrue()
         ->and($holders->activeCounts())->not->toHaveKey($custom->id)
@@ -383,8 +383,9 @@ it('deletes an unheld custom role and its permission rows, audited', function ()
     expect(SchoolRole::query()->find($custom->id))->toBeNull()
         ->and(SchoolRolePermission::query()->where('role_id', $custom->id)->count())->toBe(0)
         // Every row goes, the false ones too (R29): one per offered tick, four more for the Fees approvals set, and
-        // every staff role's three (platform.files.download, platform.inbox.view, school.calendar.view).
-        ->and(count($rows))->toBe(count(app(RoleRules::class)->offeredKeys($custom)) + 7)
+        // every staff role's five (platform.files.download, platform.inbox.view, school.calendar.view,
+        // staff.attendance.check_in, leave.request.create).
+        ->and(count($rows))->toBe(count(app(RoleRules::class)->offeredKeys($custom)) + 9)
         ->and(AuditEvent::query()->whereIn('subject_id', $rows)->where('action', 'platform.school_role_permission.deleted')->count())->toBe(count($rows))
         ->and($deleted->actor_user_id)->toBe($admin->id)
         ->and($deleted->before['name'] ?? null)->toBe('Website editor')
@@ -413,7 +414,7 @@ it('answers a delete that loses the race to a staff save as held, and leaves bot
             ->and($refusal)->toBe('role|settings.roles.delete_held')
             ->and($waited)->toBeGreaterThan(0.5)
             ->and(SchoolRole::query()->find($custom->id))->not->toBeNull()
-            ->and(array_filter(ssrRows($custom)))->toBe(['people.student.view' => true, 'platform.files.download' => true, 'platform.inbox.view' => true, 'school.calendar.view' => true])
+            ->and(array_filter(ssrRows($custom)))->toBe(['leave.request.create' => true, 'people.student.view' => true, 'platform.files.download' => true, 'platform.inbox.view' => true, 'school.calendar.view' => true, 'staff.attendance.check_in' => true])
             ->and(StaffRole::query()->where('role_id', $custom->id)->pluck('staff_id')->all())->toBe([$staff->id]);
     });
 });
@@ -448,7 +449,7 @@ it('runs two saves of one role one after the other, both answered without a raw 
     ssrRace(function (School $school, Closure $held): void {
         // Made as a role saved before R29 would be: true rows only, so the other request has a row to insert.
         $custom = SchoolRole::factory()->create(['name' => 'Website editor']);
-        foreach (['people.student.view', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view'] as $permission) {
+        foreach (['leave.request.create', 'people.student.view', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'staff.attendance.check_in'] as $permission) {
             SchoolRolePermission::factory()->create(['role_id' => $custom->id, 'permission' => $permission, 'granted' => true]);
         }
 
@@ -469,7 +470,7 @@ it('runs two saves of one role one after the other, both answered without a raw 
         expect($holder->output())->toBe('saving')
             ->and($waited)->toBeGreaterThan(0.5)
             ->and($saved->name)->toBe('Website editor')
-            ->and(array_filter(ssrRows($custom)))->toBe(['people.student.view' => true, 'platform.files.download' => true, 'platform.inbox.view' => true, 'school.calendar.view' => true, 'school.class.manage' => true, 'school.structure.view' => true])
+            ->and(array_filter(ssrRows($custom)))->toBe(['leave.request.create' => true, 'people.student.view' => true, 'platform.files.download' => true, 'platform.inbox.view' => true, 'school.calendar.view' => true, 'school.class.manage' => true, 'school.structure.view' => true, 'staff.attendance.check_in' => true])
             ->and(end($changes)->after ?? null)->toBe(['added' => ['school.class.manage'], 'removed' => []]);
     });
 });
@@ -550,8 +551,8 @@ it('refuses a save made on grants that changed since they were read, and writes 
         ->and($custom->fresh()?->name)->toBe('Website editor');
 
     // Read again, the save goes through; with no `held` sent (a caller other than the form) nothing is compared.
-    expect(ssrSave(['name' => 'Web editor', 'permissions' => ['people.student.view'], 'held' => $custom->grantedKeys()], $custom)->grantedKeys())->toBe(['people.student.view', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view'])
-        ->and(ssrSave(['name' => 'Web editor', 'permissions' => ['school.structure.view']], $custom)->grantedKeys())->toBe(['platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'school.structure.view'])
+    expect(ssrSave(['name' => 'Web editor', 'permissions' => ['people.student.view'], 'held' => $custom->grantedKeys()], $custom)->grantedKeys())->toBe(['leave.request.create', 'people.student.view', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'staff.attendance.check_in'])
+        ->and(ssrSave(['name' => 'Web editor', 'permissions' => ['school.structure.view']], $custom)->grantedKeys())->toBe(['leave.request.create', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'school.structure.view', 'staff.attendance.check_in'])
         // A held list that is no list of keys is refused as the ticks are.
         ->and(refusedWith(fn () => ssrSave(['name' => 'Web editor', 'permissions' => [], 'held' => 'x'], $custom)))->toBe('permissions|settings.roles.changed')
         ->and(refusedWith(fn () => ssrSave(['name' => 'Web editor', 'permissions' => [], 'held' => ['platform.files.download', 7]], $custom)))->toBe('permissions|settings.roles.changed')
@@ -592,7 +593,7 @@ it('judges the ticks on the role as stored, not on the copy the caller loaded', 
     $copy->built_in = Role::SchoolAdmin;
 
     expect(refusedWith(fn () => ssrSave(['name' => 'Website editor', 'permissions' => [PermissionRegistry::ROLES_MANAGE]], $copy)))->toBe('permissions|settings.roles.permission_invalid')
-        ->and(array_filter(ssrRows($custom)))->toBe(['people.student.view' => true, 'platform.files.download' => true, 'platform.inbox.view' => true, 'school.calendar.view' => true]);
+        ->and(array_filter(ssrRows($custom)))->toBe(['leave.request.create' => true, 'people.student.view' => true, 'platform.files.download' => true, 'platform.inbox.view' => true, 'school.calendar.view' => true, 'staff.attendance.check_in' => true]);
 });
 
 it('locks a role it saves without blocking a staff save that gives the role', function (): void {

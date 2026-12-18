@@ -7,6 +7,7 @@ use App\Modules\Fees\Livewire\Payments\Record;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Ledger\Actions\AddBankAccount;
 use App\Modules\Ledger\Models\FiscalPeriod;
@@ -21,6 +22,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
+use Tests\Support\FeeClaims;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
@@ -159,6 +161,23 @@ it('shows the first receipt as the journal number field is left', function (): v
     $screen->call('checkReference');
     $screen->assertHasNoErrors();
     $screen->assertSee(__('fees.payment.reference_warning.cheque', ['receipt' => 'RCT-2026-000001', 'date' => '12 Mar 2026', 'students' => 'Pema Dorji', 'amount' => 'Nu. 2,000.00', 'recorder' => $accountant->display_name]));
+});
+
+it('warns as the journal number is left that payment proof with it waits in the queue', function (): void {
+    ['pema' => $pema] = FeePayments::school();
+    $deki = FeeClaims::guardian('Deki Dorji', $pema->student);
+    FeePaymentClaim::factory()->create(['student_id' => $pema->student_id, 'sent_by_guardian_id' => $deki->id, 'journal_number' => '77290415', 'journal_key' => '77290415']);
+
+    $screen = Livewire::test(Record::class);
+    $screen->call('choose', $pema->student_id);
+    $screen->set('bankRef', '7729 0415');
+    $screen->call('checkReference');
+    // A warning only (review I2, P105): the payment may still be saved.
+    $screen->assertHasNoErrors();
+    $screen->assertSee(__('fees.payment.reference_warning.claim_waiting'));
+    $screen->set('bankRef', '77290416');
+    $screen->call('checkReference');
+    $screen->assertDontSee(__('fees.payment.reference_warning.claim_waiting'));
 });
 
 it('finds a student by a guardian\'s phone in this school only', function (): void {

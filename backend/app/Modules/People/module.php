@@ -28,13 +28,18 @@ return [
         'people.student.health.view' => 'permission.people.student.health.view',
         // Owner decision O21: the questionnaire's partnership part (communication, expectations, feedback).
         'people.student.partnership.view' => 'permission.people.student.partnership.view',
+        // Stage 2 part 2 (T36): a staff member's private details (CID, bank account, documents). The school admin's
+        // by default; not support's (ruling T91).
+        'people.staff.private' => 'permission.people.staff.private',
         // The parent and student apps: their own children, their own record.
         'app.children.view' => 'permission.app.children.view',
         'app.student.self' => 'permission.app.student.self',
     ],
     'roleGrants' => [
-        'school_admin' => [...$manage, 'people.student.readmit', 'people.student.health.view', 'people.student.partnership.view'],
-        // Support acts for the school admin, except granting support access itself (a Platform permission).
+        'school_admin' => [...$manage, 'people.student.readmit', 'people.student.health.view', 'people.student.partnership.view', 'people.staff.private'],
+        // Support acts for the school admin, except granting support access itself (a Platform permission), and
+        // without staff private details (ruling T91: CIDs, bank accounts and CID copies stay the school's own, as O14
+        // kept re-admission). Support's permissions come from here at each request, so no stored row changes.
         'support' => $manage,
         'principal' => ['people.staff.view', 'people.student.view', 'people.student.health.view', 'people.student.partnership.view'],
         'facilitator' => ['people.student.view'],
@@ -56,6 +61,11 @@ return [
     // form, so the school can never lock itself out of giving roles (plan P6).
     'roleRules' => [
         'adminKeeps' => ['people.staff.view', 'people.staff.manage'],
+    ],
+    'notifications' => [
+        // To the principals, once per staff member, kind and end date, within 30 days of it (P5).
+        'people.staff_contract_ending' => ['channels' => ['inbox', 'push']],
+        'people.staff_probation_ending' => ['channels' => ['inbox', 'push']],
     ],
     'provider' => PeopleServiceProvider::class,
 ];

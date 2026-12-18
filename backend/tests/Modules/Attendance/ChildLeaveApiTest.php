@@ -3,12 +3,17 @@
 declare(strict_types=1);
 
 use App\Modules\Attendance\Models\ChildLeaveRequest;
+use App\Modules\Attendance\Queries\ChildLeaveQueue;
+use App\Modules\Leave\Models\StaffAttendanceDay;
+use App\Modules\Leave\StaffDaySource;
+use App\Modules\Leave\StaffDayStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\GuardianStudent;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\Section;
 use App\Platform\Authorization\Role;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
@@ -153,4 +158,56 @@ it('gives the roll-call taker a queue of their sections\' waiting and answered r
     L::queue($f['school'], $chokiParent)->assertForbidden();
     $accountant = ActsInSchool::userWithRole($f['school'], Role::Accountant);
     L::queue($f['school'], $accountant)->assertForbidden();
+});
+
+it('lists a waiting request to the one who may answer it: the taker of its section on its first day (review Minor 4)', function (): void {
+    $f = S::school();
+    [, $parent] = L::parentOf($f['school'], $f['choki']);
+    // Karma, class facilitator of A, is away today (Wednesday 6 May) and on Monday 11 May (the office's leave marks).
+    inSchool($f['school'], function () use ($f): void {
+        foreach (['2026-05-06', '2026-05-11'] as $day) {
+            StaffAttendanceDay::factory()->create(['staff_id' => $f['karmaStaff']->id, 'date' => $day, 'status' => StaffDayStatus::Leave, 'source' => StaffDaySource::Office]);
+        }
+    });
+    $thursday = L::asked($f['school'], $parent, $f['choki'], L::body('2026-05-07', '2026-05-07'));
+    $monday = L::asked($f['school'], $parent, $f['choki'], L::body('2026-05-11', '2026-05-12'));
+
+    // Thursday's is Karma's to answer though she does not take A today; Monday's is the principal's, not hers.
+    L::queue($f['school'], $f['karma'])->assertOk()->assertJsonPath('data.*.id', [$thursday]);
+    L::queue($f['school'], $f['deki'])->assertOk()->assertJsonPath('data.*.id', [$thursday, $monday]);
+    // Pema takes B only, whatever day.
+    L::queue($f['school'], $f['pema'])->assertOk()->assertJsonPath('data', []);
+
+    // What each is shown, each may answer; what Karma is not shown, she may not.
+    L::answer($f['school'], $f['karma'], $monday, true)->assertForbidden()->assertJsonPath('code', 'child_leave.not_yours_to_answer');
+    L::answer($f['school'], $f['karma'], $thursday, true)->assertOk();
+    L::queue($f['school'], $f['karma'])->assertOk()->assertJsonPath('data', []);
+});
+
+it('asks who takes a section once for each first day, however many requests wait for that day (ChildLeaveQueue)', function (): void {
+    $f = S::school();
+    [, $chokiParent] = L::parentOf($f['school'], $f['choki']);
+    $thursday = L::asked($f['school'], $chokiParent, $f['choki'], L::body('2026-05-07', '2026-05-07'));
+    // The queries one waitingFor() makes, and what it lists to Karma, the class facilitator of A.
+    $queue = fn (): array => inSchool($f['school'], function () use ($f): array {
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $ids = app(ChildLeaveQueue::class)->waitingFor($f['karmaStaff']->id);
+
+        return [$ids, count(DB::getQueryLog())];
+    });
+    [$listed, $queriesForOne] = $queue();
+    expect($listed)->toBe([$thursday]);
+
+    // Two more children of A, away from the same Thursday: three requests, one section and one first day.
+    $more = [$thursday];
+    foreach (['Tashi' => 'tashi.parent@example.com', 'Dorji' => 'dorji.parent@example.com'] as $first => $email) {
+        $child = inSchool($f['school'], fn () => S::placed($f['a'], $first, null, '2026-03-01'));
+        [, $parent] = L::parentOf($f['school'], $child, "{$first} Parent", $email);
+        $more[] = L::asked($f['school'], $parent, $child, L::body('2026-05-07', '2026-05-07'));
+    }
+
+    [$listed, $queriesForThree] = $queue();
+    expect($listed)->toEqualCanonicalizing($more)
+        ->and($queriesForThree)->toBe($queriesForOne);
 });

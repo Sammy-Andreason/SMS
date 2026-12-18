@@ -35,7 +35,49 @@ it('keeps at least the scope the plan has reached', function (): void {
             'App\Modules\Attendance\Listeners',
             'App\Modules\Attendance\Jobs',
             'App\Modules\Discipline\Actions',
-        );
+        )
+        // Stage 2 Part 2 Phase P fix wave: the staff record's private details and the end-date reminder.
+        ->and(MutationScope::FILES)->toContain(
+            'app/Modules/People/Actions/AddStaffDocument.php',
+            'app/Modules/People/Actions/ChangeStaffBankAccount.php',
+            'app/Modules/People/Actions/ChangeStaffPosition.php',
+            'app/Modules/People/Actions/DownloadStaffDocument.php',
+            'app/Modules/People/Actions/SaveStaff.php',
+            'app/Modules/People/Actions/VoidStaffDocument.php',
+            'app/Modules/People/Jobs/RemindStaffEndDates.php',
+            'app/Modules/People/Queries/StaffEndReminders.php',
+        )
+        // Stage 2 part 2 L1: the leave year, leave days and the starting leave types.
+        ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Leave\Support')
+        // Stage 2 part 2 L2: the leave ledger's writer and the yearly opening.
+        ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Leave\Ledger')
+        // Stage 2 part 2 Phase L fix wave (review I2): the leave Actions and queries that guard the balance, the daily
+        // opening job and the ledger line model.
+        ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Leave\Actions', 'App\Modules\Leave\Queries')
+        ->and(MutationScope::FILES)->toContain('app/Modules/Leave/Jobs/OpenLeaveYears.php', 'app/Modules/Leave/Models/LeaveLedgerLine.php')
+        // Stage 2 part 2 landing: the roll-call taker (who answers a child's leave) and the child leave queue.
+        ->and(MutationScope::FILES)->toContain('app/Modules/Attendance/Queries/RollCallTaker.php', 'app/Modules/Attendance/Queries/ChildLeaveQueue.php')
+        // Stage 2 Part 3 Phase F: the payment proof Actions and rules (F5, and the fix wave's review minors 3 and 4),
+        // what a parent may see of another family, and the overdue reminders.
+        ->and(MutationScope::FILES)->toContain(
+            'app/Modules/Fees/Actions/ConfirmPaymentClaim.php',
+            'app/Modules/Fees/Actions/RejectPaymentClaim.php',
+            'app/Modules/Fees/Support/ClaimCheck.php',
+            'app/Modules/Fees/Actions/SendPaymentClaim.php',
+            'app/Modules/Fees/Actions/SaveClaimAccounts.php',
+            'app/Modules/Fees/Queries/ClaimJournal.php',
+            'app/Modules/Fees/Queries/ChildFees.php',
+            'app/Modules/Fees/Http/Api/V1/ChildGuard.php',
+            'app/Modules/Fees/Support/ClaimsHomeCard.php',
+            'app/Modules/Fees/Actions/SaveReminderSettings.php',
+            'app/Modules/Fees/Actions/SendFeeReminders.php',
+            'app/Modules/Fees/Queries/StudentsInArrears.php',
+            'app/Modules/Fees/Support/ReminderRecipient.php',
+            'app/Modules/Fees/Support/ReminderSettings.php',
+            'app/Modules/Fees/Support/ReminderText.php',
+        )
+        // Stage 2 Part 3 Phase G fix wave (review I2): the principal's app's Actions and queries.
+        ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Overview\Actions', 'App\Modules\Overview\Queries');
 });
 
 it('takes in every module\'s Posting and Calculation directory, and the ledger\'s Verify', function (): void {
