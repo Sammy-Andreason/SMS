@@ -7,6 +7,7 @@ use App\Platform\Authorization\Role;
 use App\Platform\Ui\Livewire\SchoolHome;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
+use Tests\Support\Website;
 
 /*
  * The staff web's 403 and 404 pages and the home a facilitator sees (Stage 2 browser test M20): the school's look, the
@@ -62,4 +63,26 @@ it('tells a facilitator with nothing on the web home that their screens are in t
     // Someone else with nothing to show keeps the general words.
     ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, Role::Librarian));
     Livewire::test(SchoolHome::class)->assertSee(__('ui.home.empty_title'))->assertDontSee(__('ui.home.facilitator_title'));
+});
+
+it('gives a missing public website page no staff sign-in link (B8)', function (): void {
+    $a = Website::school('hillview.test');
+
+    foreach (['host', 'slug'] as $mode) {
+        foreach (['/no-such-page', '/news/no-such-post'] as $path) {
+            http()->get(siteUrl($a, $mode, $path))->assertNotFound()
+                ->assertDontSee(__('ui.error.sign_in'))
+                ->assertDontSee(route('login'), escape: false)
+                ->assertDontSee(__('ui.error.404_title'));
+        }
+    }
+
+    // A refusal before the school is known (an unknown site slug) is the plain public page too.
+    http()->get('/site/no-such-school/news')->assertNotFound()->assertSee(__('website.public.refused.not_found'))
+        ->assertDontSee(__('ui.error.sign_in'));
+});
+
+it('keeps the staff 404 page, with its sign-in way back, for a missing staff page (B8)', function (): void {
+    http()->get('/no-such-page')->assertNotFound()->assertSee(__('ui.error.404_title'))->assertSee(__('ui.error.sign_in'))
+        ->assertSee(route('login'), escape: false);
 });
