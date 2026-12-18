@@ -39,6 +39,13 @@ final class PermissionRegistry
     public const string INBOX_VIEW = 'platform.inbox.view';
 
     /**
+     * The school's home in the staff web (`/s/{school}`, its Home entry, the 403 page's link to it): every staff role,
+     * a school's own included, and support hold it, never a tick (pilot browser test, Blocker 1). A role holding only
+     * approvals (a director's) still lands on a home with a menu; parents and students never open the staff web.
+     */
+    public const string HOME_VIEW = 'platform.home.view';
+
+    /**
      * The approvals inbox (plan M5, E5; Approvals\ApprovalQueues): held by exactly the roles that hold the permission of
      * a registered queue (every fee approve permission, payables.bill.approve and ledger.control.override are the
      * principal's, D33), as fees.reminder.schedule is granted to the holders of the permissions it stands for; a test
@@ -59,6 +66,7 @@ final class PermissionRegistry
         self::SETTINGS_MONEY => 'permission.'.self::SETTINGS_MONEY,
         self::SETTINGS_SCHOOL => 'permission.'.self::SETTINGS_SCHOOL,
         self::FILES_DOWNLOAD => 'permission.'.self::FILES_DOWNLOAD,
+        self::HOME_VIEW => 'permission.'.self::HOME_VIEW,
         self::INBOX_VIEW => 'permission.'.self::INBOX_VIEW,
         self::APPROVALS_VIEW => 'permission.'.self::APPROVALS_VIEW,
         self::ROLES_MANAGE => 'permission.'.self::ROLES_MANAGE,
@@ -75,7 +83,7 @@ final class PermissionRegistry
      * People's: the apps show the school calendar to every member of staff, a custom role's too (ruling S78). Checking
      * in and asking for leave are Leave's, likewise: a cook whose only role is a custom one does both (part 2 T37).
      */
-    public const array EVERY_STAFF_ROLE = [self::FILES_DOWNLOAD, self::INBOX_VIEW, 'school.calendar.view', 'staff.attendance.check_in', 'leave.request.create'];
+    public const array EVERY_STAFF_ROLE = [self::FILES_DOWNLOAD, self::HOME_VIEW, self::INBOX_VIEW, 'school.calendar.view', 'staff.attendance.check_in', 'leave.request.create'];
 
     /**
      * Never offered on a staff role: the parent and student apps' (People's, Attendance's, Discipline's and Fees',
@@ -92,12 +100,12 @@ final class PermissionRegistry
     /** @var array<string, list<string>> */
     public const array PLATFORM_GRANTS = [
         // approvals.view: the school admin decides leave (Stage 2 part 2 L5, N8).
-        'school_admin' => ['platform.support.manage', self::SETTINGS_MODULES, self::SETTINGS_MONEY, self::SETTINGS_SCHOOL, self::FILES_DOWNLOAD, self::INBOX_VIEW, self::ROLES_MANAGE, self::APPROVALS_VIEW],
-        'principal' => [self::SETTINGS_MONEY, self::FILES_DOWNLOAD, self::INBOX_VIEW, self::APPROVALS_VIEW],
-        'accountant' => [self::FILES_DOWNLOAD, self::INBOX_VIEW],
-        'facilitator' => [self::FILES_DOWNLOAD, self::INBOX_VIEW],
-        'librarian' => [self::FILES_DOWNLOAD, self::INBOX_VIEW],
-        'support' => [self::FILES_DOWNLOAD, self::INBOX_VIEW],
+        'school_admin' => ['platform.support.manage', self::SETTINGS_MODULES, self::SETTINGS_MONEY, self::SETTINGS_SCHOOL, self::FILES_DOWNLOAD, self::HOME_VIEW, self::INBOX_VIEW, self::ROLES_MANAGE, self::APPROVALS_VIEW],
+        'principal' => [self::SETTINGS_MONEY, self::FILES_DOWNLOAD, self::HOME_VIEW, self::INBOX_VIEW, self::APPROVALS_VIEW],
+        'accountant' => [self::FILES_DOWNLOAD, self::HOME_VIEW, self::INBOX_VIEW],
+        'facilitator' => [self::FILES_DOWNLOAD, self::HOME_VIEW, self::INBOX_VIEW],
+        'librarian' => [self::FILES_DOWNLOAD, self::HOME_VIEW, self::INBOX_VIEW],
+        'support' => [self::FILES_DOWNLOAD, self::HOME_VIEW, self::INBOX_VIEW],
         'parent' => [self::INBOX_VIEW],
         'student' => [self::INBOX_VIEW],
     ];

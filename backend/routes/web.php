@@ -1,5 +1,6 @@
 <?php
 
+use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Http\DryRunCheck;
 use App\Platform\Http\StaffRobots;
 use App\Platform\Identity\Http\WebLogoutController;
@@ -60,7 +61,7 @@ Route::middleware('auth')->group(function (): void {
 // One school's screens. school.web (SetSchoolTenant) sets the school and the user's access on every request,
 // Livewire updates included; every route here declares its permission with `can:`.
 Route::middleware(['auth', 'school.web'])->prefix('s/{school:slug}')->group(function (): void {
-    Route::livewire('/', SchoolHome::class)->middleware('can:school.structure.view')->name('school.home');
+    Route::livewire('/', SchoolHome::class)->middleware('can:'.PermissionRegistry::HOME_VIEW)->name('school.home');
     // Support access (the school admin grants the platform owner time-limited support).
     Route::group([], app_path('Platform/Support/Routes/web.php'));
     // The school's settings and module switches.

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Platform\Ui;
 
 use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Support\Facades\Auth;
 
@@ -27,7 +28,7 @@ final readonly class ErrorPage
 
         return [
             'school' => $school?->name,
-            'homeUrl' => $access !== null && $school !== null && $access->can('school.structure.view') ? route('school.home', ['school' => $school]) : null,
+            'homeUrl' => $access !== null && $school !== null && $access->can(PermissionRegistry::HOME_VIEW) ? route('school.home', ['school' => $school]) : null,
             'backUrl' => $signedIn ? route('schools') : route('login'),
             'backLabel' => (string) __($signedIn ? 'ui.error.your_schools' : 'ui.error.sign_in'),
         ];

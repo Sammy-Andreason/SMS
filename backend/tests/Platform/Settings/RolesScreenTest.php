@@ -172,7 +172,7 @@ it('creates a role from grouped ticks and shows it in the list', function (): vo
         // The one Fees approve tick stands for the five; approvals.view follows; every staff role downloads files.
         ->and($role->grantedKeys())->toBe([
             'approvals.view', 'fees.cancellation.approve', 'fees.concession.approve', 'fees.deposit.approve', 'fees.refund.approve', 'fees.writeoff.approve',
-            'leave.request.create', 'people.student.view', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view',
+            'leave.request.create', 'people.student.view', 'platform.files.download', 'platform.home.view', 'platform.inbox.view', 'school.calendar.view',
             'staff.attendance.check_in',
         ]);
 
@@ -192,7 +192,7 @@ it('creates a role from grouped ticks and shows it in the list', function (): vo
         'approvals.view' => false, 'fees.cancellation.approve' => false, 'fees.concession.approve' => false, 'fees.refund.approve' => false,
         'fees.writeoff.approve' => false, 'people.student.view' => true, 'platform.files.download' => true,
     ])
-        ->and(array_keys(array_filter(rsRows($role))))->toBe(['leave.request.create', 'people.student.view', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'staff.attendance.check_in'])
+        ->and(array_keys(array_filter(rsRows($role))))->toBe(['leave.request.create', 'people.student.view', 'platform.files.download', 'platform.home.view', 'platform.inbox.view', 'school.calendar.view', 'staff.attendance.check_in'])
         ->and(rsRows($role))->toHaveKey('school.class.manage', false);
 
     // A refusal shows on the form, and nothing is saved.
@@ -288,7 +288,7 @@ it('refuses, in words, a save on a role someone else changed while the form was 
 
     $form->set('permissions', ['people.student.view', 'school.class.manage'])->call('save')
         ->assertSee(__('settings.roles.changed'))->assertNoRedirect();
-    expect($role->grantedKeys())->toBe(['leave.request.create', 'people.student.view', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'school.structure.view', 'staff.attendance.check_in']);
+    expect($role->grantedKeys())->toBe(['leave.request.create', 'people.student.view', 'platform.files.download', 'platform.home.view', 'platform.inbox.view', 'school.calendar.view', 'school.structure.view', 'staff.attendance.check_in']);
 });
 
 it('shows no warning for a role holding only one side', function (): void {
