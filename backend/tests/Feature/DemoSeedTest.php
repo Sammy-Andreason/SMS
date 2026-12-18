@@ -699,3 +699,20 @@ it('refuses to run outside the local and testing environments, and writes nothin
     expect(School::query()->count())->toBe($schools)
         ->and(app()->environment())->toBe('testing');
 });
+
+it('seeds the pilot\'s leaver on any day from 14 April, and the returner only once back on 5 October (final review C, m53)', function (): void {
+    Carbon::setTestNow('2026-07-20 10:00:00');
+    [$pilot] = DemoSeed::run();
+
+    expect(Artisan::call('ledger:verify', ['--school' => DemoSeeder::PILOT]))->toBe(0, Artisan::output());
+    inSchool($pilot, function (): void {
+        $enrolmentOf = fn (string $first): Enrolment => Enrolment::query()->whereIn('student_id', Student::query()->where('first_name', $first)->select('id'))->sole();
+        $leaver = $enrolmentOf('Wangchuk');
+
+        // In July the leaver has left and is charged through August; the returner has not left yet.
+        expect([$leaver->status, $leaver->left_on?->toDateString()])->toBe([EnrolmentStatus::Left, '2026-04-14'])
+            ->and(LeaverCharges::chargedThrough($leaver)?->toDateString())->toBe('2026-08-31')
+            ->and($enrolmentOf('Lhamo')->left_on)->toBeNull();
+        demoTies();
+    });
+});

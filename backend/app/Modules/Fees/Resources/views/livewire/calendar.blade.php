@@ -120,6 +120,10 @@
     <section class="ui-panel flex flex-col gap-3" aria-labelledby="calendar-leaver">
         <h2 id="calendar-leaver" class="m-0 text-[18px]">{{ __('fees.calendar.leaver.title') }}</h2>
         <p class="m-0 text-muted">{{ __('fees.calendar.leaver.hint') }}</p>
+        @if ($noHalfYears)
+            {{-- The half-year rule falls back to the month rule for a year with no half-yearly rows (R210; final review C, m49). --}}
+            <p class="ui-note ui-note-warn m-0" role="status">{{ __('fees.calendar.leaver.no_half_years') }}</p>
+        @endif
         <form wire:submit="saveLeaverRule" class="flex flex-wrap items-end gap-2" novalidate>
             <div class="max-w-[360px]">
                 <x-ui::field.select name="leaverChargedThrough" :label="__('fees.calendar.leaver.label')" :options="$leaverChoices" :placeholder="false" />

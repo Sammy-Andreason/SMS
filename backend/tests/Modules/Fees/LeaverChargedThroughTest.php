@@ -13,6 +13,7 @@ use App\Modules\Fees\Actions\SettleLeaver;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\Calculation\LeaverCancellation;
+use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\LeaverChargedThrough;
 use App\Modules\Fees\Livewire\Approvals\DepositReleases as DepositReleaseApprovals;
 use App\Modules\Fees\Livewire\Calendar;
@@ -22,6 +23,7 @@ use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeEnrolment;
+use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\DuesContext;
@@ -477,3 +479,16 @@ it('shows on the deposit release form and the principal\'s row what is still to 
     'half-year rule' => [true, 'Still to be billed through August 2026: Nu. 50,000.00'],
     'month rule' => [false, null],
 ]);
+
+it('says on the Calendar screen when the year has no half-yearly rows, so the half-year rule charges its leavers by the month (final review C, m49; R210)', function (): void {
+    ['year' => $year] = lctSchool();
+    lctHalfYear();
+    Livewire::test(Calendar::class)->assertOk()->assertDontSee(__('fees.calendar.leaver.no_half_years'));
+
+    FeePlanInstalment::query()->where('academic_year_id', $year->id)->where('plan', FeePlan::HalfYearly)->get()->each(fn (FeePlanInstalment $row) => $row->delete());
+    Livewire::test(Calendar::class)->assertOk()->assertSee(__('fees.calendar.leaver.no_half_years'));
+
+    // Under the month rule there is nothing to say.
+    app(SaveSetting::class)->handle(LeaverChargedThrough::SETTING, LeaverChargedThrough::Month->value);
+    Livewire::test(Calendar::class)->assertOk()->assertDontSee(__('fees.calendar.leaver.no_half_years'));
+});

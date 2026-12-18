@@ -42,7 +42,7 @@ class Readmitted extends Component
             self::studentColumn(fn (FeeEnrolment $row): string => $row->enrolment->student->fullName(), fn (FeeEnrolment $row): string => $row->enrolment->student_id),
             Column::make('class', 'fees.attention.class')->format(fn (FeeEnrolment $row): string => $row->enrolment->schoolClass->name ?? ''),
             Column::make('back', 'fees.attention.back_from')->format(fn (FeeEnrolment $row): string => isset($this->readmitted()[$row->id]) ? MonthLabels::month($this->readmitted()[$row->id]['back']) : ''),
-            Column::make('away', 'fees.attention.away')->format(fn (FeeEnrolment $row): string => self::away($this->readmitted()[$row->id] ?? null)),
+            Column::make('away', 'fees.attention.away_months')->format(fn (FeeEnrolment $row): string => self::away($this->readmitted()[$row->id] ?? null)),
         ];
     }
 

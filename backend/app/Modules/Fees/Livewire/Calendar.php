@@ -225,6 +225,9 @@ class Calendar extends Component
             'choices' => $year === null ? [] : self::choices($year),
             'endsOn' => $year?->ends_on->translatedFormat('j F Y'),
             'leaverChoices' => Options::fromEnum(LeaverChargedThrough::class, 'fees.calendar.leaver.'),
+            // Under the half-year rule, a year whose calendar is made with no half-yearly rows charges by the month.
+            'noHalfYears' => $year !== null && $rows !== [] && app(Settings::class)->fresh(LeaverChargedThrough::SETTING)->string(LeaverChargedThrough::SETTING) === LeaverChargedThrough::HalfYear->value
+                && ! in_array(FeePlan::HalfYearly, array_map(fn (FeePlanInstalment $row): FeePlan => $row->plan, $rows), true),
         ])->title(__('fees.calendar.title'));
     }
 

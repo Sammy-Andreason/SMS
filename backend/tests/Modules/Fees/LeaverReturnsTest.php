@@ -10,11 +10,13 @@ use App\Modules\Fees\Actions\SettleAwayMonths;
 use App\Modules\Fees\Actions\SettleLeaver;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\AdjustmentRequestStatus;
+use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\LeaverChargedThrough;
 use App\Modules\Fees\Ledger\FeesCloseChecks;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
+use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\Queries\LeaverCharges;
@@ -40,6 +42,7 @@ use Tests\Support\FeeConcessions;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
+use Tests\Support\LockOrder;
 
 /*
  * A student who left and came back, under the leaver rule (pilot plan F3.2): the months away start the month after
@@ -524,4 +527,36 @@ it('gives a 20% discount back when a re-issue undoes a leaver\'s settlement that
     expect($discounts())->toBe(['Nu. 30,000.00 given', 'Nu. 30,000.00 taken back', 'Nu. 30,000.00 given'])
         ->and(lrtCancelled($pema))->toBe([])
         ->and(lrtOwed($pema))->toBe('Nu. 0.00');
+});
+
+it('reads the half-years under a share lock on the calendar, after the student and the fee enrolments, when it settles a leaver and the months away (final review C, m50, m55)', function (): void {
+    $fixture = lrtSchool();
+    lrtRule(LeaverChargedThrough::HalfYear);
+    $pema = lrtAnnual($fixture['section'], 'Pema');
+    $fe = lrtLeave($pema, '2026-04-14');
+    lrtBack($pema, '2026-10-05');
+    $karma = lrtAnnual($fixture['section'], 'Karma');
+    $left = lrtLeave($karma, '2026-04-14');
+
+    $away = LockOrder::record(fn () => app(SettleAwayMonths::class)->handle($fe, 'Away in September'));
+    $leaver = LockOrder::record(fn () => app(SettleLeaver::class)->handle($left, 'Left the school'));
+
+    foreach ([$away, $leaver] as $locks) {
+        expect(array_slice($locks, 0, 4))->toBe(['students key share', 'enrolments share', 'fee_enrolments update', 'fee_plan_instalments share']);
+    }
+});
+
+it('holds the close for a returner\'s months away by the month rule under the half-year rule when the year has no half-yearly rows, and lets Settle clear it (final review C, m57; R210)', function (): void {
+    $fixture = lrtSchool();
+    lrtRule(LeaverChargedThrough::HalfYear);
+    FeePlanInstalment::query()->where('academic_year_id', $fixture['section']->academic_year_id)->where('plan', FeePlan::HalfYearly)->get()->each(fn (FeePlanInstalment $row) => $row->delete());
+    $pema = lrtAnnual($fixture['section'], 'Pema');
+    $fe = lrtLeave($pema, '2026-04-14');
+    lrtBack($pema, '2026-10-05');
+
+    // No half-year holds 14 April: the month rule, so May to September are away, and April's close is held.
+    expect(lrtAway($fe))->toBe([['2026-04-14', '2026-05-01', '2026-10-01']])
+        ->and(lrtAwayCheckPasses('2026-04-01'))->toBeFalse()
+        ->and(app(SettleAwayMonths::class)->handle($fe, 'Away May to September'))->toBe(1)
+        ->and(lrtAway($fe))->toBe([]);
 });

@@ -417,22 +417,28 @@ class DemoSeeder extends Seeder
     /**
      * The pilot's leaver and returner (LEAVER, RETURNER; pilot plan F3.2), as the school admin records them: both leave
      * on 14 April, the returner is re-admitted into the same section on 5 October. Written before fees are switched
-     * on, so the dues are generated knowing it. On a seed day before the return (early in a year), neither.
+     * on, so the dues are generated knowing it. On a seed day before 14 April, neither; before the return, the leaver only.
      *
      * @param  list<Section>  $sections  by class position
      */
     private function leaverAndReturner(CarbonImmutable $start, array $sections): void
     {
+        $today = app(SchoolClock::class)->today();
         $leftOn = $start->addMonths(self::LEFT_ON[0])->addDays(self::LEFT_ON[1]);
         $backOn = $start->addMonths(self::BACK_ON[0])->addDays(self::BACK_ON[1]);
-        if ($backOn->greaterThan(app(SchoolClock::class)->today())) {
+        if ($leftOn->greaterThan($today)) {
             return;
         }
+        // The leaver from 14 April on, so the demo shows the rule most of the year (final review C, m53); the returner
+        // only once back, as a student who left and came back.
         $students = Student::query()->orderBy('admission_no')->get()->all();
-        foreach ([self::LEAVER, self::RETURNER] as $index) {
+        $back = ! $backOn->greaterThan($today);
+        foreach ($back ? [self::LEAVER, self::RETURNER] : [self::LEAVER] as $index) {
             app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => $leftOn->toDateString()], $students[$index]);
         }
-        app(ReadmitStudent::class)->handle($students[self::RETURNER]->refresh(), $sections[self::RETURNER % count($sections)], $backOn);
+        if ($back) {
+            app(ReadmitStudent::class)->handle($students[self::RETURNER]->refresh(), $sections[self::RETURNER % count($sections)], $backOn);
+        }
     }
 
     /**

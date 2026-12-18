@@ -65,7 +65,7 @@ final readonly class SettleLeaver
             $left = CarbonImmutable::parse($leftOn->toDateString());
             // The months are bounded by the day they are charged through (pilot plan F3.1: the leaving day, or the end
             // of its half-year); the mark, the request and the audit keep the day they left.
-            $through = LeaverCharges::chargedThrough($enrolment) ?? $left;
+            $through = LeaverCharges::chargedThrough($enrolment, lock: true) ?? $left;
 
             ['cancelled' => $cancelled, 'requested' => $requested] = $this->cancel->settleEach(LeaverCharges::toSettle($enrolment, $through)->get(),
                 fn (FeeCharge $charge, ChargeFacts $facts): ?LeaverCancellation => LeaverSettlement::forCharge($charge->id, $facts, $through), $reason, $userId, $left);

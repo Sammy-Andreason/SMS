@@ -77,9 +77,10 @@ final class LeaverCharges
     /**
      * The day $enrolment's student is charged through (pilot plan F3.1): LeaverSettlement::chargedThrough() of its
      * leaving day under the school's `fees.leaver.charged_through`, with its year's half-years; null while it has no
-     * leaving day. The setting and the periods are read once; under the month rule the periods are not read.
+     * leaving day. The setting and the periods are read once; under the month rule the periods are not read. With
+     * $lock (SettleLeaver, under its locks: final review C, m50) the calendar rows are read FOR SHARE.
      */
-    public static function chargedThrough(Enrolment $enrolment): ?CarbonImmutable
+    public static function chargedThrough(Enrolment $enrolment, bool $lock = false): ?CarbonImmutable
     {
         if ($enrolment->left_on === null) {
             return null;
@@ -87,7 +88,7 @@ final class LeaverCharges
         $rule = self::rule();
 
         return LeaverSettlement::chargedThrough(CarbonImmutable::parse($enrolment->left_on->toDateString()), $rule,
-            $rule === LeaverChargedThrough::HalfYear ? self::halfYears($enrolment->academic_year_id) : []);
+            $rule === LeaverChargedThrough::HalfYear ? self::halfYears($enrolment->academic_year_id, $lock) : []);
     }
 
     /**
@@ -155,9 +156,9 @@ final class LeaverCharges
      *
      * @return list<array{from: CarbonImmutable, to: CarbonImmutable}>
      */
-    public static function halfYears(string $academicYearId): array
+    public static function halfYears(string $academicYearId, bool $lock = false): array
     {
-        return LeaverSettlement::halfYears(DuesContext::calendarRows($academicYearId, lock: false));
+        return LeaverSettlement::halfYears(DuesContext::calendarRows($academicYearId, $lock));
     }
 
     /**
@@ -319,12 +320,14 @@ final class LeaverCharges
 
     /**
      * aways() of $enrolment's $placements under the school's rule, its year's half-years read only under the
-     * half-year rule or for a gap already settled, and only when there is a gap.
+     * half-year rule or for a gap already settled, and only when there is a gap. With $lock (a settlement, under the
+     * student's and fee enrolments' locks: final review C, m50, m55) the calendar rows are read FOR SHARE, as the dues
+     * run reads them.
      *
      * @param  Collection<int, EnrolmentPlacement>  $placements  $enrolment's
      * @return list<array{left: CarbonImmutable, from: CarbonImmutable, back: CarbonImmutable}>
      */
-    public static function awaysOf(Enrolment $enrolment, Collection $placements): array
+    public static function awaysOf(Enrolment $enrolment, Collection $placements, bool $lock = false): array
     {
         if (self::gaps($placements) === []) {
             return [];
@@ -332,7 +335,7 @@ final class LeaverCharges
         $rule = self::rule();
         $decided = self::decided([$enrolment->id])[$enrolment->id] ?? [];
 
-        return self::aways($placements, $rule, $rule === LeaverChargedThrough::HalfYear || $decided !== [] ? self::halfYears($enrolment->academic_year_id) : [], $decided);
+        return self::aways($placements, $rule, $rule === LeaverChargedThrough::HalfYear || $decided !== [] ? self::halfYears($enrolment->academic_year_id, $lock) : [], $decided);
     }
 
     /**

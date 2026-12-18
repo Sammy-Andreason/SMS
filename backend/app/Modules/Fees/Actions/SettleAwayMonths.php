@@ -62,7 +62,7 @@ final readonly class SettleAwayMonths
             if ($enrolment->status === EnrolmentStatus::Void) {
                 throw new FieldError('enrolment', 'fees.away.void');
             }
-            $aways = LeaverCharges::awaysOf($enrolment, $enrolment->placements()->get());
+            $aways = LeaverCharges::awaysOf($enrolment, $enrolment->placements()->get(), lock: true);
             if ($aways === []) {
                 throw new FieldError('enrolment', 'fees.away.none');
             }

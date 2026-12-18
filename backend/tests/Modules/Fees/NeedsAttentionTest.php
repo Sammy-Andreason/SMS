@@ -1491,3 +1491,13 @@ it('corrects a charge whose instalment the two classes split in different months
     app(CorrectClassPrice::class)->handle($dawaSecond, 'Was in VI all along');
     expect(FeeCharge::query()->where('enrolment_id', $dawa->id)->where('source', 'ad_hoc')->sole()->amount->format())->toBe('Nu. 8,000.00');
 });
+
+it('heads the months away "Months away" on the Re-admitted tab as on the Back before settled tab, with the same months (final review C, m54)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
+    Carbon::setTestNow('2026-10-20 10:00:00');
+    app(SetFeePlan::class)->handle($pema, FeePlan::HalfYearly, CarbonImmutable::parse('2026-03-01'));
+    Carbon::setTestNow('2026-11-15 10:00:00');
+    naLeaveAndReturn($pema, '2026-04-10', '2026-07-06', $school, $principal, $accountant);
+
+    Livewire::test(NeedsAttention\Readmitted::class)->assertOk()->assertSee(__('fees.attention.away_months'))->assertDontSee('stay cancelled')->assertSee(MonthLabels::range(CarbonImmutable::parse('2026-05-01'), CarbonImmutable::parse('2026-06-01')));
+});
