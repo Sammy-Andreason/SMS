@@ -6,6 +6,7 @@ use App\Modules\Fees\Actions\ApplyAdvance;
 use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\PublishSchedule;
 use App\Modules\Fees\Actions\RecordPayment;
+use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\Calculation\ChargeStatus;
 use App\Modules\Fees\ChargeState;
@@ -435,4 +436,24 @@ it('takes no lock of its own: a payment that earns the discount, and an advance 
     $locks = LockOrder::record(fn () => app(ApplyAdvance::class)->handle($karma->student_id, CarbonImmutable::parse('2026-03-25')));
     expect($locks)->toBe(['students key share', 'fee_enrolments update', 'fee_payments update', 'fiscal_periods share'])
         ->and(pdDiscounts(pdCharge($karma)))->toHaveCount(1);
+});
+
+it('gives the discount at the next payment of a charge a void left with in-time money at the net price: never a charge that can never be paid (F2.2 review I1)', function (): void {
+    ['pema' => $pema, 'accountant' => $accountant] = pdSchool();
+    FeeDues::generate($pema, '2026-03-01');
+    $charge = pdCharge($pema);
+
+    // Nu. 5,000 late (5 April), then Nu. 1,42,500 back-dated in time (25 March): all of it placed (R172), Nu. 2,500 owed.
+    $late = pdPay($pema, 5_000, '2026-04-05');
+    pdPay($pema, 142_500, '2026-03-25');
+    expect(Outstanding::ofCharge($charge)->format())->toBe('Nu. 2,500.00')->and(pdDiscounts($charge))->toBe([]);
+
+    // The late Nu. 5,000 voided: in-time money is the net price again, and no money may be placed on the charge.
+    app(VoidPayment::class)->handle($late, 'Bounced');
+    // The next payment, whatever it is for, settles every charge of the student with a live offer: the discount is given.
+    pdPay($pema, 1_000, '2026-11-15');
+    expect(pdDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-11-15', $accountant->id]])
+        ->and(Outstanding::ofCharge($charge)->format())->toBe('Nu. 0.00')
+        ->and(pdAdvance($pema))->toBe('Nu. 1,000.00');
+    pdWithin();
 });

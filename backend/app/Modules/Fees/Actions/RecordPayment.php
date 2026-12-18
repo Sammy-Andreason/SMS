@@ -181,8 +181,9 @@ final readonly class RecordPayment
         ConstraintMode::check('fee_payment_lines_sum');
 
         $this->poster->post(PaymentRecorded::request($record->id, $payment->depositAccountId, $record->amount, $entryDate, (string) __('fees.payment.journal', ['receipt' => $receiptNo]), $allocations));
-        // A plan discount earned by this money (pilot plan F2.2: P23 on the entry date, under the locks held here).
-        $settled = [];
+        // A plan discount earned by this money (pilot plan F2.2: P23 on the entry date, under the locks held here), on the
+        // charges it placed money on and every charge of its students with an offer (F2.2 review I1).
+        $settled = SettlePlanDiscount::offeredTo(array_keys($allocations));
         foreach ($allocations as $result) {
             array_push($settled, ...array_column($result->allocations, 'chargeId'));
         }

@@ -128,8 +128,9 @@ final readonly class ApplyAdvance
             $description = (string) __('fees.advance.journal', ['charge' => $charges[$part['chargeId']]?->description]);
             $this->poster->post(AdvanceApplied::request($allocation->id, $studentId, $part['amount'], $on, $description));
         }
-        // A plan discount the pass earned (pilot plan F2.2: P23 on $on, by the acting user or the payment's clerk).
-        $this->discounts->handle(array_column($applied, 'chargeId'), $on, $userId);
+        // A plan discount the pass earned (pilot plan F2.2: P23 on $on, by the acting user or the payment's clerk), on
+        // the charges it placed money on and every charge of the student with an offer (F2.2 review I1).
+        $this->discounts->handle([...array_column($applied, 'chargeId'), ...SettlePlanDiscount::offeredTo([$studentId])], $on, $userId);
 
         return count($applied);
     }

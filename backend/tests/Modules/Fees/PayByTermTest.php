@@ -8,9 +8,11 @@ use App\Modules\Fees\Actions\PublishSchedule;
 use App\Modules\Fees\Actions\SaveScheduleDraft;
 use App\Modules\Fees\Actions\SetFeePlan;
 use App\Modules\Fees\Actions\StartScheduleDraft;
+use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Livewire\Schedule;
 use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeSchedulePlanTerm;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\Queries\Outstanding;
@@ -414,4 +416,63 @@ it('shows "5%, if paid within 30 days" on the schedule screen, with the full pri
     Livewire::test(Schedule::class)
         ->assertSee(__('fees.schedule.discount_pay_by', ['rate' => '5', 'days' => 30]))
         ->assertSee(__('fees.schedule.less_if_paid_in_time', ['amount' => 'Nu. 8,400.00']));
+});
+
+/**
+ * F2.2 review I2: V at Nu. 12,500 and VI at Nu. 14,000 a month from March, annual 5% off within 30 days; a second
+ * version from December taking the discount at issue. Pema annual from March in $from with a 95% scholarship (so her
+ * charge is issued at the full price with no offer: Nu. 7,500 or Nu. 8,400 left is not above the offer, R43); moved
+ * to $to and corrected. The difference charge's amount (dearer) or the cancellation's (cheaper).
+ */
+function payByCorrected95(string $from, string $to, string $concession = '0.95', string $firstRate = '0.05', ?int $firstDays = 30): string
+{
+    ['school' => $school, 'accountant' => $accountant, 'year' => $year, 'section' => $fiveA] = FeeDues::school(publish: false);
+    $five = SchoolClass::query()->where('name', 'V')->sole();
+    $six = SchoolClass::factory()->create(['name' => 'VI', 'position' => 8]);
+    $sections = ['V' => $fiveA, 'VI' => sectionIn($year, $six, 'A')];
+    $draft = FeeScheduleVersion::query()->where('academic_year_id', $year->id)->with('terms')->sole();
+    $tui = FeeDues::head('TUI');
+    $lines = [
+        ['head_id' => $tui->id, 'class_id' => $five->id, 'amount' => Money::ngultrum(12_500)],
+        ['head_id' => $tui->id, 'class_id' => $six->id, 'amount' => Money::ngultrum(14_000)],
+    ];
+    app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse('2026-03-01'), $lines, [...$draft->rates(), 'annual' => $firstRate], ['annual' => $firstDays]);
+
+    $principal = FeeConcessions::userWith($school, Role::Principal);
+    ActsInSchool::signedIn($school, $accountant);
+    $pema = FeeEnrolments::enrol($sections[$from]);
+    FeeConcessions::approve($school, FeeConcessions::propose($pema, $concession), $principal, $accountant);
+    app(SetFeePlan::class)->handle($pema, FeePlan::Annual, CarbonImmutable::parse('2026-03-01'));
+    $charge = payByTuition($pema);
+    expect(payByOffer($charge)[1])->toBeNull();
+
+    $next = app(StartScheduleDraft::class)->handle($year)->load('terms');
+    app(PublishSchedule::class)->handle($next, CarbonImmutable::parse('2026-12-01'), $lines, [...$next->rates(), 'annual' => '0.05'], ['annual' => null]);
+
+    app(ChangeClass::class)->handle(Enrolment::query()->findOrFail($pema->id), $sections[$to]);
+    app(CorrectClassPrice::class)->handle($charge, 'Was in the other class all along');
+
+    $difference = FeeCharge::query()->where('source', 'ad_hoc')->first();
+
+    return ($difference === null ? FeeChargeAdjustment::query()->where('fee_charge_id', $charge->id)->where('kind', AdjustmentKind::Cancellation)->sole()->amount : $difference->amount)->format();
+}
+
+it('prices a class correction of a charge a 95% scholarship left with no offer at the full price, both ways (F2.2 review I2)', function (): void {
+    // Issued at the full Nu. 1,50,000 (no offer: R43), so like for like is the full price: November to February in
+    // VI, Nu. 56,000, against the charge's share of Nu. 50,000: Nu. 6,000 (not Nu. 3,200 against a discounted price).
+    expect(payByCorrected95('V', 'VI'))->toBe('Nu. 6,000.00');
+});
+
+it('cancels Nu. 6,000 when a charge a 95% scholarship left with no offer moves to a cheaper class (F2.2 review I2)', function (): void {
+    // VI's Nu. 1,68,000 issued in full (no offer); November to February is Nu. 56,000 of it, against V's full
+    // Nu. 50,000: Nu. 6,000 cancelled (not Nu. 8,500 against a discounted price).
+    expect(payByCorrected95('VI', 'V'))->toBe('Nu. 6,000.00');
+});
+
+it('keeps a class correction of a charge issued with no discount at all on its at-issue footing: the later version\'s discount at issue is generation\'s price now (F2.2 review I2, the rate 0 case)', function (): void {
+    // Issued at the full Nu. 1,50,000 under a rate of 0 with no pay-by days (nothing to earn, nothing taken), then a
+    // version from December taking 5% at issue; a 10% scholarship. November to February in VI is November at
+    // Nu. 14,000 and December to February at Nu. 39,900, Nu. 53,900, against the charge's share of Nu. 50,000:
+    // Nu. 3,900, as before the fix (the charge was not issued in full for an offer).
+    expect(payByCorrected95('V', 'VI', '0.1', '0', null))->toBe('Nu. 3,900.00');
 });

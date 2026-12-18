@@ -30,6 +30,9 @@ use LogicException;
  * Taking a discount back when the money that earned it goes is the pilot plan's F2.3, built here as nothing: a
  * discount in force stays so. The adjustment it writes is an ordinary one, reversed as any other (ReverseAdjustment).
  *
+ * Its callers pass the charges they placed money on and every charge of the students they locked that carries an
+ * offer (offeredTo(), F2.2 review I1), so a charge another change brought within the rule is given its discount too.
+ *
  * It checks no permission and opens no transaction: it runs inside the caller's (RecordPayment, after its P6 and before
  * its audit; ApplyAdvance, after its P8s), under the caller's locks (the students' fee enrolments, design 5.5 step 4,
  * so the facts it reads hold), with $on's month held open by the caller (step 7). It takes no lock of its own: the
@@ -58,6 +61,21 @@ final readonly class SettlePlanDiscount
         }
 
         return $given;
+    }
+
+    /**
+     * The charges of $studentIds that carry a plan discount offer, by id (F2.2 review I1): a caller settles them all,
+     * not only those it placed money on, so a charge whose in-time money reached its net price by another change (a
+     * void or a release of late money) is given its discount at the student's next payment or advance pass rather
+     * than left owing what no money may be placed on.
+     *
+     * @param  list<string>  $studentIds
+     * @return list<string>
+     */
+    public static function offeredTo(array $studentIds): array
+    {
+        return $studentIds === [] ? [] : array_values(FeeCharge::query()->whereIn('student_id', $studentIds)->whereNotNull('plan_discount_amount')->orderBy('id')->get(['id'])
+            ->map(fn (FeeCharge $charge): string => $charge->id)->all());
     }
 
     private function give(PlanDiscountFacts $facts, Money $offer, CarbonImmutable $on, string $userId): void
