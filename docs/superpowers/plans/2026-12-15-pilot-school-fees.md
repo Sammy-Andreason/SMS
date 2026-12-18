@@ -1154,7 +1154,7 @@ The working records are in `.superpowers/sdd/2026-12-15-pilot-school-fees/` (pro
 | R34 | Under the half-year rule, billing continues for a leaver through the half-year, for **every plan head** of the enrolment, not tuition alone: a monthly or quarterly payer is still issued tuition, hostel, mess and transport up to its end (N12). | Medium: the spec did not say this in words, and the school's document speaks of the term's fee, which may mean tuition only; limiting it to some heads needs a flag on the head. Without the rule in billing at all it would only bite families billed ahead. |
 | R35 | The half-year periods are the year's half-yearly calendar rows; a leaving day no such row holds is charged by the month rule. The setting is on the Calendar screen. The settlement keeps the real leaving day on record. | Small. |
 | R36 | A release may be asked at any time, not only for a leaver (damage mid-year), and a student has at most one waiting release. | Low. |
-| R37 | A release not yet paid is voided by the accountant. A release that has been paid is voided as fee payments are (D20): the accountant on the day it was marked paid, only the principal after. A new release needs the principal again. `fees.deposit.approve` is ticked with the other Fees approvals as one set. A deposit's own void follows the same same-day rule. | A permission change. |
+| R37 | A release not yet paid is voided by the accountant. A release that has been paid is voided as fee payments are (D20): the accountant on the day it was marked paid, only the principal after. (Changed in the build by C-8 and C-15: an approved release by the accountant only on the day it was decided; a paid one only when it was both decided and marked paid that day.) A new release needs the principal again. `fees.deposit.approve` is ticked with the other Fees approvals as one set. A deposit's own void follows the same same-day rule. | A permission change. |
 | R38 | An opening deposit takes an `OPN-` number, one per student, and the opening import gains a `deposit` column beside owed and credit. | Low. |
 | R39 | The standard deposit amount and the `DEP-` number format are money settings (`settings.money.manage`), on the Money settings page. | Low. |
 | R40 | The plans are listed monthly, quarterly, half-yearly, annual, and every calendar made from now on carries the four quarterly rows, whether or not the school offers the plan. | None: an unused row bills nobody. |
@@ -1173,7 +1173,11 @@ The working records are in `.superpowers/sdd/2026-12-15-pilot-school-fees/` (pro
 
 | # | Ruling | Cost if wrong |
 |---|--------|---------------|
-| | (filled during the build, from R51) | |
+| R51 to R214 | In the task reports (`.superpowers/sdd/2026-12-15-pilot-school-fees/task-*-report.md`), with their costs. | |
+| C-15 | (Controller, final review A, I1; extends C-8.) A paid release approved on an earlier school day needs `fees.deposit.approve` to void, even when it was marked paid today. | The principal must act to undo a release the accountant marked paid today but he approved earlier. |
+| C-16 | (Controller, final review A, I2.) The parent API leaves out a payment made from a security deposit, and its receipt link answers "not found", until the owner answers merge carry C4. | Parents do not see fees settled from the deposit in the app; the statement still shows them. |
+| C-17 | (Controller, final review B, I1; overturns R185.) A write-off found stale because the family paid in time meanwhile is refused; the discount stays. | The clerk asks the write-off again for what is really owed. |
+| R215 to R226 | The fix wave's own rulings, in `.superpowers/sdd/2026-12-15-pilot-school-fees/fix-wave-report.md`, with their costs. | |
 
 ### Review findings, and where each was settled (Fable's review of 15 December 2026)
 
