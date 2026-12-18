@@ -16,7 +16,6 @@ use App\Modules\Fees\Actions\RequestWriteOff;
 use App\Modules\Fees\Actions\VoidDeposit;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\AdjustmentRequestStatus;
-use App\Modules\Fees\Calculation\BankRefKey;
 use App\Modules\Fees\Calculation\ChargeStatus;
 use App\Modules\Fees\Calculation\HeldAdvance;
 use App\Modules\Fees\Calculation\MonthRange;
@@ -34,8 +33,8 @@ use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\ChargeFactsReader;
-use App\Modules\Fees\Queries\ClaimJournal;
 use App\Modules\Fees\Queries\DepositsHeld;
+use App\Modules\Fees\Queries\DuplicateReference;
 use App\Modules\Fees\Queries\LeaverCharges;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\Queries\PlanDiscountOffers;
@@ -640,8 +639,7 @@ class StudentFees extends Component
             'isCheque' => $method === PaymentMethod::Cheque,
             'needsReference' => $method?->needsReference() ?? false,
             // Payment proof from a parent waiting with the number typed (pilot browser test, Minor 17; the payment form's R174).
-            'claimWaiting' => $this->depositing && $method !== null && $method !== PaymentMethod::Cheque && $method->needsReference()
-                && ($key = BankRefKey::normalise($this->depositRef)) !== '' && ClaimJournal::waiting($key),
+            'claimWaiting' => $this->depositing && $method !== null && DuplicateReference::claimWaiting($method, $this->depositRef),
             'deposits' => array_values($deposits->map(fn (FeeDeposit $row): array => [
                 'status' => ($statuses[$row->id] ?? null)['status'] ?? (string) __('fees.student.deposits.status.voided'),
                 'id' => $row->id,

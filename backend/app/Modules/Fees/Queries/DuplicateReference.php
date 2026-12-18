@@ -28,8 +28,8 @@ use Illuminate\Database\Eloquent\Collection;
  * refuses it unless the clerk ticks "the same transfer", so the form shows the tick with it. Never for a cheque.
  * Payment proof from a parent waiting in the queue with the key (ClaimJournal::waiting) is a warning too, for any
  * method but a cheque, whose number is no journal number (Phase F review I2, P105): the clerk confirms the proof
- * instead, so the parent is told it is matched. The claims queue does not show it: there the proof opened is that
- * waiting claim.
+ * instead, so the parent is told it is matched (claimWaiting(), which the deposit tab asks too). The claims queue
+ * does not show it: there the proof opened is that waiting claim.
  *
  * standingDeposits() is the deposits' own rule, as their index holds it per student (RecordDeposit, RecordPayment).
  */
@@ -61,8 +61,19 @@ final class DuplicateReference
         return new DuplicateFinding(
             $standing === null ? null : DuplicateBankReference::of($standing),
             $warnings,
-            $method !== PaymentMethod::Cheque && ClaimJournal::waiting($key),
+            self::claimWaiting($method, $typed),
         );
+    }
+
+    /**
+     * Whether payment proof from a parent waits with the number $typed (ClaimJournal::waiting()), for money received
+     * by $method: never for a method that takes no number, nor for a cheque, whose number is no journal number.
+     */
+    public static function claimWaiting(PaymentMethod $method, string $typed): bool
+    {
+        $key = BankRefKey::normalise($typed);
+
+        return $method->needsReference() && $method !== PaymentMethod::Cheque && $key !== '' && ClaimJournal::waiting($key);
     }
 
     /**
