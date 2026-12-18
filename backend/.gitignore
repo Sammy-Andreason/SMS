@@ -28,3 +28,4 @@ Homestead.yaml
 Thumbs.db
 .env.dryrun
 .env.demo
+.env.browser
