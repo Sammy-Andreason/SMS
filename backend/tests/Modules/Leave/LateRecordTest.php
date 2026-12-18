@@ -209,10 +209,13 @@ it('adjusts the year shown on the screen while it may still be recorded against,
         ->assertDontSee(__('leave.adjust.late_hint', ['year' => 2027, 'date' => '30 Jan 2028']));
     $page->assertDontSee($open);
 
-    // After the 30 days, the 2027 page adjusts 2028, and the current year's page says nothing of 2027.
+    // After the 30 days, the 2027 page offers no Adjust but names the year it would change (browser test M5), the
+    // current year's page adjusts 2028, and says nothing of 2027.
     Carbon::setTestNow('2028-02-01 04:00:00');
-    Livewire::test(StaffBalances::class, ['staff' => $staff])->assertDontSee('can still be recorded against 2027');
     Livewire::test(StaffBalances::class, ['staff' => $staff])->set('year', '2027')
+        ->assertDontSee(__('leave.adjust.title', ['year' => 2028]))
+        ->assertSee(__('leave.adjust.other_year', ['year' => '2027', 'current' => '2028']));
+    Livewire::test(StaffBalances::class, ['staff' => $staff])->assertDontSee('can still be recorded against 2027')
         ->assertSee(__('leave.adjust.title', ['year' => 2028]))
         ->set('adjustType', $casual->id)->set('adjustDays', '1')->set('adjustNote', 'Correction')
         ->call('saveAdjustment')->assertHasNoErrors();

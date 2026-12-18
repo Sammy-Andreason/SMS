@@ -7,6 +7,7 @@ namespace App\Modules\Leave\Livewire\Balances;
 use App\Modules\Leave\Actions\GrantLeaveYear;
 use App\Modules\Leave\LeavePermission;
 use App\Modules\Leave\Models\LeaveType;
+use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\Leave\Queries\LeaveBalance;
 use App\Modules\Leave\Queries\LeaveBalances;
 use App\Modules\Leave\Queries\LeavePolicies;
@@ -30,7 +31,9 @@ use Livewire\Component;
  * name (each linking to their balances, T54), one column per leave type in use with the days available (the balance
  * less the waiting requests) and the balance, for the leave year chosen (the current one, or one opened before).
  * "Grant now" (leave.types.manage only, behind a confirm dialog) opens the current leave year for everyone
- * (GrantLeaveYear): a school's first opening is this deliberate step (T21). Opening the screen writes nothing.
+ * (GrantLeaveYear): a school's first opening is this deliberate step (T21). A year a person's type has closed for (the
+ * year after it opened for them) shows what they had and what became of it: taken, carried forward, lapsed (browser
+ * test M4), not "0 of 0". Each year is named with its dates (M7). Opening the screen writes nothing.
  */
 #[Layout('ui::layouts.school')]
 class Index extends Component
@@ -45,6 +48,9 @@ class Index extends Component
 
     /** @var list<LeaveType>|null this request's types in use */
     private ?array $types = null;
+
+    /** @var array<string, true> this request's page: "staff id|type id" of each balance whose year has closed */
+    private array $pageClosed = [];
 
     public function boot(): void
     {
@@ -76,7 +82,7 @@ class Index extends Component
         if ($year !== null) {
             $this->year = (string) $year;
             $this->types = null;
-            $this->showSaved(__('leave.balances.granted', ['year' => $year]));
+            $this->showSaved(__('leave.balances.granted', ['year' => LeaveYear::name($year, app(LeavePolicies::class)->startMonth())]));
         }
     }
 
@@ -103,7 +109,7 @@ class Index extends Component
 
         foreach ($this->types() as $index => $type) {
             $columns[] = Column::make('type_'.$index, $type->name)
-                ->format(fn (Staff $row): string => self::cell($this->pageBalances[$row->id][$type->id] ?? null));
+                ->format(fn (Staff $row): string => self::cell($this->pageBalances[$row->id][$type->id] ?? null, isset($this->pageClosed[$row->id.'|'.$type->id])));
         }
 
         return $columns;
@@ -123,13 +129,22 @@ class Index extends Component
                 $this->pageBalances[$staffId][$balance->typeId] = $balance;
             }
         }
+        // A year is closed for a person's type once the year after it opened for them (LeavePolicies::isClosedFor),
+        // read for the whole page at once.
+        $this->pageClosed = [];
+        foreach (LeaveYearOpening::query()->whereIn('staff_id', $ids)->where('leave_year', $year + 1)->get(['staff_id', 'leave_type_id']) as $opening) {
+            $this->pageClosed[$opening->staff_id.'|'.$opening->leave_type_id] = true;
+        }
+        $policies = app(LeavePolicies::class);
+        $startMonth = $policies->startMonth();
 
         return view('leave::livewire.balances', [
             'table' => $table,
-            'years' => LeaveYear::options(app(LeavePolicies::class)->shownYears()),
+            'years' => LeaveYear::options($policies->shownYears(), $startMonth),
             'mayGrant' => $this->may(LeavePermission::TYPES_MANAGE),
-            'neverGranted' => ! app(LeavePolicies::class)->everOpened(),
-            'currentYear' => app(LeavePolicies::class)->currentYear(),
+            'neverGranted' => ! $policies->everOpened(),
+            'currentYear' => LeaveYear::name($policies->currentYear(), $startMonth),
+            'closedYear' => $year < $policies->currentYear() ? LeaveYear::name($year, $startMonth) : null,
         ])->title(__('leave.balances.title'));
     }
 
@@ -147,10 +162,17 @@ class Index extends Component
         return $this->types ??= array_values(LeaveType::query()->whereNull('archived_at')->orderBy('position')->orderBy('name')->get()->all());
     }
 
-    private static function cell(?LeaveBalance $balance): string
+    /** A balance as the list shows it; one whose year has closed ($closed) as what was had and what became of it. */
+    private static function cell(?LeaveBalance $balance, bool $closed): string
     {
         return match (true) {
             $balance === null || ! $balance->opened => __('leave.balances.not_granted'),
+            $closed => __('leave.balances.closed_cell', [
+                'had' => LeaveDays::number($balance->granted + $balance->carriedForward + $balance->adjusted),
+                'taken' => LeaveDays::number($balance->taken),
+                'carried' => LeaveDays::number($balance->carriedOut),
+                'lapsed' => LeaveDays::number($balance->lapsed),
+            ]),
             default => __('leave.balances.cell', ['available' => LeaveDays::number($balance->available), 'balance' => LeaveDays::number($balance->balance)]),
         };
     }

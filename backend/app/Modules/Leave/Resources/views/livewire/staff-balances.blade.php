@@ -1,8 +1,9 @@
 {{--
     One staff member's leave (Balances\Staff): the year picker ($years), Adjust for leave.balance.adjust holders
-    ($mayAdjust: a type of $adjustTypes, days and a note, for $adjustYear; $lateUntil, the last day it may be, when that
-    is the year before; else $lateOpen, the year before while it may still be, until $lateOpenUntil), then per type ($sections) its balance's parts
-    and the year's ledger lines (date, what, days, the note or the request's dates).
+    ($mayAdjust: a type of $adjustTypes, days and a note, for $adjustYear, offered only when that is the year shown,
+    $adjustHere, else a note naming it; $lateUntil, the last day it may be, when that is the year before; else
+    $lateOpen, the year before while it may still be, until $lateOpenUntil), then per type ($sections) its balance's
+    parts and the year's ledger lines (date, what, days, the note or the request's dates). Year names are as shown.
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('leave.eyebrow')" :title="__('leave.staff.title', ['name' => $staff->name])" :subtitle="__('leave.staff.intro')">
@@ -16,7 +17,9 @@
         <x-ui::field.select name="year" :label="__('leave.balances.year')" :options="$years" :placeholder="false" live />
     </div>
 
-    @if ($mayAdjust)
+    @if ($mayAdjust && ! $adjustHere)
+        <p class="ui-note m-0">{{ __('leave.adjust.other_year', ['year' => $shownYear, 'current' => $adjustYear]) }}</p>
+    @elseif ($mayAdjust)
         <section class="ui-panel" aria-labelledby="adjust-heading">
             <h2 id="adjust-heading" class="mt-0 text-lg">{{ __('leave.adjust.title', ['year' => $adjustYear]) }}</h2>
             @if ($lateUntil !== null)
@@ -37,7 +40,7 @@
         <section class="ui-panel flex flex-col gap-3" wire:key="type-{{ $balance->typeId }}" aria-labelledby="type-{{ $balance->typeId }}">
             <h2 id="type-{{ $balance->typeId }}" class="m-0 text-lg">{{ $balance->typeName }}</h2>
             @unless ($balance->opened)
-                <p class="ui-note ui-note-warn m-0">{{ __('leave.staff.not_opened', ['year' => $balance->year]) }}</p>
+                <p class="ui-note ui-note-warn m-0">{{ __('leave.staff.not_opened', ['year' => $shownYear]) }}</p>
             @endunless
             <dl class="grid grid-cols-2 gap-x-4 gap-y-1 md:grid-cols-5">
                 @foreach ($section['parts'] as [$label, $days])

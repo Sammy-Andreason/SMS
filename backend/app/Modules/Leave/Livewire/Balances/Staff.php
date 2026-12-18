@@ -29,7 +29,9 @@ use Livewire\Component;
  * waiting, available) and the ledger lines of the year (date, what, days, the note or the request's dates). Adjust
  * (leave.balance.adjust only) adds days to, or takes days from, a type with a note (AdjustLeaveBalance): in the year
  * shown while days may still be recorded against it (the year before, for the first 30 days of the current one, D27),
- * else in the current leave year.
+ * else in the current leave year: on any other year's page the form is not offered, only a note naming the year it
+ * would change (browser test M5). The current year's page points to the year before while it may still be adjusted,
+ * only when that year is offered for this person (M6). Each year is named with its dates (M7).
  */
 #[Layout('ui::layouts.school')]
 class Staff extends Component
@@ -129,20 +131,27 @@ class Staff extends Component
 
         $mayAdjust = $this->may(LeavePermission::BALANCE_ADJUST);
         $policies = app(LeavePolicies::class);
+        $startMonth = $policies->startMonth();
+        $shownYears = $policies->shownYears($this->staffId);
         $adjustYear = $this->adjustFor = $this->adjustYear();
-        // On the current year's page, the year before while it may still be adjusted (review M8), else null.
-        $lateOpen = $adjustYear === $policies->currentYear() ? $policies->lateYear() : null;
+        // On the current year's page, the year before while it may still be adjusted (review M8) and is offered for
+        // this person (browser test M6), else null.
+        $late = $policies->lateYear();
+        $lateOpen = $adjustYear === $policies->currentYear() && in_array($late, $shownYears, true) ? $late : null;
 
         return view('leave::livewire.staff-balances', [
             'staff' => $staff,
             'sections' => $sections,
-            'years' => LeaveYear::options(app(LeavePolicies::class)->shownYears($this->staffId)),
+            'years' => LeaveYear::options($shownYears, $startMonth),
             'mayAdjust' => $mayAdjust,
-            'adjustYear' => $adjustYear,
+            // Adjust changes the year shown, or the form is not offered (browser test M5).
+            'adjustHere' => $adjustYear === $year,
+            'adjustYear' => LeaveYear::name($adjustYear, $startMonth),
+            'shownYear' => LeaveYear::name($year, $startMonth),
             // The last day the year shown may still be adjusted, when it is the year before (D27).
-            'lateUntil' => $adjustYear === $policies->currentYear() ? null : LeaveYear::lateRecordUntil($adjustYear, $policies->startMonth())->translatedFormat('j M Y'),
-            'lateOpen' => $lateOpen,
-            'lateOpenUntil' => $lateOpen === null ? null : LeaveYear::lateRecordUntil($lateOpen, $policies->startMonth())->translatedFormat('j M Y'),
+            'lateUntil' => $adjustYear === $policies->currentYear() ? null : LeaveYear::lateRecordUntil($adjustYear, $startMonth)->translatedFormat('j M Y'),
+            'lateOpen' => $lateOpen === null ? null : LeaveYear::name($lateOpen, $startMonth),
+            'lateOpenUntil' => $lateOpen === null ? null : LeaveYear::lateRecordUntil($lateOpen, $startMonth)->translatedFormat('j M Y'),
             'adjustTypes' => $mayAdjust ? LeaveType::query()->whereNull('archived_at')->orderBy('position')->orderBy('name')->pluck('name', 'id')->all() : [],
             'backUrl' => route('leave.balances', ['school' => $current->require(), 'year' => $year]),
         ])->title(__('leave.staff.title', ['name' => $staff->name]));

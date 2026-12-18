@@ -470,7 +470,7 @@ it('loads a request\'s staff member, type and decider itself when it was read wi
 it('shows no "-0", and names each year select option by its year', function (): void {
     expect(LeaveDays::number(-0.0))->toBe('0')
         ->and(LeaveDays::number(-1.5))->toBe('-1.5')
-        ->and(LeaveYear::options([2027, 2026]))->toBe([2027 => '2027', 2026 => '2026']);
+        ->and(LeaveYear::options([2027, 2026], 1))->toBe([2027 => '2027 (1 Jan 2027 to 31 Dec 2027)', 2026 => '2026 (1 Jan 2026 to 31 Dec 2026)']);
 });
 
 it('seeds the starting types in positions 1 to 5, once, and does not try again', function (): void {

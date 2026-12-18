@@ -60,15 +60,32 @@ final class LeaveYear
         return 12 - (($joinedOn->year - $start->year) * 12 + $joinedOn->month - $start->month);
     }
 
+    /** A leave year as its people say it (browser test M7): "2027", or "2027-28" when it does not start in January. */
+    public static function name(int $year, int $startMonth): string
+    {
+        return $startMonth === 1 ? (string) $year : $year.'-'.substr((string) ($year + 1), 2);
+    }
+
+    /** A leave year with its dates, for a list of years: "2027-28 (1 Jul 2027 to 30 Jun 2028)". */
+    public static function label(int $year, int $startMonth): string
+    {
+        return (string) __('leave.year.label', [
+            'name' => self::name($year, $startMonth),
+            'from' => self::start($year, $startMonth)->format('j M Y'),
+            'to' => self::end($year, $startMonth)->format('j M Y'),
+        ]);
+    }
+
     /**
-     * A year select's options: each year as its own value and label (PHP keeps the year keys as integers).
+     * A year select's options: each year as its own value, labelled with its name and dates (PHP keeps the year keys
+     * as integers).
      *
      * @param  list<int>  $years
      * @return array<int, string>
      */
-    public static function options(array $years): array
+    public static function options(array $years, int $startMonth): array
     {
-        $labels = array_map('strval', $years);
+        $labels = array_map(fn (int $year): string => self::label($year, $startMonth), $years);
 
         return array_combine($years, $labels);
     }

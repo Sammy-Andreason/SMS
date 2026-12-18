@@ -1,6 +1,7 @@
 {{--
     One leave request (Requests\Show): $view (a LeaveRequestView) with $dates, $days, $askedAt and $decidedAt as shown;
-    the balance of its type ($waits: whether it still waits, which names the figures); who else is away ($away: name,
+    the balance of its type ($waits: whether it still waits, which names the figures; for a leave year that has closed,
+    $closedYear names it and $closedParts lists what was had and what became of it); who else is away ($away: name,
     type, dates, status); $statusLabel, where it stands in words; Approve and Reject while $mayDecide, each behind its confirm dialog ($confirmApprove,
     $confirmReject); a note when it is the viewer's own ($own).
 --}}
@@ -42,7 +43,7 @@
             </div>
             <div>
                 <dt class="text-muted">{{ __('leave.requests.days') }}</dt>
-                <dd class="m-0">{{ $days }}@if ($view->halfDay) ({{ __('leave.requests.half_day') }})@endif</dd>
+                <dd class="m-0">{{ $days }}</dd>
             </div>
             <div class="md:col-span-2">
                 <dt class="text-muted">{{ __('leave.requests.reason') }}</dt>
@@ -73,24 +74,36 @@
 
     <section class="ui-panel" aria-labelledby="balance-heading">
         <h2 id="balance-heading" class="mt-0 text-lg">{{ __('leave.requests.balance_title', ['type' => $view->leaveTypeName]) }}</h2>
-        <dl class="grid grid-cols-2 gap-x-4 gap-y-1 md:grid-cols-4">
-            <div>
-                <dt class="text-muted">{{ __('leave.requests.entitled') }}</dt>
-                <dd class="m-0 tabular-nums">{{ $view->entitled }}</dd>
-            </div>
-            <div>
-                <dt class="text-muted">{{ __('leave.requests.used') }}</dt>
-                <dd class="m-0 tabular-nums">{{ $view->used }}</dd>
-            </div>
-            <div>
-                <dt class="text-muted">{{ __($waits ? 'leave.requests.waiting_with_this' : 'leave.requests.waiting') }}</dt>
-                <dd class="m-0 tabular-nums">{{ $view->waiting }}</dd>
-            </div>
-            <div>
-                <dt class="text-muted">{{ __($waits ? 'leave.requests.left_if_approved' : 'leave.requests.left') }}</dt>
-                <dd class="m-0 tabular-nums">{{ $view->leftIfApproved }}</dd>
-            </div>
-        </dl>
+        @if ($closedYear !== null)
+            <p class="ui-note mt-0">{{ __('leave.requests.year_closed', ['year' => $closedYear]) }}</p>
+            <dl class="grid grid-cols-2 gap-x-4 gap-y-1 md:grid-cols-4">
+                @foreach ($closedParts as [$label, $part])
+                    <div>
+                        <dt class="text-muted">{{ $label }}</dt>
+                        <dd class="m-0 tabular-nums">{{ $part }}</dd>
+                    </div>
+                @endforeach
+            </dl>
+        @else
+            <dl class="grid grid-cols-2 gap-x-4 gap-y-1 md:grid-cols-4">
+                <div>
+                    <dt class="text-muted">{{ __('leave.requests.entitled') }}</dt>
+                    <dd class="m-0 tabular-nums">{{ $view->entitled }}</dd>
+                </div>
+                <div>
+                    <dt class="text-muted">{{ __('leave.requests.used') }}</dt>
+                    <dd class="m-0 tabular-nums">{{ $view->used }}</dd>
+                </div>
+                <div>
+                    <dt class="text-muted">{{ __($waits ? 'leave.requests.waiting_with_this' : 'leave.requests.waiting') }}</dt>
+                    <dd class="m-0 tabular-nums">{{ $view->waiting }}</dd>
+                </div>
+                <div>
+                    <dt class="text-muted">{{ __($waits ? 'leave.requests.left_if_approved' : 'leave.requests.left') }}</dt>
+                    <dd class="m-0 tabular-nums">{{ $view->leftIfApproved }}</dd>
+                </div>
+            </dl>
+        @endif
     </section>
 
     <section class="ui-panel flex flex-col gap-3" aria-labelledby="away-heading">

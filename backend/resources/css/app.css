@@ -128,6 +128,13 @@
         filter: brightness(1.07);
     }
 
+    /* A toggle in force (the staff board's mark, browser test M9): outlined in the accent, not a call to act. */
+    .ui-btn[aria-pressed='true'] {
+        border-color: var(--color-accent);
+        box-shadow: inset 0 0 0 1px var(--color-accent);
+        background: var(--color-surface-2);
+    }
+
     .ui-btn-ghost {
         border-color: transparent;
         background: transparent;

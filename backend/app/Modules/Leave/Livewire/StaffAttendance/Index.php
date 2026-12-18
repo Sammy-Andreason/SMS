@@ -50,13 +50,23 @@ class Index extends Component
 
     public function mount(): void
     {
-        $this->day = $this->shownDay()->toDateString();
+        $this->showDay();
     }
 
-    /** A day typed or picked: one still to come, or not a date, shows today. */
+    /** A day typed or picked: one still to come, or not a date, shows today, and the board says why (browser test M1). */
     public function updatedDay(): void
     {
-        $this->day = $this->shownDay()->toDateString();
+        $this->showDay();
+    }
+
+    private function showDay(): void
+    {
+        $shown = $this->shownDay()->toDateString();
+        $this->resetErrorBag('day');
+        if ($this->day !== '' && $this->day !== $shown) {
+            $this->addError('day', __('staff_attendance.board.day_shows_today'));
+        }
+        $this->day = $shown;
     }
 
     /**
