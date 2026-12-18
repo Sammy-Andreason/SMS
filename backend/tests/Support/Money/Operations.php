@@ -882,8 +882,9 @@ final class Operations
             $run->signInAccountant();
             app(ReleaseAllocation::class)->handle(FeeAllocation::query()->findOrFail($allocationId), 'The charge was cancelled');
             $run->released($allocationId);
-            // Its plan discount made right (pilot plan F2.3): taken back, or given when late money went.
-            $run->discounts(afterUndo: true);
+            // Its plan discount made right (pilot plan F2.3): surplus in-time money moved back, then the discount taken
+            // back, or given when late money went.
+            $run->afterUndo([]);
         }, [self::PERIOD_CLOSED, 'allocation|fees.allocation.release.not_in_force', 'allocation|fees.allocation.release.payment_voided'], $run->monthOf($today));
     }
 

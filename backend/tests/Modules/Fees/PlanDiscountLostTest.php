@@ -326,6 +326,23 @@ it('gives it at the void of late money when in-time money is over the net price:
     DepositReleases::assertTied($pema->student_id);
 });
 
+it('gives it at a release by hand of late money when in-time money is over the net price: the surplus goes back to advance, as at a void', function (): void {
+    ['pema' => $pema, 'charge' => $charge] = pdlSchool();
+    $late = pdlPay($pema, 5_000, '2026-04-05');
+    // Nu. 1,50,000 back-dated in time: Nu. 1,45,000 placed (R172), Nu. 5,000 in advance.
+    pdlPay($pema, 150_000, '2026-03-25');
+
+    app(ReleaseAllocation::class)->handle(FeeAllocation::query()->whereIn('fee_payment_line_id', $late->lines()->select('id'))->sole(), 'Belongs to the bus fee');
+
+    // The Nu. 1,45,000 released and Nu. 1,42,500 of it put back today, the discount given: the late Nu. 5,000, the
+    // Nu. 5,000 never placed and the Nu. 2,500 the discount frees are in advance.
+    expect(pdlDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-11-15', 'given']])
+        ->and(pdlOwed($charge))->toBe('Nu. 0.00')
+        ->and(Outstanding::allocationsInForce()->where('fee_allocations.fee_charge_id', $charge->id)->sole()->amount->format())->toBe('Nu. 142,500.00')
+        ->and(pdlAdvance($pema))->toBe('Nu. 12,500.00');
+    DepositReleases::assertTied($pema->student_id);
+});
+
 it('lets a principal whose custom role holds fees.payment.void but neither fees.charge.adjust nor fees.cancellation.approve void the payment, the discount reversed with it', function (): void {
     ['pema' => $pema, 'charge' => $charge] = pdlSchool();
     $cheque = pdlPay($pema, 142_500, '2026-03-20');

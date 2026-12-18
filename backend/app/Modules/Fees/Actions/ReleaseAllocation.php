@@ -39,8 +39,9 @@ use Carbon\CarbonImmutable;
  *
  * Lock order (design 5.5): the student FOR KEY SHARE, every fee enrolment of the student FOR UPDATE (step 4), the
  * payment FOR UPDATE (step 6: the line-usage trigger locks it at the insert), then today's month (step 7) before the
- * journal number. After P9, handle() (never release()) makes the charge's plan discount right, today
- * (SettlePlanDiscount, pilot plan F2.3).
+ * journal number. After P9, handle() (never release()) makes the charge's plan discount right, today, moving
+ * in-time money past the net price back to advance first, as a void does (SettlePlanDiscount, pilot plan F2.3); the
+ * payments that money came from are locked with the line's, in id order, at step 6.
  */
 final readonly class ReleaseAllocation
 {
@@ -60,12 +61,21 @@ final readonly class ReleaseAllocation
             $line = $allocation->line()->firstOrFail();
             FeeEnrolmentLocks::students([$line->student_id]);
             FeeEnrolmentLocks::feeEnrolmentsOf([$line->student_id]);
-            FeeEnrolmentLocks::payments([$line->fee_payment_id]);
+            // What the release does to the charge's plan discount, worked out under the step-4 locks (pilot plan F2.3):
+            // late money released from a charge whose in-time money is past its net price moves the surplus back to
+            // advance, as a void does (SettlePlanDiscount::rebalance()); those payments are locked with this one, in
+            // id order (step 6).
+            $rebalance = SettlePlanDiscount::afterRelease([$allocation->fee_charge_id], [$allocation->id])['rebalance'][$allocation->fee_charge_id] ?? [];
+            FeeEnrolmentLocks::payments([$line->fee_payment_id, ...array_values(FeePaymentLine::query()->whereIn('id', array_map(fn (FeeAllocation $a): string => $a->fee_payment_line_id, $rebalance))->get(['fee_payment_id'])
+                ->map(fn (FeePaymentLine $other): string => $other->fee_payment_id)->all())]);
             $today = CalendarDay::of($this->clock->today());
             $this->periods->lockOpen($today);
             $this->release($allocation, $line, $allocation->charge, $today, $userId, $reason);
-            // Its plan discount made right today (pilot plan F2.3): taken back when in-time money went, given when late
-            // money went and in-time money covers the net price. Never in release(): a cancellation plans its own.
+            // Its plan discount made right today: the surplus moved, then taken back when in-time money went, given when
+            // late money went and in-time money covers the net price. Never in release(): a cancellation plans its own.
+            if ($rebalance !== []) {
+                $this->discounts->rebalance($allocation->fee_charge_id, $rebalance, $today, $userId);
+            }
             $this->discounts->handle([$allocation->fee_charge_id], $today, $userId);
         });
     }

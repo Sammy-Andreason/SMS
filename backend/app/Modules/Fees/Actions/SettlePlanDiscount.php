@@ -105,11 +105,11 @@ final readonly class SettlePlanDiscount
     }
 
     /**
-     * What a void will do to plan discounts once $releasing (the void's allocations in force, on $chargeIds) are out of
-     * force, worked out before it writes, under its step-4 locks (so the facts hold): `takeBack`, the discounts in
+     * What a void or a release by hand will do to plan discounts once $releasing (its allocations in force, on
+     * $chargeIds) are out of force, worked out before it writes, under its step-4 locks (so the facts hold): `takeBack`, the discounts in
      * force the rule no longer allows; `rebalance`, by charge id, the allocations in force to release (newest first) on
      * a charge with a live offer whose in-time money is past its net price and has no late money on it (R172 placed
-     * in-time money past the net price while late money stood; that money voided, the surplus goes back to advance and
+     * in-time money past the net price while late money stood; that money gone, the surplus goes back to advance and
      * the discount is given: rebalance()).
      *
      * @param  list<string>  $chargeIds
@@ -147,8 +147,8 @@ final readonly class SettlePlanDiscount
     /**
      * On $chargeId, each of $allocations released (a releasing row, P9) on $on, then put back on the charge from the
      * same lines, in that order, up to what leaves room for the discount (P8): afterRelease()'s rebalance, done by a
-     * void after its reversals. Under the void's locks ($allocations' payments locked with the voided one, step 6) and
-     * $on's month.
+     * void after its reversals and by ReleaseAllocation::handle() after its P9. Under the caller's locks ($allocations'
+     * payments locked with its own, step 6) and $on's month.
      *
      * @param  list<FeeAllocation>  $allocations
      */

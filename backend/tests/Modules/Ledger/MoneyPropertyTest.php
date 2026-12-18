@@ -241,8 +241,10 @@ function moneySeeds(): array
     // force), made a void and a release settle plan discounts, and added "plan discounts taken back": every seed moved
     // (21, 50, 74, 105, 108, 143 no longer did a bank adjustment posted on today). Seeds 1 to 180 at 160 steps, each its
     // own test, all keep the books right (3, 52, 54, 60, 102 fall under the floor); 16, 108, 131, 141, 143 and 156 do
-    // every operation and count. No seed of the 180 gave a discount after a void or release, or moved in-time money
-    // back for one (PlanDiscountLostTest covers both).
+    // every operation and count. Then a release by hand moved surplus in-time money back as a void does: the 90 even
+    // seeds of the 180 (the odd ones give no discount) checked again, all keep the books right, the cover unchanged.
+    // No seed gave a discount after a void or release, or moved in-time money back for one (PlanDiscountLostTest
+    // covers both).
     return ['seed 16' => [16, 160], 'seed 108' => [108, 160], 'seed 131' => [131, 160], 'seed 141' => [141, 160], 'seed 143' => [143, 160], 'seed 156' => [156, 160]];
 }
 

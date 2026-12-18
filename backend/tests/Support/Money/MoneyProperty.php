@@ -672,7 +672,7 @@ final class MoneyProperty
      * Records the plan discounts given and taken back that the run has not seen yet (pilot plan F2.2, F2.3: a payment
      * or an advance pass earns them, a void, a release, a cancellation or a write-off takes them back, and a void or a
      * release of late money may give one, SettlePlanDiscount): a given one its P23 journal, off what its student owes;
-     * one taken back its P23 reversed (`reversed`), owed again. $after names the operation that may give one after a
+     * one taken back its P23 reversed (`reversed`), owed again. $afterUndo marks the void or release that may give one after a
      * void or release, for its count.
      */
     public function discounts(bool $afterUndo = false): void
@@ -803,7 +803,7 @@ final class MoneyProperty
             $this->subledger->owed[$studentId] += $chhetrum;
         }
         if ($before !== null) {
-            $this->afterVoid($before['lines']);
+            $this->afterUndo($before['lines']);
         }
     }
 
@@ -851,20 +851,20 @@ final class MoneyProperty
         foreach ($before['released'] as [$studentId, $chhetrum]) {
             $this->subledger->owed[$studentId] += $chhetrum;
         }
-        $this->afterVoid($before['lines']);
+        $this->afterUndo($before['lines']);
         $this->counts['payments voided']++;
         $this->counts['voids reversing a P8'] += $before['p8'] > 0 ? 1 : 0;
         $this->counts['voids reversing a P9'] += $before['p9'] > 0 ? 1 : 0;
     }
 
     /**
-     * What a void did to plan discounts (pilot plan F2.3): money of other payments it moved back to advance for a
+     * What a void or a release by hand did to plan discounts (pilot plan F2.3): money it moved back to advance for a
      * discount (SettlePlanDiscount::rebalance(): a P9 each, owed again, then put back, P8), and each discount it took
-     * back or gave. $lines are the voided payment's, whose own releases post nothing.
+     * back or gave. $lines are a voided payment's, whose own releases post nothing (none for a release by hand).
      *
      * @param  list<string>  $lines
      */
-    private function afterVoid(array $lines): void
+    public function afterUndo(array $lines): void
     {
         // A release with a P9 the run has not seen: a void's own releases (of the voided payment's lines, and of any
         // payment voided before) post none.
@@ -875,8 +875,9 @@ final class MoneyProperty
                 $this->counts['in-time money moved back for a discount']++;
             }
         }
-        $this->recordApplied();
+        // Before recordApplied(), which records any discount it has not seen as a plain one.
         $this->discounts(afterUndo: true);
+        $this->recordApplied();
     }
 
     /** Records an allocation released while its payment stood: the releasing row's P9, and the amount owed again. */
@@ -922,8 +923,6 @@ final class MoneyProperty
         $putBack = FeeAllocation::query()->where('fee_charge_id', $chargeId)->where('at_receipt', false)->whereNull('releases_allocation_id')->whereNotIn('id', array_keys($this->applied))->count();
         $this->counts['released money put back'] += $putBack > 0 ? 1 : 0;
         $this->recordApplied();
-        // A discount the cancellation took back first (CancellationStepKind::ReverseDiscount), or a re-issue gave again.
-        $this->discounts();
     }
 
     /** Records a refund paid (again, when replayed: then nothing is new): its P10. */
