@@ -95,7 +95,7 @@ final class NeedsAttention
         $ids = [];
         foreach ($candidates as $fe) {
             $year = $fe->enrolment->academic_year_id;
-            $through = LeaverSettlement::chargedThroughOf($fe->enrolment->left_on, $rule, function () use (&$halfYears, $year): array {
+            $through = LeaverCharges::throughOf($fe->enrolment->left_on, $rule, function () use (&$halfYears, $year): array {
                 return $halfYears[$year] ??= LeaverCharges::halfYears($year);
             });
             if (LeaverCharges::plan($fe->enrolment, $through) !== []) {

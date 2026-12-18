@@ -13,8 +13,6 @@ use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\LeaverChargedThrough;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
-use Carbon\CarbonInterface;
-use Closure;
 
 /**
  * A leaver's charges settled (D22, design 4.3), pure: a student is charged up to and including the month they leave,
@@ -57,18 +55,6 @@ use Closure;
  */
 final class LeaverSettlement
 {
-    /**
-     * chargedThrough() of an enrolment's leaving day $leftOn (a date column's day), null while it has none. $halfYears
-     * gives the year's half-years and is called only under the half-year rule, the one that reads them.
-     *
-     * @param  Closure(): list<array{from: CarbonImmutable, to: CarbonImmutable}>  $halfYears
-     */
-    public static function chargedThroughOf(?CarbonInterface $leftOn, LeaverChargedThrough $rule, Closure $halfYears): ?CarbonImmutable
-    {
-        return $leftOn === null ? null
-            : self::chargedThrough(CarbonImmutable::parse($leftOn->toDateString()), $rule, $rule === LeaverChargedThrough::HalfYear ? $halfYears() : []);
-    }
-
     /**
      * The day a leaver is charged through (pilot plan F3.1, R35): under the month rule the leaving day itself (D22:
      * the month it falls in is charged); under the half-year rule the last day of the half-year that holds it (its

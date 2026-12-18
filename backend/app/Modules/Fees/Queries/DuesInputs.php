@@ -315,7 +315,7 @@ final readonly class DuesInputs
         return new EnrolmentFacts(
             $enrolment->status,
             CarbonImmutable::parse($enrolment->joined_on->toDateString()),
-            LeaverSettlement::chargedThroughOf($enrolment->left_on, $rule, fn (): array => LeaverSettlement::halfYears($calendar)),
+            LeaverCharges::throughOf($enrolment->left_on, $rule, fn (): array => LeaverSettlement::halfYears($calendar)),
             $enrolment->class_id,
             $isFirst,
         );

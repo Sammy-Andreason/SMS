@@ -22,6 +22,8 @@ use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Collection;
@@ -74,6 +76,18 @@ final class LeaverCharges
     }
 
     /**
+     * LeaverSettlement::chargedThrough() of an enrolment's leaving day $leftOn (a date column's day), null while it has none. $halfYears
+     * gives the year's half-years and is called only under the half-year rule, the one that reads them.
+     *
+     * @param  Closure(): list<array{from: CarbonImmutable, to: CarbonImmutable}>  $halfYears
+     */
+    public static function throughOf(?CarbonInterface $leftOn, LeaverChargedThrough $rule, Closure $halfYears): ?CarbonImmutable
+    {
+        return $leftOn === null ? null
+            : LeaverSettlement::chargedThrough(CarbonImmutable::parse($leftOn->toDateString()), $rule, $rule === LeaverChargedThrough::HalfYear ? $halfYears() : []);
+    }
+
+    /**
      * The day $enrolment's student is charged through (pilot plan F3.1): LeaverSettlement::chargedThrough() of its
      * leaving day under the school's `fees.leaver.charged_through`, with its year's half-years; null while it has no
      * leaving day. The setting and the periods are read once; under the month rule the periods are not read. With
@@ -81,7 +95,7 @@ final class LeaverCharges
      */
     public static function chargedThrough(Enrolment $enrolment, bool $lock = false): ?CarbonImmutable
     {
-        return LeaverSettlement::chargedThroughOf($enrolment->left_on, self::rule(), fn (): array => self::halfYears($enrolment->academic_year_id, $lock));
+        return self::throughOf($enrolment->left_on, self::rule(), fn (): array => self::halfYears($enrolment->academic_year_id, $lock));
     }
 
     /**
@@ -112,7 +126,7 @@ final class LeaverCharges
         $inputs = DuesInputs::forMany($leavers, $context);
         $still = [];
         foreach ($leavers as $enrolment) {
-            $through = LeaverSettlement::chargedThroughOf($enrolment->left_on, $context->leaverRule(), fn (): array => LeaverSettlement::halfYears($context->calendar($enrolment->academic_year_id)))
+            $through = self::throughOf($enrolment->left_on, $context->leaverRule(), fn (): array => LeaverSettlement::halfYears($context->calendar($enrolment->academic_year_id)))
                 ?? throw new LogicException('A leaver read whereNotNull(left_on) has a leaving day.');
             $amount = Money::sum(array_map(fn (ExpectedCharge $charge): Money => $charge->amount->minus($charge->concessionTotal()),
                 ($inputs[$enrolment->id] ?? null)?->charges($through) ?? []));
