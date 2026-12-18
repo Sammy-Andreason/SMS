@@ -294,6 +294,11 @@ it('the close check asked before the month ends says what cannot be generated ye
     $check = app(FeesCloseChecks::class)->forMonth(CarbonImmutable::parse('2026-03-01'))[0];
     expect($check->passed)->toBeFalse()
         ->and($check->message)->toBe(trans_choice('fees.close.dues_waiting_later', 1, ['count' => 1, 'later' => 1]));
+
+    // Two of them: the plural names how many fall due later.
+    FeeEnrolments::enrol($section, 'Karma');
+    $two = app(FeesCloseChecks::class)->forMonth(CarbonImmutable::parse('2026-03-01'))[0];
+    expect($two->message)->toBe('2 charges due by the month\'s end are still to be generated; 2 of them fall due later this month and cannot be generated before then.');
 });
 
 it('issues an instalment a price change falls inside as two charges, each posted, charged once and cancelled by month (re-review R3)', function (): void {

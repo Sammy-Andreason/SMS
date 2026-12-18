@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Fees\Actions\RecordPayment;
 use App\Modules\Fees\Actions\SaveClaimAccounts;
+use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\ClaimStatus;
 use App\Modules\Fees\Livewire\Claims\Index;
 use App\Modules\Fees\Models\FeePayment;
@@ -338,6 +339,38 @@ it('rejects with a reason and moves the claim to the rejected tab', function ():
 
     expect($claim->fresh()?->status)->toBe(ClaimStatus::Rejected)
         ->and(FeePayment::query()->count())->toBe(0);
+});
+
+it('shows proof found already recorded as already recorded, with the receipt, not as rejected (owner decision D5a)', function (): void {
+    ['pema' => $pema, 'dawa' => $dawa] = csqSchool();
+    // The office typed Pema's payment in while her proof waited, by the same journal number.
+    $web = FeePayments::record([[$pema->id, 14_000]], on: '2026-11-14', ref: '7729-0415');
+    $claim = csqClaim($pema, attributes: ['journal_number' => '7729 0415', 'journal_key' => '77290415']);
+    // Dawa's proof is plainly not matched; another's payment, found recorded and voided since, reads as plain too (5b).
+    csqClaim($dawa, 'Sonam Dorji');
+    $voided = FeePayments::record([[$dawa->id, 500]], on: '2026-11-13', ref: 'MB-2002');
+    $old = FeePaymentClaim::factory()->alreadyRecorded($voided, 'Recorded before')->create(['student_id' => $dawa->id]);
+    app(VoidPayment::class)->handle($voided, 'Entered twice');
+
+    $screen = Livewire::test(Index::class);
+    $screen->call('open', $claim->id)->set('reason', 'Already in the books')->call('reject')->assertHasNoErrors();
+    $screen->assertSee(__('fees.claims.already_recorded_saved', ['receipt' => $web->receipt_no]))
+        ->assertDontSee(__('fees.claims.rejected'));
+    $dawaClaim = FeePaymentClaim::query()->where('student_id', $dawa->id)->where('status', ClaimStatus::Waiting)->sole();
+    $screen->call('open', $dawaClaim->id)->set('reason', 'No such journal number')->call('reject')
+        ->assertSee(__('fees.claims.rejected'));
+
+    $html = $screen->set('tab', 'rejected')->html();
+    expect(substr_count($html, __('fees.claims.already_recorded')))->toBe(1)
+        ->and($html)->toContain($web->receipt_no)
+        ->and($html)->toContain(e(ReceiptLinks::page($web)))
+        ->and($html)->toContain('Already in the books')
+        ->and($html)->toContain('No such journal number')
+        ->and($html)->toContain('Recorded before')
+        ->and($html)->not->toContain((string) $voided->receipt_no)
+        ->and($old->fresh()?->status)->toBe(ClaimStatus::Rejected)
+        // Its tab does not call an already recorded claim "Not matched" alone (phase review M5).
+        ->and($html)->toContain('Not matched or already recorded');
 });
 
 it('closes the panel, keeping the message, when another clerk checked the claim meanwhile', function (): void {

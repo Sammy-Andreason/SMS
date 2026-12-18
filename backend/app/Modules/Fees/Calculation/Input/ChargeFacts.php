@@ -15,8 +15,11 @@ use Carbon\CarbonImmutable;
  * it covers and counts (none for a charge with no months), the day it was issued and the day it is due (C12: its status
  * words, ChargeStatus); what reduces it now: its
  * adjustments in force and its allocations in force (the allocations in the order a cancellation releases them, the
- * caller's: newest first); the concessions its concession adjustments applied, by id, as generation reads them; and
- * the school's rounding (`fees.rounding`), which a concession written again for the months kept is rounded by.
+ * caller's: newest first); the concessions its concession adjustments applied, by id, as generation reads them;
+ * the school's rounding (`fees.rounding`), which a concession written again for the months kept is rounded by; and the
+ * money paid on it and released to advance that the student still holds ($releasedHeld: released, of payments that
+ * stand, no more than the advance the books hold for the student now; fees F1), which LeaverSettlement::away() counts
+ * as paid, so months away are never cancelled into credit.
  */
 final readonly class ChargeFacts
 {
@@ -47,6 +50,8 @@ final readonly class ChargeFacts
 
     public RoundingMode $rounding;
 
+    public Money $releasedHeld;
+
     // Not promoted: the assignments are statements the coverage sees (PricedLine says why). Dates are kept as
     // calendar days (CalendarDay), so the calculation compares days, never instants.
     /**
@@ -67,6 +72,7 @@ final readonly class ChargeFacts
         array $allocations,
         array $concessions,
         RoundingMode $rounding,
+        ?Money $releasedHeld = null,
     ) {
         $this->headId = $headId;
         $this->basis = $basis;
@@ -80,6 +86,7 @@ final readonly class ChargeFacts
         $this->allocations = $allocations;
         $this->concessions = $concessions;
         $this->rounding = $rounding;
+        $this->releasedHeld = $releasedHeld ?? Money::zero();
     }
 
     /** What is paid on it: its allocations in force, summed (simplify C12 #2: the one sum ChargeStatus and LeaverSettlement read). */

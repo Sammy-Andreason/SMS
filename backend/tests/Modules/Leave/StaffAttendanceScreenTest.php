@@ -2,13 +2,20 @@
 
 declare(strict_types=1);
 
+use App\Modules\Leave\Contracts\StaffToday;
+use App\Modules\Leave\Livewire\Balances\Index as LeaveBalances;
+use App\Modules\Leave\Livewire\Balances\Staff as LeaveStaffBalances;
 use App\Modules\Leave\Livewire\StaffAttendance\Index;
 use App\Modules\Leave\Models\StaffAttendanceDay;
 use App\Modules\Leave\StaffDayStatus;
 use App\Modules\People\Models\Staff;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\PermissionRegistry;
+use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Ui\HomeCards;
 use App\Platform\Ui\Livewire\SchoolHome;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
@@ -212,4 +219,38 @@ it('tells the office of a check-in its board did not show, then marks it on the 
     $page->assertSee('Marked Deki Wangmo absent.')
         ->assertSeeInOrder(['Absent (1)', 'Deki Wangmo', 'came in at 07:52', 'marked by the office'])
         ->assertDontSee('School administrator · in at 07:52');
+});
+
+it('shows support who is on leave and until when, never the kind of leave (owner decision D38)', function (): void {
+    $board = StaffBoard::school();
+    $school = $board->leave->school;
+
+    // The office sees the type.
+    Livewire::test(Index::class)->assertOk()->assertSee('Casual leave, until 12 March');
+
+    // Support sees that Karma is on leave until Friday, not what kind; nor does the board it reads carry the type.
+    ActsInSchool::asSupport($school);
+    Livewire::test(Index::class)->assertOk()
+        ->assertSee('On leave (1)')->assertSee('Karma Dorji')->assertSee('On leave, until 12 March')
+        ->assertDontSee('Casual leave')->assertDontSee('casual');
+    $row = fn () => inSchool($school, fn () => app(StaffToday::class)->on(CarbonImmutable::parse('2027-03-10'))->onLeave[0]);
+    expect([$row()->name, $row()->leaveTypeName, $row()->leaveUntil?->toDateString()])->toBe(['Karma Dorji', null, '2027-03-12']);
+
+    // Anyone else reads the type: a school role with no staff record here, and a job with nobody signed in.
+    app()->instance(AccessContext::class, new AccessContext($board->leave->admin->id, [Role::SchoolAdmin], null, [], null, app(PermissionRegistry::class)));
+    expect($row()->leaveTypeName)->toBe('Casual leave');
+    app()->forgetInstance(AccessContext::class);
+    expect(AccessContext::current())->toBeNull()
+        ->and($row()->leaveTypeName)->toBe('Casual leave');
+});
+
+it('keeps the leave balances, which tell the kind of leave each person took, from support (D38 fix round)', function (): void {
+    $board = StaffBoard::school();
+    $school = $board->leave->school;
+    ActsInSchool::asSupport($school);
+
+    Livewire::test(LeaveBalances::class)->assertForbidden();
+    Livewire::test(LeaveStaffBalances::class, ['staff' => $board->leave->karmaStaff])->assertForbidden();
+    expect(AccessContext::current()?->can('leave.balance.view_all'))->toBeFalse()
+        ->and(AccessContext::current()?->can('staff.attendance.view'))->toBeTrue();
 });

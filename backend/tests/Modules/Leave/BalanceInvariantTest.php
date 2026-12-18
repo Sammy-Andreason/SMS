@@ -25,8 +25,9 @@ use Tests\Support\LeaveLedgers;
  * Balance integrity end to end (plan L2, L5; Review Focus 1): a seeded random run of asks, approvals, rejections,
  * cancels and adjustments, through the Actions, over the turn of the leave year (2027 to 2028, opened by the daily
  * run). After every step every balance is the sum of its ledger lines, its parts add up to it, its waiting days are
- * its waiting requests', it never falls below them, and each request has the line its state calls for. Once
- * everything of 2027 is decided, 2027 ends at exactly 0. A refusal is a normal step.
+ * its waiting requests', it never falls below them, and each request has the line its state calls for. After the turn
+ * some adjustments go to closed 2027 (D27). Once everything of 2027 is decided, 2027 ends at exactly 0. A refusal is a
+ * normal step.
  */
 
 beforeEach(function (): void {
@@ -117,8 +118,10 @@ function balanceProblems(array $people, array $years, array $closedAtDecision): 
 }
 
 it('keeps every balance equal to the sum of its ledger lines through a random run of opens, asks, approvals, rejections, cancels and adjusts', function (int $seed): void {
-    mt_srand($seed);
     $f = LeaveAsks::school();
+    // Seeded after the fixture: its factories draw from mt_rand too, and how many draws they make can depend on what
+    // ran before in the same process, which made a seed's run differ between runs (seen in the mutation runs).
+    mt_srand($seed);
     /** @var list<array{User, Staff}> $people */
     $people = [[$f->karma, $f->karmaStaff], [$f->principal, $f->principalStaff], [$f->admin, $f->adminStaff]];
     $deciders = [$f->principal, $f->admin];
@@ -162,10 +165,13 @@ it('keeps every balance equal to the sum of its ledger lines through a random ru
                     $closedAtDecision[$request->id] = true;
                 }
             }),
-            'adjust' => invariantStep(function () use ($f, $staff, $types): void {
+            'adjust' => invariantStep(function () use ($f, $staff, $types, $closed, $done): void {
                 ActsInSchool::signedIn($f->school, $f->admin);
                 $days = invariantPick([-3.0, -1.5, -0.5, 0.5, 1.0, 2.0]);
-                app(AdjustLeaveBalance::class)->handle(invariantPick($staff), LeaveLedgers::type(invariantPick($types)), $days, 'Correction');
+                // After the turn, within its first 30 days, every other one goes to closed 2027, its close counted again
+                // (D27). Chosen without a random draw, so each seed's run is otherwise the same as before.
+                $year = $closed && $done['adjust'] % 2 === 0 ? 2027 : null;
+                app(AdjustLeaveBalance::class)->handle(invariantPick($staff), LeaveLedgers::type(invariantPick($types)), $days, 'Correction', $year);
             }),
         };
         if ($went) {

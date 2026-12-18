@@ -31,7 +31,8 @@ const PART_2_GRANTS = [
     'leave.request.create' => ['school_admin', 'principal', 'accountant', 'facilitator', 'librarian'],
     'leave.request.decide' => ['principal', 'school_admin'],
     'leave.types.manage' => ['principal', 'school_admin', 'support'],
-    'leave.balance.view_all' => ['principal', 'school_admin', 'support'],
+    // Not support's: a balance per type tells who took maternity or medical leave (owner decision D38, fix round).
+    'leave.balance.view_all' => ['principal', 'school_admin'],
     'leave.balance.adjust' => ['school_admin'],
     // Ruling T91: the school admin's alone; a support grant does not read private staff details.
     'people.staff.private' => ['school_admin'],

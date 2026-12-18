@@ -14,6 +14,7 @@ use App\Platform\Authorization\SchoolRoles;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Ui\Table\TableView;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -331,6 +332,28 @@ it('offers Restore only on archived staff, refuses it on an active one and witho
 
     expect($archived->fresh()?->archived_at)->not->toBeNull()
         ->and(dbStrings('select action from audit_events where subject_id = ? and action = ?', [$archived->id, 'people.staff.restored']))->toBe([]);
+});
+
+it('warns on restore that leave left from before will lapse, only for someone archived a year or more (D30, review M10)', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    Carbon::setTestNow('2027-03-15 04:00:00');
+    [$long, $short] = inSchool($a, function (): array {
+        $long = Staff::factory()->create(['archived_at' => '2026-03-15 04:00:00']);
+        $short = Staff::factory()->create(['archived_at' => '2026-03-15 04:00:01']);
+
+        return [$long, $short];
+    });
+    ActsInSchool::signedIn($a, $admin);
+    $warning = 'They were archived a year or more ago: any leave left from before will lapse, and they start with the leave of the current year only.';
+    expect(__('people.staff.restore_leave_warning'))->toBe($warning);
+
+    // Archived a year ago to the moment: warned. A second less: not.
+    Livewire::test(StaffIndex::class)->set('filterValues.status', 'archived')->call('askRowAction', 'restore', $long->id)
+        ->assertSee(__('people.staff.restore_confirm'))->assertSee($warning);
+    Livewire::test(StaffIndex::class)->set('filterValues.status', 'archived')->call('askRowAction', 'restore', $short->id)
+        ->assertSee(__('people.staff.restore_confirm'))->assertDontSee($warning);
+    Carbon::setTestNow();
 });
 
 // --- Owner decision O19: your own record ------------------------------------------------------------------------

@@ -195,3 +195,35 @@ it('reminds whoever stands in for a taker on approved leave, never the one away 
     // The principal, the stand-in, asking herself is told there is no one left.
     O::remind($f['school'], $f['deki'])->assertStatus(409)->assertJsonPath('code', 'overview.nothing_to_remind');
 });
+
+it('reminds the stand-in too when the taker reminded earlier goes on leave that day (owner decision D51)', function (): void {
+    $f = ovrSchool();
+    $sonam = O::customRole($f['school'], 'sonam@example.com', 'Sonam Tobgay', ['overview.roll_call.remind', 'overview.today.view']);
+    // 10:00: Karma is reminded for V A, Pema for V B, Deki for V C.
+    expect(O::remind($f['school'], $sonam)->assertOk()->json('takers'))->toBe(3);
+
+    // Then Karma's leave for today is approved: Deki stands in for V A.
+    inSchool($f['school'], function () use ($f): void {
+        $leave = LeaveRequest::factory()->create(['staff_id' => $f['karmaStaff']->id, 'from_date' => S::TODAY, 'to_date' => S::TODAY, 'days' => 1, 'leave_year' => 2026, 'submitted_by_user_id' => $f['karma']->id]);
+        $leave->forceFill(['status' => LeaveRequestStatus::Approved, 'decision' => ApprovalDecision::Approved, 'decided_at' => now(), 'decided_by_user_id' => $f['deki']->id])->save();
+    });
+
+    // V A counts as reminded for Karma, not for Deki: today shows no reminder beside her name, and she can be reminded.
+    $today = O::today($f['school'], $sonam)->assertOk();
+    expect($today->json('roll_call.0.taker_staff_id'))->toBe($f['dekiStaff']->id)
+        ->and($today->json('roll_call.0.reminded_at'))->toBeNull()
+        ->and($today->json('roll_call.1.reminded_at'))->not->toBeNull()
+        ->and($today->json('can_remind'))->toBeTrue();
+
+    expect(O::remind($f['school'], $sonam)->assertOk()->json())->toBe(['sections' => [$f['a']->id], 'takers' => 1])
+        ->and(array_map(fn (array $n): array => [$n[0], $n[2]], array_slice(O::notices($f['school']), 3)))->toBe([
+            [$f['dekiStaff']->id, 'V · A has no roll call for Wed 6 May. Please take it now. Reminder from Sonam Tobgay.'],
+        ])
+        ->and(inSchool($f['school'], fn (): array => RollCallReminder::query()->where('section_id', $f['a']->id)->orderBy('taker_staff_id')->pluck('taker_staff_id')->all()))
+        ->toEqualCanonicalizing([$f['karmaStaff']->id, $f['dekiStaff']->id])
+        ->and(O::today($f['school'], $sonam)->json('roll_call.0.reminded_at'))->not->toBeNull()
+        ->and(O::today($f['school'], $sonam)->json('can_remind'))->toBeFalse();
+
+    // Each taker once a day: nothing is left to remind.
+    O::remind($f['school'], $sonam)->assertStatus(409)->assertJsonPath('code', 'overview.nothing_to_remind');
+});

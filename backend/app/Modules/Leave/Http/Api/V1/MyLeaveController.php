@@ -55,8 +55,8 @@ final class MyLeaveController
      * its first day, which must be this leave year or the next and opened for me; it may run over the year's start, up
      * to 366 days. School-day leave counts the school days between; calendar-day leave counts every day. The days may
      * not share a day with my waiting or approved requests, and may not be more than the balance left after my waiting
-     * requests (the detail says how many are left). A `reason` is required (at most 500 characters). Whoever decides
-     * leave is told. Send a client `id` (UUIDv7): the same id again answers the stored request with 200, whatever the
+     * requests (the detail says how many are left). A `reason` is required (at most 500 characters). Someone other than
+     * me must hold the right to decide leave here, else `leave.request.no_approver`. Whoever decides leave is told. Send a client `id` (UUIDv7): the same id again answers the stored request with 200, whatever the
      * body; 201 when made.
      *
      * @param  School  $school  bound by the route (the tenant middleware has already made it current)
@@ -66,6 +66,7 @@ final class MyLeaveController
      * @throws Problem 409 leave.request.year_not_open
      * @throws Problem 409 leave.request.overlaps
      * @throws Problem 409 leave.request.over_balance
+     * @throws Problem 409 leave.request.no_approver
      * @throws Problem 422 leave.type_unavailable
      * @throws Problem 422 leave.request.dates_reversed
      * @throws Problem 422 leave.request.outside_leave_year

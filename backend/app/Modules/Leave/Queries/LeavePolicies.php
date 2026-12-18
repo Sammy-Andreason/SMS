@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Leave\Queries;
 
 use App\Modules\Leave\Models\LeavePolicyVersion;
+use App\Modules\Leave\Models\LeaveReturn;
 use App\Modules\Leave\Models\LeaveType;
 use App\Modules\Leave\Models\LeaveYearOpening;
 use App\Modules\Leave\Support\LeaveYear;
@@ -12,6 +13,7 @@ use App\Platform\Database\Transactions;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
 /** The current school's leave year and the policy in force for a leave type and a year (T14, T17). */
@@ -49,6 +51,17 @@ final readonly class LeavePolicies
     public function isClosedFor(string $staffId, string $typeId, int $year): bool
     {
         return $this->isOpenedFor($staffId, $typeId, $year + 1);
+    }
+
+    /**
+     * Whether $staffId came back to their $typeId from leave year $year after a year or more away (LapseLeaveOnReturn,
+     * owner decision D30): a LeaveReturn, recorded whether or not anything lapsed then (review N1). Such a year carries
+     * nothing when it closes, so days it gets back later (a request turned down or cancelled, a late record) lapse too
+     * (review I2).
+     */
+    public function lapsedOnReturn(string $staffId, string $typeId, int $year): bool
+    {
+        return LeaveReturn::query()->where('staff_id', $staffId)->where('leave_type_id', $typeId)->where('leave_year', $year)->exists();
     }
 
     /** Whether any leave year was ever opened in the school: its first Grant now was pressed (GrantLeaveYear). */
@@ -122,6 +135,26 @@ final readonly class LeavePolicies
     public function currentYear(): int
     {
         return LeaveYear::containing($this->clock->today(), $this->startMonth());
+    }
+
+    /**
+     * The leave year just ended while days may still be recorded against it (the first 30 days of the current one,
+     * D27), else null.
+     */
+    public function lateYear(): ?int
+    {
+        return self::lateYearOn($this->clock->today(), $this->startMonth());
+    }
+
+    /**
+     * The leave year before the one $today falls in, while $today is within its first 30 days (D27), else null. Dates
+     * are compared as Y-m-d text, so no time zone counts.
+     */
+    public static function lateYearOn(CarbonImmutable $today, int $startMonth): ?int
+    {
+        $before = LeaveYear::containing($today, $startMonth) - 1;
+
+        return $today->toDateString() <= LeaveYear::lateRecordUntil($before, $startMonth)->toDateString() ? $before : null;
     }
 
     private function startMonthLock(): string

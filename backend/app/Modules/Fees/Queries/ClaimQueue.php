@@ -14,7 +14,7 @@ use Illuminate\Database\Eloquent\Builder;
  */
 final class ClaimQueue
 {
-    private const array WITH = ['student.currentEnrolment.currentPlacement.section.schoolClass', 'sentBy', 'payment'];
+    private const array WITH = ['student.currentEnrolment.currentPlacement.section.schoolClass', 'sentBy', 'payment', 'recordedPayment'];
 
     /** @return Builder<FeePaymentClaim> */
     public static function waiting(): Builder

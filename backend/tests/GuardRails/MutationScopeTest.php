@@ -55,6 +55,9 @@ it('keeps at least the scope the plan has reached', function (): void {
         // opening job and the ledger line model.
         ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Leave\Actions', 'App\Modules\Leave\Queries')
         ->and(MutationScope::FILES)->toContain('app/Modules/Leave/Jobs/OpenLeaveYears.php', 'app/Modules/Leave/Models/LeaveLedgerLine.php')
+        // Owner decisions D27 and D30 (review M6): the return lapse's listener and the restore that raises it.
+        ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Leave\Listeners')
+        ->and(MutationScope::FILES)->toContain('app/Modules/People/Actions/RestoreStaff.php')
         // Stage 2 part 2 landing: the roll-call taker (who answers a child's leave) and the child leave queue.
         ->and(MutationScope::FILES)->toContain('app/Modules/Attendance/Queries/RollCallTaker.php', 'app/Modules/Attendance/Queries/ChildLeaveQueue.php')
         // Stage 2 Part 3 Phase F: the payment proof Actions and rules (F5, and the fix wave's review minors 3 and 4),
@@ -75,6 +78,13 @@ it('keeps at least the scope the plan has reached', function (): void {
             'app/Modules/Fees/Support/ReminderRecipient.php',
             'app/Modules/Fees/Support/ReminderSettings.php',
             'app/Modules/Fees/Support/ReminderText.php',
+        )
+        // Stage 2 owner decisions D1 and D6 (phase review M2): what the Away list, the re-issue and the close decide.
+        ->and(MutationScope::FILES)->toContain(
+            'app/Modules/Fees/Queries/LeaverCharges.php',
+            'app/Modules/Fees/Ledger/FeesCloseChecks.php',
+            'app/Modules/Fees/Actions/ReissueCancelledMonths.php',
+            'app/Modules/Fees/Actions/SettleAwayMonths.php',
         )
         // Stage 2 Part 3 Phase G fix wave (review I2): the principal's app's Actions and queries.
         ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Overview\Actions', 'App\Modules\Overview\Queries');

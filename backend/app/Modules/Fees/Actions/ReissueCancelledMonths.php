@@ -9,6 +9,7 @@ use App\Modules\Fees\Calculation\LeaverSettlement;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
+use App\Modules\Fees\Models\FeeChargeReissue;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Queries\ChargeFactsReader;
 use App\Modules\Fees\Queries\LeaverCharges;
@@ -35,12 +36,17 @@ use Carbon\CarbonImmutable;
  * through CancelCharge::rework()): when the settlement began before $back, the months away (from its first month to
  * the month before $back) are cancelled again by amount, marked as months away (`leaving_to`), so they are not owed
  * again (ruling I4: the review's, made for the owner: no overbilling by default) within what the settlement's marks
- * took (seed 252, ruling M1: when money paid then was voided or released since, part of them stays owed, and the Away
- * list offers it to Settle the months away), and each concession is written again
+ * took (seed 252, ruling M1: when money paid then was voided or released since, part of them stays owed; the Away
+ * list offers none of it, owner decision D1, and accounts may cancel more by hand), and each concession is written again
  * as it was issued on the charge, by share of what is kept (D13, review M9). That cancellation of the months away
  * needs no request of its own: it is part of the cancellation the principal approved (when one was asked), never more
  * than it and releasing nothing paid, so design 6.3's "part paid or past its issue month" is the approved request's,
- * already met. `fees.leaver.reissued` (subject the fee enrolment). Returns how many cancellations were reversed.
+ * already met. Each such charge is recorded as dealt with for $back (FeeChargeReissue, owner decision D1, D1 review
+ * I1), whatever was cancelled again, even nothing (the settlement began at or after the return, or nothing was left to
+ * cancel): the Away list never offers it for that return. Its other charges in the months away are not recorded: money
+ * paid on them and released to advance later still counts as paid there (fees F1, ChargeFactsReader), and a payment
+ * voided later leaves them owed and offered. `fees.leaver.reissued` (subject the fee enrolment). Returns
+ * how many cancellations were reversed.
  *
  * Refused: a blank reason (`reason`, `fees.reissue.reason_required`); $back not a first of month
  * (`from_month`, `fees.reissue.month_invalid`); the enrolment not active (`enrolment`, `fees.reissue.not_active`: the
@@ -106,6 +112,8 @@ final readonly class ReissueCancelledMonths
                 $reversed = Money::sum($marks->where('fee_charge_id', $charge->id)->map(fn (FeeChargeAdjustment $mark): Money => $mark->amount)->values()->all());
                 $steps = LeaverSettlement::reissue(ChargeFactsReader::facts($charge), ChargeFactsReader::issuedConcessions($charge), $awayFrom, $back, $reversed);
                 $this->cancel->rework($charge, $steps, $reason, $userId, $awayFrom === null ? null : [$awayFrom, $back->subMonth()], $reversed);
+                // Whatever it cancelled, even nothing (D1 review I1), the re-issue dealt with this charge for this return.
+                FeeChargeReissue::query()->firstOrCreate(['fee_charge_id' => $charge->id, 'back_month' => $back->toDateString()]);
                 $away += $awayFrom === null ? 0 : 1;
             }
 

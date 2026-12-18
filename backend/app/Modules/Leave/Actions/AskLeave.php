@@ -54,7 +54,9 @@ use LogicException;
  *   days (422 leave.request.no_school_day; calendar-day leave may fall wholly in the break, T167); a half day over
  *   more than one day, or on a day that is not a school day (422 leave.request.half_day_single_day, T172); a day
  *   shared with their waiting or approved request (409 leave.request.overlaps, the exclusion constraint behind it);
- *   more days than the year's balance less their waiting requests (409 leave.request.over_balance).
+ *   more days than the year's balance less their waiting requests (409 leave.request.over_balance); nobody but them
+ *   who could decide it (409 leave.request.no_approver, owner decision D29: LeaveDeciders less the requester, the same
+ *   list that is told, so a request never waits with nobody to decide it).
  *
  * A request is charged wholly to the leave year of its first day, a span over the year start included (T22, T51). Its
  * days are counted once, as the calendar stands now (T24). After it is saved, everyone else who decides leave is told.
@@ -92,6 +94,7 @@ final readonly class AskLeave
      * @throws Problem 409 leave.request.year_not_open
      * @throws Problem 409 leave.request.overlaps
      * @throws Problem 409 leave.request.over_balance
+     * @throws Problem 409 leave.request.no_approver
      * @throws Problem 422 leave.type_unavailable
      * @throws Problem 422 leave.request.dates_reversed
      * @throws Problem 422 leave.request.outside_leave_year
@@ -136,12 +139,21 @@ final readonly class AskLeave
                 }
 
                 $request = $this->make($staff, $asked);
+
+                // Last, once the request itself is sound: someone else who can sign in must be able to decide it
+                // (owner decision D29, review M7). array_values() renumbers the list for the type checker; the check
+                // and the loop read it the same either way, so that mutant is ignored.
+                $deciders = array_values(array_diff($this->deciders->whoCanSignIn(), [$staff->id])); // @pest-mutate-ignore: UnwrapArrayValues
+                if ($deciders === []) {
+                    throw new Problem(409, ProblemCodes::LEAVE_REQUEST_NO_APPROVER);
+                }
+
                 if ($asked['id'] !== null) {
                     $request->id = $asked['id'];
                 }
                 $request->forceFill(['submitted_by_user_id' => $access->userId, 'submitted_at' => $this->clock->now()]);
                 $request->save();
-                $this->tell($request, $staff);
+                $this->tell($request, $staff, $deciders);
 
                 return $request;
             });
@@ -293,8 +305,12 @@ final readonly class AskLeave
         return new Problem(409, ProblemCodes::LEAVE_REQUEST_YEAR_NOT_OPEN, replace: ['detail' => $detail]);
     }
 
-    /** Tells everyone else who decides leave (LeaveDeciders), each through their staff record. */
-    private function tell(LeaveRequest $request, Staff $staff): void
+    /**
+     * Tells everyone else who decides leave (LeaveDeciders less the requester), each through their staff record.
+     *
+     * @param  list<string>  $deciders
+     */
+    private function tell(LeaveRequest $request, Staff $staff, array $deciders): void
     {
         $type = LeaveType::query()->findOrFail($request->leave_type_id);
         $notice = new AppNotice(
@@ -309,10 +325,7 @@ final readonly class AskLeave
             $request->id,
         );
 
-        foreach ($this->deciders->staffIds() as $deciderId) {
-            if ($deciderId === $staff->id) {
-                continue;
-            }
+        foreach ($deciders as $deciderId) {
             $to = $this->audiences->staff($deciderId);
             if ($to !== null) {
                 $this->notifier->notify('leave.request_submitted', $to, $notice);

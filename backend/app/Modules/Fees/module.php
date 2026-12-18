@@ -141,11 +141,12 @@ return [
         'fees.opening.format' => ['type' => 'string', 'default' => 'OPN-{FY}-{000000}', 'rules' => $numbered, 'permission' => 'fees.setup.manage'],
         // D53: opening arrears get no SMS reminder unless the school asks (set on the start page).
         'fees.opening_arrears_reminders' => ['type' => 'bool', 'default' => false, 'permission' => 'fees.setup.manage'],
-        // D30: overdue reminders by SMS, on; at 3, 10 and 20 days after the oldest overdue due day (a list setting
+        // D30: overdue reminders, off until accounts switch them on (owner decision D2: a wrong arrears figure sent to
+        // every family on the first run is hard to take back); at 3, 10 and 20 days after the oldest overdue due day (a list setting
         // holds strings: Support\ReminderSettings reads them as days, SaveReminderSettings checks them), then every
         // 30 days; sent from 10:00 the school's time, with this text (design 9.2). Saved together by
         // SaveReminderSettings.
-        'fees.reminders.enabled' => ['type' => 'bool', 'default' => true, 'permission' => $reminders],
+        'fees.reminders.enabled' => ['type' => 'bool', 'default' => false, 'permission' => $reminders],
         'fees.reminders.days' => ['type' => 'list', 'default' => ['3', '10', '20'], 'rules' => ['array', 'min:1', 'max:'.ReminderSettings::MAX_DAYS], 'permission' => $reminders],
         'fees.reminders.repeat_days' => ['type' => 'int', 'default' => 30, 'rules' => ['integer', 'between:1,'.ReminderSettings::MAX_REPEAT], 'permission' => $reminders],
         // A whole hour (review I1): the run is queued hourly.

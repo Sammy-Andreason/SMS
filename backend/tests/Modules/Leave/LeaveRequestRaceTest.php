@@ -18,11 +18,14 @@ use App\Modules\Leave\Models\StaffAttendanceDay;
 use App\Modules\Leave\StaffDaySource;
 use App\Modules\Leave\StaffDayStatus;
 use App\Modules\People\Models\Staff;
+use App\Modules\People\Models\StaffRole;
 use App\Modules\School\Models\AcademicYear;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
+use App\Platform\Identity\Models\SchoolLogin;
 use App\Platform\Identity\Models\User;
+use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
@@ -52,8 +55,9 @@ afterEach(function (): void {
 
 /**
  * Runs $race in a committed school: the 2027 academic year, one staff member (Karma) signed in as a facilitator,
- * leave year 2027 granted, and a second user who may decide (signed in by deciderAccess()). No staff record decides
- * leave there, so asking tells nobody. Purges it all after.
+ * leave year 2027 granted, and a second user who may decide (signed in by deciderAccess()). Pema Choden, a principal
+ * with no login, is the staff record who could decide, so a request has an approver (owner decision D29) and asking
+ * tells her inbox. Purges it all after.
  *
  * @param  Closure(School, Staff, User): void  $race
  */
@@ -72,6 +76,10 @@ function leaveRequestRace(Closure $race): void
         Auth::guard('web')->setUser($user);
         AcademicYear::factory()->current()->create(['name' => '2027', 'starts_on' => '2027-02-15', 'ends_on' => '2027-12-15']);
         $karma = Staff::factory()->create(['name' => 'Karma Dorji']);
+        $pema = Staff::factory()->create(['name' => 'Pema Choden']);
+        StaffRole::factory()->create(['staff_id' => $pema->id, 'role' => Role::Principal]);
+        // Pema decides, so she can sign in (D29, review M7).
+        SchoolLogin::factory()->create(['user_id' => $decider->id, 'subject_kind' => SubjectKind::Staff, 'guardian_id' => null, 'staff_id' => $pema->id]);
 
         app()->instance(AccessContext::class, new AccessContext($user->id, [Role::SchoolAdmin], null, [], null, app(PermissionRegistry::class)));
         app(GrantLeaveYear::class)->handle();
@@ -86,7 +94,7 @@ function leaveRequestRace(Closure $race): void
         RaceConnection::close(null, fn () => null);
         if ($school instanceof School) {
             ActsInSchool::purgeAudit($school);
-            ActsInSchool::purgeFacts($school, ['leave_ledger', 'leave_year_openings', 'leave_requests', 'leave_policy_versions', 'leave_types', 'staff_attendance_days', 'staff', 'academic_years', 'school_settings']);
+            ActsInSchool::purgeFacts($school, ['notifications', 'leave_ledger', 'leave_year_openings', 'leave_requests', 'leave_policy_versions', 'leave_types', 'staff_attendance_days', 'school_logins', 'staff', 'academic_years', 'school_settings']);
         }
         $user?->delete();
         $decider?->delete();

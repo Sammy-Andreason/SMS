@@ -13,6 +13,7 @@ use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
+use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use Carbon\CarbonImmutable;
@@ -40,7 +41,7 @@ use Illuminate\Support\Collection;
  *   `left_on`, and no mark was written): every gap between two placements (the day the one before ended is the day they left,
  *   the next one's first month the month they came back), the months away between (from the month after the one they
  *   left in, D22: charged up to and including it, to the month before the return), and the charges a settlement
- *   reads (as toSettle()) covering any of them.
+ *   reads (as toSettle()) covering any of them, but for one a re-issue dealt with for that return (owner decision D1).
  */
 final class LeaverCharges
 {
@@ -102,6 +103,19 @@ final class LeaverCharges
             ->where('fee_charges.enrolment_id', $enrolmentId)
             ->whereRaw('coalesce(fee_charge_adjustments.leaving_to, fee_charges.covers_to) >= ?', [$back->toDateString()])
             ->select('fee_charge_adjustments.*');
+    }
+
+    /**
+     * Whether the return in $back still has a settlement's marks to re-issue (phase review I1): $enrolment is back
+     * (active: only then can a re-issue run, wave F2) and a settlement made when the student left before it (`left_on`
+     * before $back) has marks reaching $back or later (reissuable()). Settle the months away waits for that re-issue,
+     * which reverses them and records what it dealt with. For a student who left again first, it does not wait: no
+     * re-issue can run, and money paid and released is counted as paid anyway (fees F1), so nothing becomes credit.
+     */
+    public static function reissueFirst(Enrolment $enrolment, CarbonImmutable $back): bool
+    {
+        return $enrolment->status === EnrolmentStatus::Active
+            && self::reissuable($enrolment->id, $back)->where('fee_charge_adjustments.left_on', '<', $back->toDateString())->exists();
     }
 
     /**
@@ -183,12 +197,16 @@ final class LeaverCharges
 
     /**
      * The charges of $enrolment a settlement reads (settleable()) covering any month from $from to the month before
-     * $back.
+     * $back, but for one a re-issue dealt with for the return in $back (FeeChargeReissue, owner decision D1, option C:
+     * the family owes what it owed before the return, even where the re-issue cancelled nothing; D1 review I1).
      *
      * @return Builder<FeeCharge>
      */
     public static function awayCharges(Enrolment $enrolment, CarbonImmutable $from, CarbonImmutable $back): Builder
     {
-        return self::settleable($enrolment)->where('covers_to', '>=', $from->toDateString())->where('covers_from', '<', $back->toDateString());
+        return self::settleable($enrolment)->where('covers_to', '>=', $from->toDateString())->where('covers_from', '<', $back->toDateString())
+            ->whereNotExists(fn (QueryBuilder $reissue) => $reissue->selectRaw('1')->from('fee_charge_reissues')
+                ->whereColumn('fee_charge_reissues.fee_charge_id', 'fee_charges.id')
+                ->where('fee_charge_reissues.back_month', $back->toDateString()));
     }
 }

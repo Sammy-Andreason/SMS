@@ -8,6 +8,8 @@ use App\Modules\Banking\Actions\VoidMatch;
 use App\Modules\Banking\AdjustmentDirection;
 use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Fees\Ledger\FeesCloseChecks;
+use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Ledger\Actions\ApproveJournalDraft;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\DiscardJournalDraft;
@@ -517,6 +519,37 @@ it('a refund waiting for approval warns at the close', function (): void {
         ->and($warning->message)->toBe(trans_choice('fees.close.approvals_waiting', 1, ['count' => 1]))
         // Dated in November (the day it was asked for, in the school's time): October is not held by it.
         ->and($approvals($october)->passed)->toBeTrue();
+});
+
+it('payment proof dated in the month and still waiting warns at the close, never blocks (owner decision D6)', function (): void {
+    Carbon::setTestNow('2026-11-15 10:00:00');
+    FeeDues::school();
+    $march = FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole();
+    $claims = fn (FiscalPeriod $month): CloseCheckResult => collect(app(CloseChecklist::class)->run($month))->firstWhere('name', FeesCloseChecks::CLAIMS_WAITING) ?? throw new LogicException('No payment proof check.');
+    expect($claims($march)->passed)->toBeTrue();
+
+    // Two waiting, paid on the first and the last day of March; one paid on 1 April, one checked already in March.
+    FeePaymentClaim::factory()->create(['paid_on' => '2026-03-01']);
+    FeePaymentClaim::factory()->create(['paid_on' => '2026-03-31']);
+    FeePaymentClaim::factory()->create(['paid_on' => '2026-04-01']);
+    FeePaymentClaim::factory()->rejected()->create(['paid_on' => '2026-03-10']);
+    // One confirmed in March, and one waiting in March at another school (D1 review M3, M4): neither counts.
+    FeePaymentClaim::factory()->confirmed(FeePayment::factory()->createOne())->create(['paid_on' => '2026-03-12']);
+    $other = School::factory()->createOne();
+    inSchool($other, fn () => FeePaymentClaim::factory()->create(['paid_on' => '2026-03-20']));
+    expect(inSchool($other, fn (): int => FeePaymentClaim::query()->where('status', 'waiting')->count()))->toBe(1);
+    $warning = $claims($march);
+    expect([$warning->passed, $warning->blocks])->toBe([false, false])
+        ->and($warning->message)->toBe(trans_choice('fees.close.claims_waiting', 2, ['count' => 2]))
+        ->and(closeCheckLabel(FeesCloseChecks::CLAIMS_WAITING))->not->toBe('ledger.close.check.'.FeesCloseChecks::CLAIMS_WAITING)
+        ->and($claims(FiscalPeriod::query()->where('starts_on', '2026-04-01')->sole())->message)->toBe(trans_choice('fees.close.claims_waiting', 1, ['count' => 1]))
+        ->and($claims(FiscalPeriod::query()->where('starts_on', '2026-02-01')->sole())->passed)->toBeTrue();
+
+    // The close asks for a reason, as for any warning, and then goes through with the proof still waiting.
+    [$refusal, $replace] = closeRefusal(fn () => app(ClosePeriod::class)->handle($march));
+    expect($refusal)->toBe('form|ledger.close.needs_reason')
+        ->and($replace['checks'])->toBe(closeCheckLabel(FeesCloseChecks::CLAIMS_WAITING))
+        ->and(app(ClosePeriod::class)->handle($march, [FeesCloseChecks::CLAIMS_WAITING => 'Proof checked against the bank next month'])->status)->toBe(PeriodStatus::Closed);
 });
 
 it('months before the switch-over month do not block the first close', function (): void {

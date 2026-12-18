@@ -12,13 +12,16 @@ use App\Modules\Leave\Queries\StaffDayStatuses;
 use App\Modules\Leave\StaffDaySource;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffPosition;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\Role;
 use Carbon\CarbonImmutable;
 
 /**
  * StaffToday over StaffDayStatuses::forDay, the one place a day's status is decided (T32): this only sorts its
  * answers into the four lists, by name, and adds each person's name, their position in force on the day, and the
  * approved request that puts them on leave. A person with no status that day (a weekend, a day to come) is in no list.
- * Four queries for the whole board, whatever its size.
+ * Four queries for the whole board, whatever its size. Support (a platform owner under a support grant, with no staff
+ * record here) never reads the leave's type, only its last day (owner decision D38: like staff private details, T91).
  */
 final readonly class StaffTodayFromDays implements StaffToday
 {
@@ -35,6 +38,9 @@ final readonly class StaffTodayFromDays implements StaffToday
         // A null id (no leave decides that day) matches no request.
         $requests = LeaveRequest::query()->with('type')->whereKey(array_column($statuses, 'leave_request_id'))->get()->keyBy('id');
 
+        $access = AccessContext::current();
+        $hideType = $access !== null && $access->has(Role::Support) && $access->staffId === null;
+
         $lists = ['present' => [], 'leave' => [], 'absent' => [], 'not_marked' => []];
         foreach ($people as $person) {
             $status = $statuses[$person->id];
@@ -49,7 +55,7 @@ final readonly class StaffTodayFromDays implements StaffToday
                 position: $positions[$person->id] ?? null,
                 checkedInAt: $status['checked_in_at'],
                 markedByOffice: $status['source'] === StaffDaySource::Office,
-                leaveTypeName: $request?->type->name,
+                leaveTypeName: $hideType ? null : $request?->type->name,
                 leaveUntil: $request?->to_date,
             );
         }

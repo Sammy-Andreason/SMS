@@ -40,7 +40,9 @@ return [
         'accountant' => [P::CHECK_IN, P::REQUEST_CREATE],
         'facilitator' => [P::CHECK_IN, P::REQUEST_CREATE],
         'librarian' => [P::CHECK_IN, P::REQUEST_CREATE],
-        'support' => [P::ATTENDANCE_VIEW, P::TYPES_MANAGE, P::BALANCE_VIEW_ALL],
+        // Not the balances (owner decision D38, fix round): a balance per type tells who took maternity or medical
+        // leave, as the board's leave type would. So support has no balance screens, and no Grant now on them.
+        'support' => [P::ATTENDANCE_VIEW, P::TYPES_MANAGE],
     ],
     'nav' => [
         // The leave requests waiting for a decision, and those decided (L5).
@@ -49,8 +51,9 @@ return [
         // when a school is created (T50).
         // Every staff member's leave balances (L2), shown after People's Staff (ruling T173).
         ['group' => 'school', 'after' => 'people.staff', 'route' => 'leave.balances', 'labelKey' => 'leave.nav.balances', 'icon' => 'users', 'permission' => P::BALANCE_VIEW_ALL, 'active' => ['leave.balances', 'leave.staff']],
-        // The staff board on a day and the office's marks (D1), after the leave balances.
-        ['group' => 'school', 'after' => 'leave.balances', 'route' => 'leave.staff_attendance', 'labelKey' => 'leave.nav.staff_attendance', 'icon' => 'users', 'permission' => P::ATTENDANCE_VIEW],
+        // The staff board on a day and the office's marks (D1), after Staff too, so after the leave balances (manifest
+        // order) where shown, and right after Staff for support, who has no balances (ruling L16, review N2).
+        ['group' => 'school', 'after' => 'people.staff', 'route' => 'leave.staff_attendance', 'labelKey' => 'leave.nav.staff_attendance', 'icon' => 'users', 'permission' => P::ATTENDANCE_VIEW],
         ['group' => 'settings', 'route' => 'leave.types', 'labelKey' => 'leave.nav.types', 'icon' => 'list', 'permission' => P::TYPES_MANAGE, 'active' => ['leave.types', 'leave.types.*']],
     ],
     // The approvals inbox counts the leave requests waiting for the signed-in user's decision (L5, N11).

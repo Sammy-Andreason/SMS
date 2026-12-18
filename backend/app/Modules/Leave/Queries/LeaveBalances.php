@@ -14,7 +14,7 @@ use Illuminate\Support\Collection;
 
 /**
  * Leave balances, read from the ledger (plan L2, T40): the balance is the sum of the year's lines, summed by the
- * database, and its parts are the same lines grouped by kind and sign. One grouped query over leave_ledger, one over
+ * database, and its parts are the same lines grouped by kind and way (in, or out at the close). One grouped query over leave_ledger, one over
  * leave_requests (the waiting days) and one over leave_year_openings (which years were opened), for one staff member
  * or a page of them.
  *
@@ -55,18 +55,21 @@ final readonly class LeaveBalances
     {
         $typeIds = $types->pluck('id')->all();
 
-        // Per person, type and kind: the positive lines' sum, the negative lines' sum, and the sum of every line of
-        // that person's type, the balance (a window over the groups: one query, summed by the database).
+        // Per person, type, kind and way (a line tied to the opening of the year after its own is the close's, going
+        // out of the year): the lines' sum, and the sum of every line of that person's type, the balance (a window
+        // over the groups: one query, summed by the database). The way, not the sign, tells a carry in from a carry
+        // out: a close counted again (D27) writes either sign in either year.
         $parts = [];
         $balances = [];
         $lines = LeaveLedgerLine::query()
-            ->whereIn('staff_id', $staffIds)->whereIn('leave_type_id', $typeIds)->where('leave_year', $year)
-            ->groupBy('staff_id', 'leave_type_id', 'kind')
-            ->selectRaw('staff_id, leave_type_id, kind, coalesce(sum(days) filter (where days > 0), 0) as plus, coalesce(sum(days) filter (where days < 0), 0) as minus, sum(sum(days)) over (partition by staff_id, leave_type_id) as balance')
+            ->leftJoin('leave_year_openings as closing', 'closing.id', '=', 'leave_ledger.opening_id')
+            ->whereIn('leave_ledger.staff_id', $staffIds)->whereIn('leave_ledger.leave_type_id', $typeIds)->where('leave_ledger.leave_year', $year)
+            ->groupBy('leave_ledger.staff_id', 'leave_ledger.leave_type_id', 'leave_ledger.kind', 'outward')
+            ->selectRaw('leave_ledger.staff_id, leave_ledger.leave_type_id, leave_ledger.kind, coalesce(closing.leave_year > leave_ledger.leave_year, false) as outward, sum(leave_ledger.days) as days, sum(sum(leave_ledger.days)) over (partition by leave_ledger.staff_id, leave_ledger.leave_type_id) as balance')
             ->toBase()->get();
         foreach ($lines as $row) {
             $key = self::text($row->staff_id).'|'.self::text($row->leave_type_id);
-            $parts[$key][self::text($row->kind)] = [self::days($row->plus), self::days($row->minus)];
+            $parts[$key][self::text($row->kind)][$row->outward === true ? 1 : 0] = self::days($row->days);
             $balances[$key] = self::days($row->balance);
         }
 
@@ -97,7 +100,9 @@ final readonly class LeaveBalances
                     continue;
                 }
 
-                $part = fn (LedgerKind $kind, int $sign): float => $kinds[$kind->value][$sign] ?? 0.0;
+                // A kind's sum in the year, coming in or staying (0) or going out at its close (1); + 0.0 keeps -0.0 out.
+                $part = fn (LedgerKind $kind, int $way): float => $kinds[$kind->value][$way] ?? 0.0;
+                $all = fn (LedgerKind $kind): float => $part($kind, 0) + $part($kind, 1);
                 $balance = $balances[$key] ?? 0.0;
                 $held = $waiting[$key] ?? 0.0;
 
@@ -107,12 +112,12 @@ final readonly class LeaveBalances
                     isPaid: $type->is_paid,
                     counting: $type->counting,
                     year: $year,
-                    granted: $part(LedgerKind::Grant, 0),
+                    granted: $all(LedgerKind::Grant),
                     carriedForward: $part(LedgerKind::CarryForward, 0),
                     carriedOut: -$part(LedgerKind::CarryForward, 1) + 0.0,
-                    adjusted: $part(LedgerKind::Adjust, 0) + $part(LedgerKind::Adjust, 1),
-                    taken: -$part(LedgerKind::Taken, 1) + 0.0,
-                    lapsed: -$part(LedgerKind::Lapse, 1) + 0.0,
+                    adjusted: $all(LedgerKind::Adjust),
+                    taken: -$all(LedgerKind::Taken) + 0.0,
+                    lapsed: -$all(LedgerKind::Lapse) + 0.0,
                     balance: $balance,
                     waiting: $held,
                     available: $balance - $held,
