@@ -16,6 +16,7 @@ use App\Modules\Fees\Import\OpeningSheetReader;
 use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeeOpeningImport;
 use App\Modules\Fees\Queries\OpeningBalances as OpeningEntries;
+use App\Modules\Fees\Support\DepositAccounts;
 use App\Modules\Fees\Support\OpeningBalancesLock;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
@@ -253,7 +254,7 @@ class OpeningBalances extends Component
             'kinds' => $kinds,
             // A deposit is offered only while the school has an account for deposits (RecordOpeningDeposit refuses
             // otherwise, fees.deposit.not_set_up); the entries list still names one entered before.
-            'kindOptions' => app(RecordOpeningDeposit::class)->isSetUp() ? $kinds : array_diff_key($kinds, ['deposit' => true]),
+            'kindOptions' => app(DepositAccounts::class)->isSetUp() ? $kinds : array_diff_key($kinds, ['deposit' => true]),
         ])->title(__('fees.opening.title'));
     }
 }

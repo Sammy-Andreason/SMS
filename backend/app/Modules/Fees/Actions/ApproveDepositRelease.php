@@ -6,6 +6,7 @@ namespace App\Modules\Fees\Actions;
 
 use App\Modules\Fees\Actions\Concerns\HandlesDepositReleases;
 use App\Modules\Fees\Actions\Concerns\RecordsDecision;
+use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\Calculation\HeldAdvance;
 use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\Models\FeeDepositRelease;
@@ -25,7 +26,6 @@ use App\Platform\Http\FieldError;
 use App\Platform\Numbering\Numbering;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
-use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 
@@ -73,7 +73,7 @@ final readonly class ApproveDepositRelease
 
         return Transactions::run(function () use ($release): FeeDepositRelease {
             $locked = self::waitingRelease($this->guard, $release);
-            $today = CarbonImmutable::parse($this->clock->today()->toDateString());
+            $today = CalendarDay::of($this->clock->today());
             $usesFees = $locked->fees_amount->isPositive();
             $held = [];
             if ($usesFees) {
@@ -87,7 +87,7 @@ final readonly class ApproveDepositRelease
             $line = null;
             if ($usesFees) {
                 // The number before any journal's (step 2).
-                $number = $this->numbering->formatted(DepositNumbers::COUNTER, DepositNumbers::FORMAT, $year)->number;
+                $number = DepositNumbers::next($this->numbering, $year);
                 $payment = FeePayment::query()->create([
                     'receipt_no' => $number,
                     'received_on' => $today->toDateString(),
@@ -115,7 +115,7 @@ final readonly class ApproveDepositRelease
                 $this->poster->post(DepositUsedForFees::request($payment->id, $locked->student_id, $locked->fees_amount, $today, (string) __('fees.deposit.release.fees_journal', ['number' => $payment->receipt_no])));
                 $this->advance->applyLocked($locked->student_id, $today, [...$held, new HeldAdvance($line->id, $payment->id, $today, $locked->fees_amount)]);
             }
-            $release->setRawAttributes($locked->getAttributes(), true);
+            self::syncFrom($release, $locked);
 
             return $locked;
         });

@@ -9,11 +9,10 @@ use App\Modules\Fees\DepositKind;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\PaymentMethod;
-use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\Posting\OpeningDeposit;
 use App\Modules\Fees\Queries\OpeningBalances;
+use App\Modules\Fees\Support\DepositAccounts;
 use App\Modules\Fees\Support\OpeningBalancesLock;
-use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\People\Models\Enrolment;
@@ -57,7 +56,7 @@ final readonly class RecordOpeningDeposit
         private OpeningBalancesLock $lock,
         private Periods $periods,
         private EnsureFeeEnrolment $ensure,
-        private ChartAccounts $chart,
+        private DepositAccounts $accounts,
         private Numbering $numbering,
         private Poster $poster,
         private AuditWriter $audit,
@@ -71,18 +70,12 @@ final readonly class RecordOpeningDeposit
         return Transactions::run(fn (): FeeDeposit => $this->write($studentId, $amount, $enrolmentId, $notBilled, $userId));
     }
 
-    /** Whether the school has an account to hold deposits (`fees.deposit`): the opening balances screen offers one only then. */
-    public function isSetUp(): bool
-    {
-        return $this->chart->idForMapping(DepositReceived::HELD) !== null;
-    }
-
     /** The deposit written under the caller's transaction, as $userId (the import's commit; $locked as for arrears). */
     public function write(string $studentId, Money $amount, ?string $enrolmentId, bool $notBilled, string $userId, ?Enrolment $locked = null): FeeDeposit
     {
         Transactions::requireTransaction('RecordOpeningDeposit::write()');
         // Asked first: with no account to hold it, nothing is locked or written (P25 posts to the mapping).
-        if (! $this->isSetUp()) {
+        if (! $this->accounts->isSetUp()) {
             throw new FieldError('form', 'fees.deposit.not_set_up');
         }
         self::checkAmount($amount);

@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Import;
 
-use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\Queries\NewestEnrolments;
 use App\Modules\Fees\Queries\OpeningBalances;
+use App\Modules\Fees\Support\DepositAccounts;
 use App\Modules\Fees\Support\OpeningBalancesLock;
-use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Platform\Http\FieldInput;
@@ -47,7 +46,7 @@ final class OpeningRowValidator
         $newest = NewestEnrolments::forStudents($ids);
         $entered = OpeningBalances::enteredAmong($ids);
         $deposits = OpeningBalances::depositsEnteredAmong($ids);
-        $depositsSetUp = app(ChartAccounts::class)->idForMapping(DepositReceived::HELD) !== null;
+        $depositsSetUp = app(DepositAccounts::class)->isSetUp();
         $seen = [];
         $errors = [];
         $read = [];

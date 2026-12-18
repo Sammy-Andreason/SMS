@@ -68,8 +68,18 @@ final readonly class VoidDepositRelease
     /** Whether the signed-in user may void $release now (R37): the screen asks this before it offers Void. */
     public function allows(FeeDepositRelease $release): bool
     {
-        return ! in_array($release->status, [DepositReleaseStatus::Rejected, DepositReleaseStatus::Void], true)
+        return self::refusal($release->status) === null
             && AccessContext::currentCan($this->permissionFor($release));
+    }
+
+    /** Why a release in $status cannot be voided at all, whoever asks; null while it can. */
+    private static function refusal(DepositReleaseStatus $status): ?FieldError
+    {
+        return match ($status) {
+            DepositReleaseStatus::Void => new FieldError('release', 'fees.deposit.release.void.already_voided'),
+            DepositReleaseStatus::Rejected => new FieldError('release', 'fees.deposit.release.void.rejected'),
+            default => null,
+        };
     }
 
     public function handle(FeeDepositRelease $release, string $reason): void
@@ -82,10 +92,7 @@ final readonly class VoidDepositRelease
 
         Transactions::run(function () use ($release, $reason): void {
             $locked = self::lockRelease($release);
-            $refused = [
-                DepositReleaseStatus::Void->value => new FieldError('release', 'fees.deposit.release.void.already_voided'),
-                DepositReleaseStatus::Rejected->value => new FieldError('release', 'fees.deposit.release.void.rejected'),
-            ][$locked->status->value] ?? null;
+            $refused = self::refusal($locked->status);
             if ($refused !== null) {
                 throw $refused;
             }
@@ -95,7 +102,7 @@ final readonly class VoidDepositRelease
             }
 
             $locked->markVoided($userId, $reason)->forceFill(['status' => DepositReleaseStatus::Void])->withAuditReason($reason)->save();
-            $release->setRawAttributes($locked->getAttributes(), true);
+            self::syncFrom($release, $locked);
         });
     }
 

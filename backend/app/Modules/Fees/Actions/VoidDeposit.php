@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Actions;
 
+use App\Modules\Fees\Actions\Concerns\LocksStudentFees;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\PaymentMethod;
@@ -43,6 +44,8 @@ use App\Platform\Tenancy\CurrentSchool;
  */
 final readonly class VoidDeposit
 {
+    use LocksStudentFees;
+
     public const string AUDIT = 'fees.deposit.voided';
 
     /** The source event of the reversal a void posts. */
@@ -64,8 +67,7 @@ final readonly class VoidDeposit
 
         Transactions::run(function () use ($deposit, $reason, $userId, $schoolId): void {
             // A deposit's student never changes (the row is frozen), so it is read before the locks.
-            FeeEnrolmentLocks::students([$deposit->student_id]);
-            FeeEnrolmentLocks::feeEnrolmentsOf([$deposit->student_id]);
+            self::lockStudentRows($deposit->student_id);
             $locked = FeeDeposit::query()->whereKey($deposit->id)->lockForUpdate()->firstOrFail();
             if ($locked->voided_at !== null) {
                 throw new FieldError('deposit', 'fees.deposit.void.already_voided');

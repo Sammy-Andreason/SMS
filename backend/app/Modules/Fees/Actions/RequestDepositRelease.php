@@ -42,7 +42,7 @@ use Illuminate\Database\QueryException;
  *
  * Idempotent by the form's id (design 5.3, Platform\Database\FormId), as RequestRefund: a resent save returns the
  * release saved under it; another submission under the id is `form`, `fees.deposit.release.changed`; an id no UUID,
- * or one another school holds, `form`, `fees.deposit.release.id_invalid`. Locks (Concerns\HandlesDepositReleases::lockStudentOf()):
+ * or one another school holds, `form`, `fees.deposit.release.id_invalid`. Locks (Concerns\LocksStudentFees::lockStudent()):
  * the student FOR KEY SHARE, then every fee enrolment of theirs FOR UPDATE (two requests for one student at once are
  * taken one at a time, and the second sees the first).
  */
@@ -87,7 +87,7 @@ final readonly class RequestDepositRelease
     /** @param  Closure(FeeDepositRelease): bool  $same */
     private function write(string $studentId, Money $refund, Money $damages, Money $fees, string $reason, string $id, string $userId, Closure $same, FieldError $changed): FeeDepositRelease
     {
-        self::lockStudentOf($studentId);
+        self::lockStudent($studentId);
         $existing = FormId::find(FeeDepositRelease::query(), $id, $same, $changed);
         if ($existing !== null) {
             return $existing;

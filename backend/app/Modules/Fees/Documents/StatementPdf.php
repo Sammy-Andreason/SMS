@@ -9,7 +9,7 @@ use App\Modules\Fees\Queries\PlanDiscountOffers;
 use App\Modules\Fees\Queries\Statement;
 use App\Modules\Fees\Queries\StatementRow;
 use App\Modules\Fees\Queries\StudentStatement;
-use App\Modules\Ledger\Contracts\ChartAccounts;
+use App\Modules\Fees\Support\DepositAccounts;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\People\Models\Student;
@@ -31,7 +31,7 @@ final readonly class StatementPdf
 {
     public const string VIEW = 'fees::pdf.statement';
 
-    public function __construct(private PdfRenderer $renderer, private ChartAccounts $accounts, private PartyBalances $balances) {}
+    public function __construct(private PdfRenderer $renderer, private DepositAccounts $deposits, private PartyBalances $balances) {}
 
     public function render(Student $student, ?CarbonImmutable $from = null, ?CarbonImmutable $to = null): string
     {
@@ -78,7 +78,7 @@ final readonly class StatementPdf
      */
     private function deposit(Statement $statement): ?string
     {
-        if ($this->accounts->idForMapping(DepositReceived::HELD) === null) {
+        if (! $this->deposits->isSetUp()) {
             return null;
         }
         $held = $this->balances->balance(DepositReceived::HELD, PartyKind::Student, $statement->student->id, $statement->to);

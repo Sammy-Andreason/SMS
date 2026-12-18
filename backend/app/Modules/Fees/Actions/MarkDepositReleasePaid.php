@@ -83,7 +83,7 @@ final readonly class MarkDepositReleasePaid
             if ($resent === null) {
                 $this->pay($locked, $method, $paidFromAccountId, $reference, $paidOn);
             }
-            $release->setRawAttributes($locked->refresh()->getAttributes(), true);
+            self::syncFrom($release, $locked->refresh());
         });
     }
 

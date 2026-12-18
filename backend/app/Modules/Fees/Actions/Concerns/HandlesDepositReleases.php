@@ -7,21 +7,19 @@ namespace App\Modules\Fees\Actions\Concerns;
 use App\Modules\Fees\Calculation\HeldAdvance;
 use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\Models\FeeDepositRelease;
-use App\Modules\Fees\Queries\FeeEnrolmentLocks;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Platform\Approvals\ApprovalGuard;
 use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
-use Illuminate\Support\Str;
 
 /**
- * What the deposit release Actions share (pilot plan B2.4b; design 5.5's lock order, as the deposits', HandlesDeposits):
- * - lockStudentOf(): a new release's student FOR KEY SHARE, then every fee enrolment of theirs FOR UPDATE (step 4: it
- *   serialises all fee work for the student, a deposit's void and another release included). A student the school
- *   does not have is refused (`student_id`, `fees.deposit.student_not_enrolled`).
+ * What the deposit release Actions share (pilot plan B2.4b; design 5.5's lock order, as the deposits', LocksStudentFees):
+ * - lockStudent() (LocksStudentFees): a new release's student and their fee enrolments, a student the school does not
+ *   have refused (`student_id`, `fees.deposit.student_not_enrolled`).
  * - lockRelease(): an existing release's student and fee enrolments as above, then the release FOR UPDATE (step 6's
  *   documents), read again (MarkDepositReleasePaid, VoidDepositRelease; B2.5).
+ * - syncFrom(): the caller's model given the locked row's attributes, as HandlesRefunds does.
  * - waitingRelease(): lockRelease(), then the guard asked (never its maker, D34), and refused unless it still waits
  *   (`decision`, `fees.deposit.release.not_requested`: a second click, or another approver first).
  * - owedNow(): what a fees part may be (R27, R116): Outstanding::owedNow(), the one statement of it (N9), with the
@@ -29,13 +27,7 @@ use Illuminate\Support\Str;
  */
 trait HandlesDepositReleases
 {
-    private static function lockStudentOf(string $studentId): void
-    {
-        if (! Str::isUuid($studentId) || FeeEnrolmentLocks::students([$studentId]) === []) {
-            throw new FieldError('student_id', 'fees.deposit.student_not_enrolled');
-        }
-        FeeEnrolmentLocks::feeEnrolmentsOf([$studentId]);
-    }
+    use LocksStudentFees;
 
     private static function waitingRelease(ApprovalGuard $guard, FeeDepositRelease $release): FeeDepositRelease
     {
@@ -52,10 +44,14 @@ trait HandlesDepositReleases
     private static function lockRelease(FeeDepositRelease $release): FeeDepositRelease
     {
         // A release's student never changes (approvable's decides), so it is read before the locks.
-        FeeEnrolmentLocks::students([$release->student_id]);
-        FeeEnrolmentLocks::feeEnrolmentsOf([$release->student_id]);
+        self::lockStudentRows($release->student_id);
 
         return FeeDepositRelease::query()->lockForUpdate()->findOrFail($release->id);
+    }
+
+    private static function syncFrom(FeeDepositRelease $release, FeeDepositRelease $locked): void
+    {
+        $release->setRawAttributes($locked->getAttributes(), true);
     }
 
     /**

@@ -13,8 +13,8 @@ use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Queries\DepositsHeld;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\RefundStatus;
+use App\Modules\Fees\Support\DepositAccounts;
 use App\Modules\Ledger\Contracts\BooksSetup;
-use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\Finding;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\SubledgerCheck;
@@ -46,7 +46,7 @@ final readonly class FeesSubledgerChecks implements SubledgerChecks
 
     public const string DEPOSIT = 'fees.deposit_per_student';
 
-    public function __construct(private PartyBalances $balances, private SchoolModules $modules, private BooksSetup $books, private ChartAccounts $chart) {}
+    public function __construct(private PartyBalances $balances, private SchoolModules $modules, private BooksSetup $books, private DepositAccounts $deposits) {}
 
     public function checks(): array
     {
@@ -66,7 +66,7 @@ final readonly class FeesSubledgerChecks implements SubledgerChecks
     /** The deposits' tie where the school has the mapping; else the backstop that finds any deposit at all. */
     private function depositTie(): SubledgerCheck
     {
-        if ($this->chart->idForMapping(DepositReceived::HELD) !== null) {
+        if ($this->deposits->isSetUp()) {
             return new PerStudentTie(self::DEPOSIT, DepositReceived::HELD, 'fees.verify.deposit_differs', 'held',
                 fn (): bool => FeeDeposit::query()->exists(), DepositsHeld::perStudent(...), $this->balances, $this->books);
         }

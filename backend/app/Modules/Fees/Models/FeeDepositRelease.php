@@ -92,12 +92,6 @@ class FeeDepositRelease extends Model implements Approvable
         return null;
     }
 
-    /** The three parts together. */
-    public function total(): Money
-    {
-        return Money::sum([$this->refund_amount, $this->damages_amount, $this->fees_amount]);
-    }
-
     /** @return BelongsTo<Student, $this> */
     public function student(): BelongsTo
     {
@@ -108,12 +102,6 @@ class FeeDepositRelease extends Model implements Approvable
     public function maker(): BelongsTo
     {
         return $this->belongsTo(User::class, 'submitted_by_user_id');
-    }
-
-    /** @return BelongsTo<FeePayment, $this> */
-    public function payment(): BelongsTo
-    {
-        return $this->belongsTo(FeePayment::class, 'fee_payment_id');
     }
 
     /** @return array<string, string> */

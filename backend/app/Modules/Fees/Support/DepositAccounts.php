@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Support;
 
 use App\Modules\Fees\PaymentMethod;
+use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\RefundMethod;
+use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\MoneyAccountOption;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
@@ -15,10 +17,23 @@ use App\Platform\Http\FieldError;
  * The money accounts the fees screens offer, and the one rule the fee Actions check an account by (assertTakes()) (Ledger\Contracts\MoneyAccounts, which a screen may not reach itself): the
  * ones RecordPayment takes for a method (C7a ruling: a transfer or a cheque into a bank account, cash into cash on
  * hand, never petty cash; a refund the same, C10b), or every one (the payments list's filter and its column), by id, in code order.
+ * Also the one question whether the school holds security deposits at all (heldAccountId(), isSetUp()).
  */
 final readonly class DepositAccounts
 {
-    public function __construct(private MoneyAccounts $accounts) {}
+    public function __construct(private MoneyAccounts $accounts, private ChartAccounts $chart) {}
+
+    /** The account `fees.deposit` points at (security deposits held, pilot plan B2.2a), or null while the school has none. */
+    public function heldAccountId(): ?string
+    {
+        return $this->chart->idForMapping(DepositReceived::HELD);
+    }
+
+    /** Whether the school has an account to hold deposits: the screens offer deposits only then. */
+    public function isSetUp(): bool
+    {
+        return $this->heldAccountId() !== null;
+    }
 
     /** @return array<string, string> account id => name; none for a method that is paid into no account */
     public function forMethod(?PaymentMethod $method): array

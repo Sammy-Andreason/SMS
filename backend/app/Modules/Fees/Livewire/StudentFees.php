@@ -10,7 +10,6 @@ use App\Modules\Fees\Actions\CancelCharge;
 use App\Modules\Fees\Actions\Input\RecordDepositInput;
 use App\Modules\Fees\Actions\PrintStatement;
 use App\Modules\Fees\Actions\RecordDeposit;
-use App\Modules\Fees\Actions\RecordOpeningDeposit;
 use App\Modules\Fees\Actions\RequestDepositRelease;
 use App\Modules\Fees\Actions\RequestRefund;
 use App\Modules\Fees\Actions\RequestWriteOff;
@@ -40,6 +39,7 @@ use App\Modules\Fees\Queries\PlanDiscountOffers;
 use App\Modules\Fees\Queries\StudentFeeSummary;
 use App\Modules\Fees\RefundStatus;
 use App\Modules\Fees\Support\DepositAccounts;
+use App\Modules\Fees\Support\DepositNumbers;
 use App\Modules\Fees\Support\FeeEnrolmentView;
 use App\Modules\Fees\Support\MonthLabels;
 use App\Modules\People\Models\Student;
@@ -361,7 +361,7 @@ class StudentFees extends Component
         $this->closeDepositForms();
         $this->depositing = true;
         $this->depositFormId = (string) Str::uuid7();
-        $this->depositAmount = app(Settings::class)->moneyOrNull('fees.deposit.amount')?->formatPlain() ?? '';
+        $this->depositAmount = app(Settings::class)->moneyOrNull(DepositNumbers::AMOUNT_SETTING)?->formatPlain() ?? '';
         $this->depositOn = app(SchoolClock::class)->today()->toDateString();
         $this->depositMethod = PaymentMethod::Mbob->value;
         // The method's first account, once render() has the options.
@@ -456,9 +456,7 @@ class StudentFees extends Component
     /** Opens the void dialog for one of the student's deposits, for whoever VoidDeposit lets void it now. */
     public function askVoidDeposit(string $depositId): void
     {
-        $deposit = $this->ownDeposit($depositId);
-        abort_unless(app(VoidDeposit::class)->allows($deposit), 403);
-        $this->ask('void_deposit', $deposit->id);
+        $this->ask('void_deposit', $this->voidableDeposit($depositId)->id);
     }
 
     /** Voids the deposit the dialog is open for, with the reason typed (VoidDeposit, which checks who again). */
@@ -468,13 +466,21 @@ class StudentFees extends Component
         if ($depositId === null) {
             return;
         }
-        $deposit = $this->ownDeposit($depositId);
-        abort_unless(app(VoidDeposit::class)->allows($deposit), 403);
+        $deposit = $this->voidableDeposit($depositId);
 
         if ($this->attempt(fn () => app(VoidDeposit::class)->handle($deposit, $this->reason), fields: ['reason' => 'reason', 'deposit' => 'formError'])) {
             $this->stopAsking();
             session()->flash('status', __('fees.student.deposits.voided_now', ['receipt' => $deposit->receipt_no]));
         }
+    }
+
+    /** One of this page's student's deposits that VoidDeposit lets the signed-in user void now; 403 otherwise. */
+    private function voidableDeposit(string $depositId): FeeDeposit
+    {
+        $deposit = $this->ownDeposit($depositId);
+        abort_unless(app(VoidDeposit::class)->allows($deposit), 403);
+
+        return $deposit;
     }
 
     /** One of this page's student's deposits (an id from the browser, so checked). */
@@ -600,7 +606,7 @@ class StudentFees extends Component
      */
     private function deposit(string $studentId, CarbonImmutable $today): array
     {
-        $setUp = app(RecordOpeningDeposit::class)->isSetUp();
+        $setUp = app(DepositAccounts::class)->isSetUp();
         $deposits = FeeDeposit::query()->where('student_id', $studentId)->orderByDesc('received_on')->orderByDesc('id')->get();
         $releases = FeeDepositRelease::query()->where('student_id', $studentId)->orderByDesc('requested_on')->orderByDesc('id')->get();
         $available = DepositsHeld::available($studentId);

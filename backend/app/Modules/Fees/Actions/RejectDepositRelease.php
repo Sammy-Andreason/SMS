@@ -37,7 +37,7 @@ final readonly class RejectDepositRelease
             $locked = self::waitingRelease($this->guard, $release);
             $reason = FieldInput::requiredText($reason, new FieldError('reason', 'fees.deposit.release.reject_reason_required'));
             self::recordDecision($this->guard, $locked, ApprovalDecision::Rejected, ['status' => DepositReleaseStatus::Rejected], $reason);
-            $release->setRawAttributes($locked->getAttributes(), true);
+            self::syncFrom($release, $locked);
 
             return $locked;
         });

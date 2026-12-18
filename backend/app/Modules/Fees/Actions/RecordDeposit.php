@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Actions;
 
-use App\Modules\Fees\Actions\Concerns\HandlesDeposits;
+use App\Modules\Fees\Actions\Concerns\LocksStudentFees;
 use App\Modules\Fees\Actions\Input\RecordDepositInput;
 use App\Modules\Fees\Calculation\BankRefKey;
 use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\DepositKind;
+use App\Modules\Fees\DuplicateBankReference;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeeEnrolment;
@@ -18,8 +19,8 @@ use App\Modules\Fees\Queries\DuplicateReference;
 use App\Modules\Fees\Queries\FeeEnrolmentLocks;
 use App\Modules\Fees\Queries\NewestEnrolments;
 use App\Modules\Fees\Support\DepositAccounts;
+use App\Modules\Fees\Support\DepositNumbers;
 use App\Modules\Ledger\Contracts\BooksSetup;
-use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\People\Models\Enrolment;
@@ -32,8 +33,6 @@ use App\Platform\Http\FieldInput;
 use App\Platform\Numbering\Numbering;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
-use App\Platform\Ui\Table\Column;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Str;
 
@@ -65,7 +64,7 @@ use Illuminate\Support\Str;
  */
 final readonly class RecordDeposit
 {
-    use HandlesDeposits;
+    use LocksStudentFees;
 
     public const string AUDIT = 'fees.deposit.recorded';
 
@@ -82,7 +81,6 @@ final readonly class RecordDeposit
         private EnsureFeeEnrolment $ensure,
         private BooksSetup $books,
         private DepositAccounts $accounts,
-        private ChartAccounts $chart,
         private Periods $periods,
         private Numbering $numbering,
         private Poster $poster,
@@ -102,7 +100,7 @@ final readonly class RecordDeposit
         } catch (QueryException $e) {
             // Rolled back: what the other clerk committed can be read now.
             if (Violation::is($e, self::REFERENCE_INDEX) && $key !== null) {
-                $first = self::standing($in->depositAccountId, $key)->firstWhere('student_id', $in->studentId);
+                $first = DuplicateReference::standingDeposits($in->depositAccountId, $key)->firstWhere('student_id', $in->studentId);
                 // Voided meanwhile: the number is free again, so the clerk saves once more (ruling R87).
                 throw $first === null ? new FieldError('bank_ref', 'fees.deposit.reference_freed') : new FieldError('bank_ref', 'fees.deposit.reference_used', DuplicateReference::depositDetails($first));
             }
@@ -114,8 +112,10 @@ final readonly class RecordDeposit
     private function record(RecordDepositInput $in, ?string $key, string $hash, string $userId): FeeDeposit
     {
         // Asked first: with no account to hold it, nothing is locked or written (P24 posts to the mapping).
-        $this->heldAccountId();
-        $this->lockStudent($in->studentId, fn () => $this->ensureFeeEnrolment($in->studentId));
+        if (! $this->accounts->isSetUp()) {
+            throw new FieldError('form', 'fees.deposit.not_set_up');
+        }
+        self::lockStudent($in->studentId, fn () => $this->ensureFeeEnrolment($in->studentId));
 
         $existing = FormId::replayed(FeeDeposit::query(), $in->id, $hash, new FieldError('form', 'fees.deposit.changed'), new FieldError('form', 'fees.deposit.id_voided'));
         if ($existing !== null) {
@@ -129,7 +129,7 @@ final readonly class RecordDeposit
         $this->checkFacts($in, $key);
 
         [$entryDate, $year] = $this->periods->lockOpenOrToday($in->receivedOn, $in->postOnToday, 'received_on', self::PERIOD_CLOSED, self::PERIOD_MISSING);
-        $receiptNo = $this->nextNumber($year);
+        $receiptNo = DepositNumbers::next($this->numbering, $year);
 
         $deposit = new FeeDeposit([
             'student_id' => $in->studentId,
@@ -239,7 +239,7 @@ final readonly class RecordDeposit
         if ($key === null || $in->method === PaymentMethod::Cheque) {
             return;
         }
-        $standing = self::standing($in->depositAccountId, $key);
+        $standing = DuplicateReference::standingDeposits($in->depositAccountId, $key);
         $own = $standing->firstWhere('student_id', $in->studentId);
         if ($own !== null) {
             throw new FieldError('bank_ref', 'fees.deposit.reference_used', DuplicateReference::depositDetails($own));
@@ -253,16 +253,8 @@ final readonly class RecordDeposit
         }
         $receipt = DuplicateReference::standing($in->depositAccountId, $key);
         if ($receipt !== null) {
-            throw new FieldError('bank_ref', 'fees.deposit.reference_on_receipt', [
-                'receipt' => $receipt->receipt_no, 'date' => $receipt->received_on->translatedFormat(Column::DATE_FORMAT), 'amount' => $receipt->amount->format(),
-            ]);
+            throw new FieldError('bank_ref', 'fees.deposit.reference_on_receipt', DuplicateBankReference::details($receipt));
         }
-    }
-
-    /** @return Collection<int, FeeDeposit> the standing deposits, not cheques, into $accountId with the key $key */
-    private static function standing(string $accountId, string $key): Collection
-    {
-        return DuplicateReference::standingDeposits($accountId, $key);
     }
 
     /**
