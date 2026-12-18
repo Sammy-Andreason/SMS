@@ -1,5 +1,6 @@
 <?php
 
+use App\Platform\Authorization\Http\SetSchoolTenant;
 use App\Platform\Http\DryRunCheck;
 use App\Platform\Http\StaffRobots;
 use App\Platform\Identity\Http\WebLogoutController;
@@ -10,7 +11,11 @@ use App\Platform\Identity\LocalSignIn;
 use App\Platform\Modules\ModuleList;
 use App\Platform\Tenancy\PublicHosts;
 use App\Platform\Ui\Livewire\SchoolHome;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 // Loaded under the `web` middleware group (session, CSRF, flashed errors and old input).
 
@@ -82,3 +87,23 @@ Route::middleware(['auth', 'school.web'])->prefix('s/{school:slug}')->group(func
 // here. Nothing in it reads a school's data: counts come from owner_usage_counts, and a school opens only under a
 // support grant, as support, through the school routes above.
 Route::middleware(['auth', 'owner'])->prefix('owner')->group(app_path('Platform/Owner/Routes/web.php'));
+
+// A URL no route answers. Without a route the web group (session, so who is signed in) never runs, and the 404 page
+// could not tell a signed-in user from a guest (browser test N3). Under /s/{slug}/ the school is resolved the way the
+// staff web does it, so the page names it for someone who is staff in it; anyone else (another school's slug, one that
+// does not exist, a guest) gets the same plain 404, which says nothing of whether the school exists.
+Route::fallback(function (Request $request): never {
+    $segments = $request->segments();
+
+    if (count($segments) >= 2 && $segments[0] === 's' && $request->user() !== null) {
+        $request->route()?->setParameter('school', $segments[1]);
+
+        try {
+            app(SetSchoolTenant::class)->handle($request, fn (): never => throw new NotFoundHttpException);
+        } catch (AccessDeniedHttpException|AuthenticationException) {
+            // Not staff in that school, or no such school: the plain 404 below.
+        }
+    }
+
+    throw new NotFoundHttpException;
+});
