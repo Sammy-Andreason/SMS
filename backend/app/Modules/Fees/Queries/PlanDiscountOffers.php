@@ -150,10 +150,13 @@ final class PlanDiscountOffers
         return $day->translatedFormat(Column::DATE_FORMAT);
     }
 
-    /** What is still owed on an offered charge: its amount less its adjustments and allocations in force. */
+    /**
+     * What is still owed on an offered charge: its amount less its adjustments in force other than the discount
+     * (`otherAdjustments`, which holds the concessions already: final review B, I2) and its allocations in force.
+     */
     private static function owed(PlanDiscountFacts $fact): Money
     {
-        return $fact->amount->minusAllowingNegative($fact->concessions)->minusAllowingNegative($fact->otherAdjustments)->minusAllowingNegative($fact->allocated);
+        return $fact->amount->minusAllowingNegative($fact->otherAdjustments)->minusAllowingNegative($fact->allocated);
     }
 
     /**

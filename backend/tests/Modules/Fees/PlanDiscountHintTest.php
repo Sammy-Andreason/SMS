@@ -237,3 +237,44 @@ it('shows the offer wherever the charge is shown overdue: the defaulters list, t
         ->and(app(SendFeeReminders::class)->notice(new ReminderDue($pema->student_id, 1, Money::ngultrum(150_000), CarbonImmutable::parse('2026-03-10')), 'Pema', CarbonImmutable::parse('2026-04-01'))->body)->not->toContain('less if paid by')
         ->and(ChildFees::dues(Student::query()->findOrFail($pema->student_id), CarbonImmutable::parse('2026-04-01'))[0]['discount'])->toBeNull();
 });
+
+it('shows the offer for a family whose concession is larger than the discount, on every reader (final review B, I2)', function (string $rate, string $type, int $paid, string $owes, string $pay): void {
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema] = phSchool();
+    $principal = FeeConcessions::userWith($school, Role::Principal);
+    ActsInSchool::signedIn($school, $accountant);
+    FeeConcessions::approve($school, FeeConcessions::propose($pema, $rate, type: $type), $principal, $accountant);
+    FeeDues::generate($pema, '2026-03-01');
+    if ($paid > 0) {
+        phPay($pema, $paid, '2026-03-12');
+    }
+    $student = Student::query()->findOrFail($pema->student_id);
+    $today = CarbonImmutable::parse('2026-03-15');
+    $offer = 'Nu. 7,500.00 less if paid by 31 Mar 2026';
+    $row = function (string $key) use ($student): array {
+        foreach (app(ReportRegistry::class)->get($key)->rows(FeeReports::resolve($key, [])) as $row) {
+            if ($key !== FeeReports::DEFAULTERS || ($row['name'] ?? null) === $student->first_name.' '.$student->last_name) {
+                return $row;
+            }
+        }
+
+        return [];
+    };
+
+    expect(Outstanding::ofCharge(FeeCharge::query()->sole())->format())->toBe($owes)
+        ->and(phHints($pema))->toBe(["Pay {$pay} by 31 Mar 2026 to get the 5% discount."])
+        ->and(PlanDiscountOffers::byStudent([$student->id], $today))->toBe([$student->id => $offer])
+        ->and(phStatement($pema)['offers'])->toBe([FeeCharge::query()->sole()->description.': '.$offer])
+        ->and($row(FeeReports::DEFAULTERS)['discount_offer'] ?? null)->toBe($offer)
+        ->and($row(FeeReports::OUTSTANDING_BY_CLASS)['discount_offer'] ?? null)->toBe($offer)
+        ->and(app(SendFeeReminders::class)->notice(new ReminderDue($student->id, 1, Money::ngultrum(1), CarbonImmutable::parse('2026-03-10')), 'Pema', $today)->body)->toContain($offer)
+        ->and(ChildFees::dues($student, $today)[0]['discount']['text'] ?? null)->toBe($offer);
+    Livewire::test(StudentFees::class, ['student' => $student])->assertOk()->assertSee($offer);
+
+    // Paying what the hint says settles the charge with the discount.
+    phPay($pema, (int) str_replace([',', 'Nu. ', '.00'], '', $pay), '2026-03-15');
+    expect(Outstanding::ofCharge(FeeCharge::query()->sole())->format())->toBe('Nu. 0.00')
+        ->and(PlanDiscountOffers::byStudent([$student->id], $today))->toBe([]);
+})->with([
+    'a third child (10% sibling), Nu. 1,22,000 paid' => ['0.10', 'Sibling', 122_000, 'Nu. 13,000.00', 'Nu. 5,500.00'],
+    'a 50% scholarship, nothing paid' => ['0.50', 'Scholarship', 0, 'Nu. 75,000.00', 'Nu. 67,500.00'],
+]);
