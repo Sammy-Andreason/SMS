@@ -113,7 +113,7 @@ class DepositReleases extends Component
      */
     private function stillToBill(): array
     {
-        return $this->still ??= LeaverCharges::stillToBill($this->waitingStudents());
+        return $this->still ??= LeaverCharges::stillToBill($this->waitingStudents(), CarbonImmutable::parse(app(SchoolClock::class)->today()->toDateString()));
     }
 
     /** @return list<string> the students of the waiting releases */

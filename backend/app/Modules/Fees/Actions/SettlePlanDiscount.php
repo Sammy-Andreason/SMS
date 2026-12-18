@@ -38,8 +38,8 @@ use LogicException;
  * its reversals, its gives on its last day) and ReleaseAllocation::handle() (today, after its P9), never the inner
  * ReleaseAllocation::release() a cancellation calls (the cancellation takes the discount back as a planned step,
  * CancelCharge, through takeBack()); ReissueCancelledMonths (today, after its re-issue: a re-issue that reverses a
- * settlement and cancels nothing again leaves the charge as it was, R181). WriteOffCharge takes it back before a
- * write-off (takeBackOn()).
+ * settlement and cancels nothing again leaves the charge as it was, R181). A write-off never meets a discount in
+ * force: it is refused as stale first (ruling C-17, R215).
  *
  * It checks no permission and opens no transaction: it runs inside the caller's, under the caller's locks (the
  * students' fee enrolments, design 5.5 step 4, so the facts it reads hold), with $on's month held open by the caller
@@ -93,15 +93,6 @@ final readonly class SettlePlanDiscount
         ]);
 
         return $reversal;
-    }
-
-    /** The plan discount in force on $chargeId taken back on $on (a write-off), if there is one. */
-    public function takeBackOn(string $chargeId, CarbonImmutable $on, string $userId): void
-    {
-        $discount = Outstanding::inForce()->where('fee_charge_adjustments.fee_charge_id', $chargeId)->where('fee_charge_adjustments.kind', AdjustmentKind::PlanDiscount)->first();
-        if ($discount !== null) {
-            $this->takeBack($discount, $on->max($discount->effective_on), $userId);
-        }
     }
 
     /**

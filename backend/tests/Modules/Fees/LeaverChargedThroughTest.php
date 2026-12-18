@@ -460,7 +460,7 @@ it('shows on the deposit release form and the principal\'s row what is still to 
     $student = Student::query()->findOrFail($pema->student_id);
     $today = CarbonImmutable::parse('2026-04-20');
 
-    $still = LeaverCharges::stillToBill([$student->id])[$student->id] ?? null;
+    $still = LeaverCharges::stillToBill([$student->id], $today)[$student->id] ?? null;
     expect($still === null ? null : [$still['through']->toDateString(), $still['amount']->format()])
         ->toBe($halfYear ? ['2026-08-31', 'Nu. 50,000.00'] : null);
 

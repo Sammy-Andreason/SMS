@@ -13,6 +13,7 @@ use App\Modules\Fees\Calculation\LeaverCancellation;
 use App\Modules\Fees\Calculation\LeaverSettlement;
 use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\FeeBasis;
+use App\Modules\Fees\Jobs\GenerateDuesJob;
 use App\Modules\Fees\LeaverChargedThrough;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
@@ -95,17 +96,20 @@ final class LeaverCharges
      * dues run's own calculation, so no second copy of the rule), less the concessions written with them; with the
      * latest charged-through day. Under the half-year rule a monthly payer who left in April is still billed May to
      * August as each falls due, so "owed now" alone says nothing of them. Students with nothing to bill left out. A
-     * plain read for the deposit release screens; it blocks nothing.
+     * plain read for the deposit release screens, of the enrolments the nightly run still generates as of $today; it
+     * blocks nothing.
      *
      * @param  list<string>  $studentIds
      * @return array<string, array{through: CarbonImmutable, amount: Money}>
      */
-    public static function stillToBill(array $studentIds): array
+    public static function stillToBill(array $studentIds, CarbonImmutable $today): array
     {
         if ($studentIds === []) {
             return [];
         }
-        $leavers = Enrolment::query()->whereIn('student_id', $studentIds)->where('status', EnrolmentStatus::Left)->whereNotNull('left_on')
+        // The nightly run's own scope (DuesScope, DAYS_AFTER), so nothing is promised that the run would never bill.
+        $leavers = DuesScope::enrolments($today->subDays(GenerateDuesJob::DAYS_AFTER)->toDateString())
+            ->whereIn('student_id', $studentIds)->where('status', EnrolmentStatus::Left)->whereNotNull('left_on')
             ->with('academicYear')->orderBy('id')->get();
         if ($leavers->isEmpty()) {
             return [];

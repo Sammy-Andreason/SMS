@@ -622,7 +622,7 @@ class StudentFees extends Component
             'canRelease' => $canRecord && $available->isPositive(),
             'available' => $available->format(),
             'owedNow' => $this->releasing ? (Outstanding::owedNow([$studentId], $today)[$studentId] ?? Money::zero())->format() : '',
-            'stillToBill' => $this->releasing ? LeaverCharges::stillToBillText(LeaverCharges::stillToBill([$studentId]), $studentId) : null,
+            'stillToBill' => $this->releasing ? LeaverCharges::stillToBillText(LeaverCharges::stillToBill([$studentId], $today), $studentId) : null,
             'methodOptions' => PaymentMethod::options(receivedOnly: true),
             'accountOptions' => $accounts,
             'isCheque' => $method === PaymentMethod::Cheque,

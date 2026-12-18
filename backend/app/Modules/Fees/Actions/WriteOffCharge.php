@@ -32,7 +32,7 @@ final readonly class WriteOffCharge
 {
     public const string AUDIT = 'fees.writeoff.approved';
 
-    public function __construct(private SchoolClock $clock, private Periods $periods, private Poster $poster, private AuditWriter $audit, private SettlePlanDiscount $discounts) {}
+    public function __construct(private SchoolClock $clock, private Periods $periods, private Poster $poster, private AuditWriter $audit) {}
 
     public function apply(FeeAdjustmentRequest $request, string $userId): FeeChargeAdjustment
     {
@@ -44,14 +44,12 @@ final readonly class WriteOffCharge
         $charge = $request->charge;
         $today = CalendarDay::of($this->clock->today());
         $this->periods->lockOpen($today);
-        // The request is checked against what is owed first (ruling C-17, overturning R185): a plan discount is in
-        // force only on a charge settled in full, so such a charge owes nothing and any request on it is stale; the
-        // family that paid in time keeps its discount. The take-back stays behind the check as a guard: the
-        // write-off ends the offer (R31), and a discount in force could only meet it if that invariant broke.
+        // Checked against what is owed (ruling C-17, overturning R185): a plan discount is in force only on a charge
+        // settled in full, so such a charge owes nothing and any request on it is stale; the family that paid in time
+        // keeps its discount, and no write-off ever meets a discount in force (R215). The write-off ends the offer.
         if ($request->amount->compare(Outstanding::ofCharge($charge)) > 0) {
             throw new FieldError('decision', 'fees.adjustment.stale');
         }
-        $this->discounts->takeBackOn($charge->id, $today, $userId);
         $writeOff = FeeChargeAdjustment::record($charge->id, AdjustmentKind::WriteOff, $request->amount, $today, $request->reason, $userId, request: $request);
         $this->poster->post(ChargeWrittenOff::request($writeOff->id, $charge->student_id, $request->amount, $today, (string) __('fees.writeoff.journal', ['charge' => $charge->description])));
         $this->audit->record(self::AUDIT, $charge, after: ['amount' => $request->amount->chhetrum, 'request_id' => $request->id], reason: $request->reason);
