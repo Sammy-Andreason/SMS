@@ -197,7 +197,9 @@ it('writes the offer on the charge: Nu. 7,500, rate 0.05, by 31 March 2026 for a
         ->and($charge->issued_on->toDateString())->toBe('2026-03-01')
         // The discount is not earned until paid in time: the whole Nu. 1,50,000 is owed.
         ->and(Outstanding::ofCharge($charge)->format())->toBe('Nu. 150,000.00')
-        ->and(Outstanding::owedNow([$pema->student_id], CarbonImmutable::parse('2026-03-01'))[$pema->student_id]->format())->toBe('Nu. 150,000.00');
+        // What a deposit release's fees part may be while the offer is live is the net price, Nu. 1,42,500: money
+        // received in time is never placed past it (final review A, N1; ruling R217).
+        ->and(Outstanding::owedNow([$pema->student_id], CarbonImmutable::parse('2026-03-01'))[$pema->student_id]->format())->toBe('Nu. 142,500.00');
 
     // With no days on the term, as today: Nu. 1,42,500 and no offer.
     ActsInSchool::none();
