@@ -436,6 +436,29 @@ it('says beside "Owed" on the payment form when it is the price with a plan disc
     $screen->set('receivedOn', '2026-04-01')->assertSee(__('fees.payments.record.owed_total', ['total' => 'Nu. 150,000.00']))->assertDontSee($hint);
 });
 
+it('says the plan discount beside "Owed" exactly while live() has an offer: in time, on its last day, past it, and with none (Major 8)', function (): void {
+    ['pema' => $pema, 'section' => $section] = pdSchool();
+    FeeDues::generate($pema, '2026-03-01');
+    // Karma pays monthly: no offer on any charge.
+    app(SaveSetting::class)->handle('fees.default_plan', 'monthly');
+    $karma = FeeEnrolments::enrol($section, 'Karma');
+    FeeDues::generate($karma, '2026-03-01');
+    $hint = (string) __('fees.deposit.owed_now_offer', ['offer' => PlanDiscountOffers::text(Money::ngultrum(7_500), CarbonImmutable::parse('2026-03-31'))]);
+    $hints = function (string $studentId, string $day): array {
+        /** @var list<array{owedHint: string|null}> $rows */
+        $rows = Livewire::test(Record::class)->call('choose', $studentId)->set('receivedOn', $day)->viewData('students');
+        expect($rows)->toHaveCount(1);
+        $byStudent = PlanDiscountOffers::byStudent([$studentId], CarbonImmutable::parse($day));
+
+        return [$rows[0]['owedHint'], PlanDiscountOffers::owedNowHint($byStudent, $studentId)];
+    };
+
+    expect($hints($pema->student_id, '2026-03-20'))->toBe([$hint, $hint])
+        ->and($hints($pema->student_id, '2026-03-31'))->toBe([$hint, $hint])
+        ->and($hints($pema->student_id, '2026-04-01'))->toBe([null, null])
+        ->and($hints($karma->student_id, '2026-03-20'))->toBe([null, null]);
+});
+
 it('takes no lock of its own: a payment that earns the discount, and an advance pass that does, lock as any other', function (): void {
     ['pema' => $pema, 'section' => $section] = pdSchool();
     FeeDues::generate($pema, '2026-03-01');
