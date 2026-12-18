@@ -649,3 +649,26 @@ it('labels a discount taken back on the report "Concessions, refunds and write-o
         'refund_requested', 'refund_approved', 'refund_rejected', 'refund_paid', 'refund_voided'];
     expect(array_values(array_filter($built, fn (string $kind): bool => ! Lang::has('fees.reports.adjustments.'.$kind))))->toBe([]);
 });
+
+it('caps a release\'s fees part at what in-time deposit money may settle while the offer is live, so no deposit money lands in fee advance (final review A, N1; review B, M12)', function (): void {
+    $fixture = pdlSchool();
+    ['pema' => $pema, 'charge' => $charge] = $fixture;
+    app(RecordDeposit::class)->handle(new RecordDepositInput((string) Str::uuid7(), $pema->student_id, Money::ngultrum(12_500), CarbonImmutable::parse('2026-03-02'), PaymentMethod::BankTransfer, FeePayments::account(), 'BT-PDL-N1'));
+    Carbon::setTestNow('2026-03-05 10:00:00');
+    pdlPay($pema, 135_000, '2026-03-05');
+
+    // 20 March: Nu. 15,000 is owed at full price, but Nu. 7,500 settles it with the discount.
+    Carbon::setTestNow('2026-03-20 10:00:00');
+    $today = CarbonImmutable::parse('2026-03-20');
+    expect(pdlOwed($charge))->toBe('Nu. 15,000.00')
+        ->and(Outstanding::owedNow([$pema->student_id], $today)[$pema->student_id]->format())->toBe('Nu. 7,500.00')
+        ->and(refusedWith(fn () => app(RequestDepositRelease::class)->handle($pema->student_id, Money::zero(), Money::zero(), Money::ngultrum(12_500), 'Used for fees')))
+        ->toBe('fees_amount|fees.deposit.release.more_than_owed');
+
+    $release = app(RequestDepositRelease::class)->handle($pema->student_id, Money::ngultrum(5_000), Money::zero(), Money::ngultrum(7_500), 'Used for fees');
+    pdlAsPrincipal($fixture, fn () => app(ApproveDepositRelease::class)->handle($release));
+    expect(pdlDiscounts($charge))->toBe([['Nu. 7,500.00', '2026-03-20', 'given']])
+        ->and(pdlOwed($charge))->toBe('Nu. 0.00')
+        ->and(pdlAdvance($pema))->toBe('Nu. 0.00');
+    DepositReleases::assertTied($pema->student_id);
+});

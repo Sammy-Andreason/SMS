@@ -308,24 +308,29 @@ final class Outstanding
     }
 
     /**
-     * What each of $studentIds owes now that a deposit release's fees part may pay (pilot plan B2.4b, R116): their open
-     * charges issued by $on, less the advance they hold as of $on (heldAdvance()'s lines, summed: it settles those
-     * charges first), never below nothing; those owing nothing left out. Two reads for any number of students (the
-     * approvals screen's column); HandlesDepositReleases::owedNow() asks it for one, under the student's locks.
+     * What each of $studentIds owes now that a deposit release's fees part may pay (pilot plan B2.4b, R116), the one
+     * statement of it (final review A, N9): what money received on $on may place on their open charges issued by $on
+     * (OpenCharge::openFor(): on a charge with a live plan discount offer, the net price less the in-time money on it,
+     * so no deposit money lands in fee advance by way of a discount, N1 and review B, M12), less the advance they
+     * hold as of $on (it settles those charges first), never below nothing; those owing nothing left out. The advance
+     * is heldAdvance()'s lines summed, read here, or $held per student when the caller has read it under its locks
+     * (ApplyAdvance::lockHeld(), HandlesDepositReleases::owedNow()). Two reads for any number of students (the
+     * approvals screen's column and the release form).
      *
      * @param  list<string>  $studentIds
+     * @param  array<string, Money>|null  $held
      * @return array<string, Money>
      */
-    public static function owedNow(array $studentIds, CarbonImmutable $on): array
+    public static function owedNow(array $studentIds, CarbonImmutable $on, ?array $held = null): array
     {
         if ($studentIds === []) {
             return [];
         }
-        $held = self::nonZero(self::advanceLines(null, RefundStatus::holding())->whereIn('fee_payment_lines.student_id', $studentIds)
+        $held ??= self::nonZero(self::advanceLines(null, RefundStatus::holding())->whereIn('fee_payment_lines.student_id', $studentIds)
             ->where('fee_payments.entry_date', '<=', $on->toDateString())->whereRaw(self::HELD.' > 0')
             ->selectRaw('fee_payment_lines.student_id, sum('.self::HELD.')::bigint as amount')->groupBy('fee_payment_lines.student_id')->toBase()->get());
         $owed = [];
-        foreach (self::totals(self::openCharges($studentIds, $on)) as $studentId => $open) {
+        foreach (self::totals(self::openCharges($studentIds, $on), $on) as $studentId => $open) {
             $advance = $held[$studentId] ?? Money::zero();
             if ($open->compare($advance) > 0) {
                 $owed[$studentId] = $open->minus($advance);

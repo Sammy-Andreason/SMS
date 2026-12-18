@@ -24,8 +24,8 @@ use Illuminate\Support\Str;
  *   documents), read again (MarkDepositReleasePaid, VoidDepositRelease; B2.5).
  * - waitingRelease(): lockRelease(), then the guard asked (never its maker, D34), and refused unless it still waits
  *   (`decision`, `fees.deposit.release.not_requested`: a second click, or another approver first).
- * - owedNow(): what a fees part may be (R27, R116): the student's open charges issued by the day, less the advance
- *   they already hold, which settles those charges first.
+ * - owedNow(): what a fees part may be (R27, R116): Outstanding::owedNow(), the one statement of it (N9), with the
+ *   advance read under the locks when the caller has it.
  */
 trait HandlesDepositReleases
 {
@@ -67,12 +67,8 @@ trait HandlesDepositReleases
      */
     private static function owedNow(string $studentId, CarbonImmutable $on, ?array $held = null): Money
     {
-        if ($held === null) {
-            return Outstanding::owedNow([$studentId], $on)[$studentId] ?? Money::zero();
-        }
-        $owed = Outstanding::totals(Outstanding::openCharges([$studentId], $on))[$studentId] ?? Money::zero();
-        $advance = Money::sum(array_map(fn (HeldAdvance $line): Money => $line->held, $held));
+        $advance = $held === null ? null : [$studentId => Money::sum(array_map(fn (HeldAdvance $line): Money => $line->held, $held))];
 
-        return $owed->compare($advance) > 0 ? $owed->minus($advance) : Money::zero();
+        return Outstanding::owedNow([$studentId], $on, $advance)[$studentId] ?? Money::zero();
     }
 }
