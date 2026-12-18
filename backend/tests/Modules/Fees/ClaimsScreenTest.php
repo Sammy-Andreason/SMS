@@ -379,6 +379,30 @@ it('shows a security deposit\'s number as refused once, saying to reject the cla
         ->and($claim->fresh()?->status)->toBe(ClaimStatus::Waiting);
 });
 
+it('refuses on the screen a confirm asked before the number reached a deposit or a receipt, through the Action, and records nothing (browser fix review m1)', function (string $lands): void {
+    ['pema' => $pema, 'dawa' => $dawa] = csqSchool();
+    $other = app(AddBankAccount::class)->handle('Bhutan National Bank');
+    $claim = csqClaim($dawa, attributes: ['journal_number' => '77290415', 'journal_key' => '77290415']);
+
+    // Asked while the number is clean: the dialog opens.
+    $screen = Livewire::test(Index::class);
+    $screen->call('open', $claim->id)->set('account', $other->id)->call('askConfirm')->assertSet('asking', 'confirm');
+
+    // Meanwhile the number lands on a deposit or on a receipt into another account; the confirm reaches the Action,
+    // which refuses it under the claim's lock.
+    if ($lands === 'deposit') {
+        app(RecordDeposit::class)->handle(new RecordDepositInput((string) Str::uuid7(), $pema->id, Money::ngultrum(12_500), CarbonImmutable::parse('2026-11-10'),
+            PaymentMethod::BankTransfer, FeePayments::account(), '7729 0415'));
+    } else {
+        FeePayments::record([[$pema->id, 14_000]], on: '2026-11-10', ref: '7729 0415');
+    }
+    $payments = FeePayment::query()->count();
+    $screen->call('confirm')->assertHasErrors('formError');
+
+    expect(FeePayment::query()->count())->toBe($payments)
+        ->and($claim->fresh()?->status)->toBe(ClaimStatus::Waiting);
+})->with(['on a deposit' => 'deposit', 'on a receipt into another account' => 'receipt']);
+
 it('rejects with a reason and moves the claim to the rejected tab', function (): void {
     ['pema' => $pema] = csqSchool();
     $claim = csqClaim($pema);
