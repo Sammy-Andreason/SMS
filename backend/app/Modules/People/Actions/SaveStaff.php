@@ -39,6 +39,10 @@ use Illuminate\Support\Str;
  *    seeders) the check is skipped, as WithinOwnRoles is (T62). The stored CID given again is no change;
  *  - employment_type: an EmploymentType or its value, or blank (T6);
  *  - qualifications: free text of at most 2,000 characters, or blank;
+ *  - works_during_breaks: yes or no (FieldInput::bool), whether their working days run through student breaks. Blank
+ *    is the same as absent: an existing record keeps what it has, and a new one gets the default, no when the roles
+ *    it is created with hold the built-in facilitator role and yes otherwise (design 2026-12-18). A later change of
+ *    roles never changes it;
  *  - roles: list of the school's roles, each given as its school_roles id, a built-in Role or its key; synced
  *    exactly. A role of another school is not found and refused as invalid. Removing the built-in school admin
  *    role from the school's last active admin is refused (LastSchoolAdmin). A role deleted by a request that
@@ -68,6 +72,9 @@ final readonly class SaveStaff
         $staff ??= new Staff;
         $attributes = self::attributes($data, $staff->exists);
         $roles = array_key_exists('roles', $data) ? $this->roles($data['roles']) : null;
+        if (! $staff->exists && ! array_key_exists('works_during_breaks', $attributes)) {
+            $attributes['works_during_breaks'] = ! self::holds($roles ?? [], Role::Facilitator);
+        }
 
         try {
             return $this->save($staff, $attributes, $roles);
@@ -105,7 +112,7 @@ final readonly class SaveStaff
             WithinOwnRoles::lock($staff);
             $this->assertWithinOwnRoles($staff, $attributes, $roles);
 
-            if ($staff->exists && $roles !== null && ! self::holdsAdmin($roles)) {
+            if ($staff->exists && $roles !== null && ! self::holds($roles, Role::SchoolAdmin)) {
                 $this->lastAdmin->assertNotLast($staff);
             }
 
@@ -210,11 +217,15 @@ final readonly class SaveStaff
         }
     }
 
-    /** @param  list<SchoolRole>  $roles */
-    private static function holdsAdmin(array $roles): bool
+    /**
+     * Whether one of $roles is the school's built-in $builtIn role.
+     *
+     * @param  list<SchoolRole>  $roles
+     */
+    private static function holds(array $roles, Role $builtIn): bool
     {
         foreach ($roles as $role) {
-            if ($role->built_in === Role::SchoolAdmin) {
+            if ($role->built_in === $builtIn) {
                 return true;
             }
         }
@@ -286,6 +297,11 @@ final readonly class SaveStaff
 
         if (array_key_exists('qualifications', $data)) {
             $attributes['qualifications'] = FieldInput::text($data['qualifications'], new FieldError('qualifications', 'people.staff.qualifications_invalid'), FieldInput::MAX_LONG_TEXT);
+        }
+
+        $worksBreaks = $data['works_during_breaks'] ?? null;
+        if ($worksBreaks !== null && $worksBreaks !== '') {
+            $attributes['works_during_breaks'] = FieldInput::bool($worksBreaks, new FieldError('works_during_breaks', 'people.staff.works_during_breaks_invalid'));
         }
 
         return $attributes;

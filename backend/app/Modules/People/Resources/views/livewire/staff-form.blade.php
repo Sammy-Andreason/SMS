@@ -18,6 +18,8 @@
             <x-ui::field.date name="joinedOn" :label="__('people.staff.joined_on')" :hint="__('people.staff.joined_on_hint')" />
             <x-ui::field.date name="contractEndsOn" :label="__('people.staff.contract_ends_on')" />
             <x-ui::field.date name="probationEndsOn" :label="__('people.staff.probation_ends_on')" />
+            <x-ui::field.select name="worksDuringBreaks" :label="__('people.staff.works_during_breaks')" :options="$breakOptions" :hint="__('people.staff.works_during_breaks_hint')"
+                :placeholder="$recordId === null ? __('people.staff.works_during_breaks_by_roles') : false" />
             <x-ui::field.textarea name="qualifications" :label="__('people.staff.qualifications')" :hint="__('people.staff.qualifications_hint')" class="resize-y" />
             <x-ui::field.checkboxes name="roles" :label="__('people.staff.roles')" :options="$roleOptions" />
         </x-ui::form>

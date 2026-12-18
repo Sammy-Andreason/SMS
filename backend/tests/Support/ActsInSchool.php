@@ -171,7 +171,8 @@ final class ActsInSchool
 
         app(CurrentSchool::class)->run($school, function () use ($role, $email): void {
             if ($role->isStaff()) {
-                $staff = Staff::factory()->create(['email' => $email]);
+                // As SaveStaff's default would set it: a facilitator does not work during student breaks, the others do.
+                $staff = Staff::factory()->create(['email' => $email, 'works_during_breaks' => $role !== Role::Facilitator]);
                 StaffRole::factory()->create(['staff_id' => $staff->id, 'role' => $role]);
             } elseif ($role === Role::Parent) {
                 // A guardian is a parent only with a child here (ParentRoleSource).

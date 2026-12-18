@@ -13,8 +13,8 @@ use App\Modules\Leave\Queries\LeaveBalances;
 use App\Modules\Leave\StaffDaySource;
 use App\Modules\Leave\StaffDayStatus;
 use App\Modules\Leave\Support\LeaveDays;
+use App\Modules\Leave\Support\WorkingDays;
 use App\Modules\People\Models\Staff;
-use App\Modules\School\Contracts\SchoolCalendar;
 use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Approvals\ApprovalGuard;
 use App\Platform\Authorization\AccessContext;
@@ -37,7 +37,8 @@ use App\Platform\Tenancy\SchoolClock;
  * waiting request (409 leave.request.not_waiting); its days still within its leave year's balance (409
  * leave.request.over_balance; the balance already holds this request's days back, so the other waiting requests do
  * not count against it); its taken line written in its own leave year, a closed one included (T19: the days held back
- * there are taken there); the decision. When it covers today and today is a school day, today's day becomes leave
+ * there are taken there); the decision. When it covers today and today is a working day of the staff member's (WorkingDays,
+ * design 2026-12-18), today's day becomes leave
  * (source leave_approval), unless they are already present (T31): written under the same staff row lock, as every
  * writer of a person's day holds it (T134). Then the staff member is told.
  */
@@ -51,7 +52,7 @@ final readonly class ApproveLeave
     public function __construct(
         private CurrentSchool $current,
         private SchoolClock $clock,
-        private SchoolCalendar $calendar,
+        private WorkingDays $working,
         private ApprovalGuard $guard,
         private LeaveLedgerWriter $writer,
         private LeaveBalances $balances,
@@ -95,11 +96,17 @@ final readonly class ApproveLeave
         });
     }
 
-    /** Today's day of the staff member, when $approved covers it and it is a school day: leave, unless present. */
+    /**
+     * Today's day of the staff member, when $approved covers it and it is a working day of theirs: leave, unless
+     * present. Their row is read here, inside the transaction that already holds it FOR UPDATE (lockWaiting).
+     */
     private function markToday(LeaveRequest $approved, string $userId): void
     {
         $today = $this->clock->today()->toDateString();
-        if ($today < $approved->from_date->toDateString() || $today > $approved->to_date->toDateString() || ! $this->calendar->isSchoolDay($this->clock->today())) {
+        if ($today < $approved->from_date->toDateString() || $today > $approved->to_date->toDateString()) {
+            return;
+        }
+        if (! $this->working->isWorkingDay(Staff::query()->findOrFail($approved->staff_id), $this->clock->today())) {
             return;
         }
 

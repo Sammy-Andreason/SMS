@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\School\Actions;
 
+use App\Modules\School\ClosedFor;
 use App\Modules\School\ClosureKind;
 use App\Modules\School\Models\SchoolClosure;
 use App\Platform\Authorization\AccessContext;
@@ -16,6 +17,9 @@ use App\Platform\Http\FieldInput;
  *  - name: up to 100 characters, trimmed;
  *  - kind: a ClosureKind value (`holiday`, `break`);
  *  - first_day, last_day: real Y-m-d dates, the last not before the first (one day: both the same).
+ * One field is optional:
+ *  - closed_for: a ClosedFor value (`everyone`, `students`). Not given, a new closure is for everyone and a changed
+ *    one keeps what it has; given, it must be one of the two.
  * A closure may overlap another (a break with a holiday inside it). Audited through the model.
  */
 final readonly class SaveClosure
@@ -41,7 +45,11 @@ final readonly class SaveClosure
         }
 
         $closure ??= new SchoolClosure;
-        $closure->fill(['name' => $name, 'kind' => $kind, 'first_day' => $firstDay, 'last_day' => $lastDay])->save();
+        $closure->fill(['name' => $name, 'kind' => $kind, 'first_day' => $firstDay, 'last_day' => $lastDay]);
+        if (array_key_exists('closed_for', $input)) {
+            $closure->closed_for = FieldInput::enum($input['closed_for'], ClosedFor::class, new FieldError('closed_for', 'school.calendar.closed_for_invalid'));
+        }
+        $closure->save();
 
         return $closure;
     }

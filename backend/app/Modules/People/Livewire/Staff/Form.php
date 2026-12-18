@@ -23,7 +23,8 @@ use Livewire\Component;
  * `/staff/create` and `/staff/{staff}/edit`: a staff member's name, number, contacts and roles (SaveStaff; the
  * last-admin rule shows under roles; removing your own admin role asks first, O19; saving with no role at all asks
  * first too, browser test M13), and their profile (P2): the
- * employment type (optional, T6), the joining date (browser test I1), the contract and probation end dates and the qualifications. Whatever the contacts
+ * employment type (optional, T6), the joining date (browser test I1), the contract and probation end dates, the qualifications
+ * and whether they work during student breaks (design 2026-12-18). Whatever the contacts
  * match elsewhere, this screen answers the same way: it never says whether the person already has a login.
  *
  * The CID is shown and sent only for people.staff.private holders (T5): for anyone else it is never component state
@@ -58,6 +59,13 @@ class Form extends Component
     public string $probationEndsOn = '';
 
     public string $qualifications = '';
+
+    /**
+     * Works during student breaks: '1' yes, '0' no. Empty only while adding, where it means "by their roles" (no for
+     * a facilitator, yes for anyone else: SaveStaff's default), so the form never overrules a default it cannot know
+     * before the roles are ticked.
+     */
+    public string $worksDuringBreaks = '';
 
     /** @var list<string> the ids of the school's roles held (checked by the Action), so a custom role survives a save */
     public array $roles = [];
@@ -94,6 +102,7 @@ class Form extends Component
             $this->contractEndsOn = $staff->contract_ends_on?->toDateString() ?? '';
             $this->probationEndsOn = $staff->probation_ends_on?->toDateString() ?? '';
             $this->qualifications = $staff->qualifications ?? '';
+            $this->worksDuringBreaks = $staff->works_during_breaks ? '1' : '0';
             // Read fresh, by id: a custom role the form sends back is kept by the save.
             /** @var list<string> $held */
             $held = $staff->roles()->pluck('role_id')->all();
@@ -171,6 +180,7 @@ class Form extends Component
             'contract_ends_on' => $this->contractEndsOn,
             'probation_ends_on' => $this->probationEndsOn,
             'qualifications' => $this->qualifications,
+            'works_during_breaks' => $this->worksDuringBreaks,
             'roles' => $this->roles,
         ];
         if ($this->sendsCid()) {
@@ -213,6 +223,7 @@ class Form extends Component
             'title' => $title,
             'roleOptions' => $roles,
             'employmentTypes' => EmploymentType::options(),
+            'breakOptions' => ['1' => (string) __('people.staff.works_during_breaks.yes'), '0' => (string) __('people.staff.works_during_breaks.no')],
             'showCid' => $this->sendsCid(),
             'backUrl' => route('people.staff', ['school' => app(CurrentSchool::class)->require()]),
         ])->title($title);

@@ -13,6 +13,11 @@ use Carbon\CarbonImmutable;
  */
 interface StaffToday
 {
-    /** The board on $date: on a day that is not a school day (or is still to come) nobody is "not marked". */
+    /**
+     * The board on $date. Each person is decided by their own working days (design 2026-12-18): nobody is "not
+     * marked" on a day that is not theirs to work (a weekend, an "everyone is off" closure, a day still to come, and
+     * for someone who does not work during student breaks any day that is not a school day). On a students-away
+     * weekday the lists therefore hold only the staff who work during breaks, and anyone with a row from before.
+     */
     public function on(CarbonImmutable $date): StaffTodayView;
 }

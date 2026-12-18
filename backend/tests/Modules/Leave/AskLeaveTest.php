@@ -104,10 +104,10 @@ it('stores 0.5 for a half day and refuses a half day over two days or on a holid
         ->and(LeaveLedgers::balance($f->karmaStaff, LeaveSystemKey::Casual, 2027)->available)->toBe(9.5);
 
     expect(askRefusal($f, ['from_date' => '2027-03-16', 'to_date' => '2027-03-17', 'half_day' => true]))
-        ->toBe([422, 'leave.request.half_day_single_day', 'A half day must be a single school day.']);
+        ->toBe([422, 'leave.request.half_day_single_day', 'A half day must be a single working day.']);
     // A half day on the holiday has no school day at all, which is refused first (step 4 before step 5).
     expect(askRefusal($f, ['from_date' => '2027-03-19', 'to_date' => '2027-03-19', 'half_day' => true]))
-        ->toBe([422, 'leave.request.no_school_day', 'These dates fall on a weekend or a holiday. They are not counted as leave.']);
+        ->toBe([422, 'leave.request.no_school_day', 'These dates fall on a weekend, a holiday or a break you do not work. They are not counted as leave.']);
     // Over a weekend and the holiday, two days: still no school day, before the half day's own rule.
     expect(askRefusal($f, ['from_date' => '2027-03-19', 'to_date' => '2027-03-21', 'half_day' => true])[1])->toBe('leave.request.no_school_day');
 
@@ -128,7 +128,7 @@ it('refuses reversed dates, a span with no school day, a first day in a past lea
     // A weekend; the school break after the academic year's last day (Review Focus 4).
     foreach ([['2027-03-13', '2027-03-14'], ['2027-12-16', '2027-12-31']] as [$from, $to]) {
         expect(askRefusal($f, ['from_date' => $from, 'to_date' => $to]))
-            ->toBe([422, 'leave.request.no_school_day', 'These dates fall on a weekend or a holiday. They are not counted as leave.']);
+            ->toBe([422, 'leave.request.no_school_day', 'These dates fall on a weekend, a holiday or a break you do not work. They are not counted as leave.']);
     }
 
     // A first day in leave year 2026, or in 2029 (two years ahead), whatever the last day.
@@ -443,10 +443,10 @@ it('takes calendar-day leave that falls wholly in the school break, which counts
 
     // A school-day type over the same days still has none to count.
     expect(askRefusal($f, ['type' => LeaveSystemKey::Medical, 'from_date' => '2027-12-16', 'to_date' => '2027-12-17']))
-        ->toBe([422, 'leave.request.no_school_day', 'These dates fall on a weekend or a holiday. They are not counted as leave.']);
+        ->toBe([422, 'leave.request.no_school_day', 'These dates fall on a weekend, a holiday or a break you do not work. They are not counted as leave.']);
     // A half day of calendar-day leave is still one school day (ruling T172): a Saturday is refused by the half day's rule.
     expect(askRefusal($f, ['type' => LeaveSystemKey::Maternity, 'from_date' => '2027-03-13', 'to_date' => '2027-03-13', 'half_day' => true]))
-        ->toBe([422, 'leave.request.half_day_single_day', 'A half day must be a single school day.']);
+        ->toBe([422, 'leave.request.half_day_single_day', 'A half day must be a single working day.']);
 });
 
 it('names a joiner\'s first day as when their year opens, when that is after the next run (L4 review minor 4)', function (): void {

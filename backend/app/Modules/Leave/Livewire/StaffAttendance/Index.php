@@ -28,9 +28,12 @@ use Livewire\Component;
  * decision D38) and present (with the time they came in). Each row shows the person's position and whether the
  * office marked the day. A staff.attendance.mark holder has Present, Absent and Leave on each row, only Present on a
  * row of approved leave (T216) (MarkStaffDay, which checks the permission and the day again). Each press sends the group the row was drawn in, so a check-in made
- * since the board was drawn is not overwritten unseen (review Minor 1). On a day that is not a school day (outside the
- * academic year, a weekend or a holiday) the board says so in words, with no buttons, and no group unless someone has
- * a row that day (browser test I3). Opening the screen writes nothing.
+ * since the board was drawn is not overwritten unseen (review Minor 1). On a day nobody works (a weekend, an
+ * "everyone is off" closure, or a students-away day when no one works during student breaks) the board says so in words,
+ * with no buttons, and no group unless someone has a row that day (browser test I3). On a students-away day someone
+ * works (a students-only closure, a weekday outside the academic year) it lists only those whose working day it is,
+ * under a line saying how many they are; a row of someone else, written before, shows without buttons (design
+ * 2026-12-18). Opening the screen writes nothing.
  */
 #[Layout('ui::layouts.school')]
 class Index extends Component
@@ -91,6 +94,9 @@ class Index extends Component
         $day = $this->shownDay();
         $view = $staffToday->on($day);
         $schoolDay = $statuses->isSchoolDay($day);
+        // Whose working day it is: everyone's on a school day, on a students-away day those who work during breaks.
+        $working = array_flip($statuses->workingOn($day));
+        $open = $schoolDay || $working !== [];
         // Each group keyed by the status its rows' buttons press (none for not marked), in the board's order (T189).
         $lists = array_combine(self::GROUPS, [$view->notMarked, $view->absent, $view->onLeave, $view->present]);
         $groups = [];
@@ -100,21 +106,26 @@ class Index extends Component
                 'name' => $row->name,
                 'note' => $this->note($row, $key === 'present', $clock),
                 // Approved leave (told by its last day: support reads no type, D38) decides the day over any mark but
-                // present (T216).
-                'marks' => $row->leaveUntil === null ? ['present', 'absent', 'leave'] : ['present'],
+                // present (T216). No mark at all on a day that is not theirs to work (MarkStaffDay refuses it).
+                'marks' => match (true) {
+                    ! isset($working[$row->staffId]) => [],
+                    $row->leaveUntil === null => ['present', 'absent', 'leave'],
+                    default => ['present'],
+                },
             ];
             $groups[] = ['key' => $key, 'title' => __('staff_attendance.board.'.$key, ['count' => count($rows)]), 'rows' => array_map($row, $rows)];
         }
 
-        // Not a school day: the groups only when someone has a row that day (one from before it stopped being one).
+        // Nobody's working day: the groups only when someone has a row that day (one from before it stopped being one).
         $anyone = array_filter($lists) !== [];
 
         return view('leave::livewire.staff-attendance', [
-            'groups' => $schoolDay || $anyone ? $groups : [],
-            'notSchoolDay' => $schoolDay ? null : __('staff_attendance.board.not_a_school_day', ['date' => $day->format('j M')]),
+            'groups' => $open || $anyone ? $groups : [],
+            'notSchoolDay' => $open ? null : __('staff_attendance.board.not_a_school_day', ['date' => $day->format('j M')]),
+            'studentsAway' => $open && ! $schoolDay ? __('staff_attendance.board.students_away', ['date' => $day->format('j M'), 'count' => count($working)]) : null,
             'dayLabel' => $day->format('D j M Y'),
             'today' => $clock->today()->toDateString(),
-            'mayMark' => $schoolDay && $this->may(LeavePermission::ATTENDANCE_MARK),
+            'mayMark' => $open && $this->may(LeavePermission::ATTENDANCE_MARK),
         ])->title(__('staff_attendance.board.title'));
     }
 

@@ -129,6 +129,10 @@ final class MutationScope
         'app/Modules/Fees/Ledger/FeesCloseChecks.php',
         'app/Modules/Fees/Actions/ReissueCancelledMonths.php',
         'app/Modules/Fees/Actions/SettleAwayMonths.php',
+        // Staff working calendar (design 2026-12-18): who a closure is for, everyone unless said. The staff working day
+        // rule (School\Calendar\StaffWorkingCalendar), each person's working days (Leave\Support\WorkingDays) and the
+        // switch's default (People's SaveStaff) are in scope above already.
+        'app/Modules/School/Actions/SaveClosure.php',
     ];
 
     /**

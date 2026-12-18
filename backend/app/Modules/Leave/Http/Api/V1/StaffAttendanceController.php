@@ -32,7 +32,8 @@ final class StaffAttendanceController
     /**
      * Check in for today.
      *
-     * Records the server's time, on a school day only. A second check-in the same day answers that day unchanged, so
+     * Records the server's time, on a working day of yours only: a school day, and, if your staff record says you work
+     * during student breaks, a school weekday when students are away too (never a holiday for everyone). A second check-in the same day answers that day unchanged, so
      * no `Idempotency-Key` is needed. Coming in on a day of approved leave turns its leave mark into present; a day
      * the office has marked absent or on leave is refused until the office changes it (the detail names the mark).
      *
@@ -53,8 +54,9 @@ final class StaffAttendanceController
      * My attendance.
      *
      * Today, every day of `month` (YYYY-MM; this month when left out, never a later one) with its status, and how
-     * many of its school days so far were present, on leave, absent and not marked. A status is null on a day that is
-     * not a school day and has no mark, on a day still to come, and before the day you joined.
+     * many of your working days in it so far were present, on leave, absent and not marked. `school_day` is true on a
+     * working day of yours (a school day, and a students-away weekday if you work during student breaks). A status is
+     * null on a day that is not one and has no mark, on a day still to come, and before the day you joined.
      *
      * @param  School  $school  bound by the route (the tenant middleware has already made it current)
      *

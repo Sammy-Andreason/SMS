@@ -44,6 +44,8 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $contract_ends_on
  * @property Carbon|null $probation_ends_on
  * @property string|null $qualifications free text, at most 2,000 characters
+ * @property bool $works_during_breaks whether their working days run through student breaks and between academic years
+ *                                     (yes), or follow the school days (no); Leave reads it for every staff day
  * @property Carbon|null $archived_at
  * @property-read Collection<int, StaffRole> $roles
  * @property-read Collection<int, StaffPosition> $positions
@@ -51,7 +53,7 @@ use Illuminate\Support\Carbon;
  */
 #[Fillable([
     'name', 'email', 'phone', 'staff_no', 'joined_on', 'archived_at',
-    'cid', 'employment_type', 'contract_ends_on', 'probation_ends_on', 'qualifications',
+    'cid', 'employment_type', 'contract_ends_on', 'probation_ends_on', 'qualifications', 'works_during_breaks',
 ])]
 #[Hidden(['cid_encrypted', 'cid_hash'])]
 #[Classified(DataClass::Master)]
@@ -62,6 +64,9 @@ class Staff extends Model
     use Auditable, BelongsToSchool, HasEncryptedCid, HasFactory, ReconcilesLogins;
 
     protected $table = 'staff';
+
+    /** Yes unless said (the column's default too): SaveStaff says no for a new holder of the facilitator role. */
+    protected $attributes = ['works_during_breaks' => true];
 
     public function loginSubjectKind(): SubjectKind
     {
@@ -143,6 +148,7 @@ class Staff extends Model
             'employment_type' => EmploymentType::class,
             'contract_ends_on' => 'date',
             'probation_ends_on' => 'date',
+            'works_during_breaks' => 'boolean',
         ];
     }
 }
