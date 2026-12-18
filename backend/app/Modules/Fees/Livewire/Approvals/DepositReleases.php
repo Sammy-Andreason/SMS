@@ -12,6 +12,7 @@ use App\Modules\Fees\Queries\DepositsHeld;
 use App\Modules\Fees\Queries\FeeApprovals;
 use App\Modules\Fees\Queries\LeaverCharges;
 use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Fees\Queries\PlanDiscountOffers;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -45,6 +46,9 @@ class DepositReleases extends Component
     /** @var array<string, array{through: CarbonImmutable, amount: Money}>|null what is still to be billed to each leaver among them */
     private ?array $still = null;
 
+    /** @var array<string, string>|null the live offers' lines by student id, read once a render (offers()) */
+    private ?array $offers = null;
+
     /** @return Builder<FeeDepositRelease> */
     protected function query(): Builder
     {
@@ -61,6 +65,7 @@ class DepositReleases extends Component
             Column::make('damages_amount', 'fees.approvals.deposit.damages')->format(fn (FeeDepositRelease $row): string => $row->damages_amount->format()),
             Column::make('fees_amount', 'fees.approvals.deposit.fees')->format(fn (FeeDepositRelease $row): string => $row->fees_amount->format()),
             Column::make('owed', 'fees.approvals.deposit.owed')->format(fn (FeeDepositRelease $row): string => $this->owedBy($row->student_id)->format()
+                .(($hint = PlanDiscountOffers::owedNowHint($this->offers(), $row->student_id)) === null ? '' : ' · '.$hint)
                 .(($still = LeaverCharges::stillToBillText($this->stillToBill(), $row->student_id)) === null ? '' : ' · '.$still)),
             Column::make('reason', 'fees.approvals.reason'),
             Column::make('maker', 'fees.approvals.asked_by')->format(fn (FeeDepositRelease $row): string => $row->maker->display_name),
@@ -114,6 +119,17 @@ class DepositReleases extends Component
     private function stillToBill(): array
     {
         return $this->still ??= LeaverCharges::stillToBill($this->waitingStudents(), CarbonImmutable::parse(app(SchoolClock::class)->today()->toDateString()));
+    }
+
+    /**
+     * The live plan discount offers of the waiting releases' students, one line each (PlanDiscountOffers::byStudent()),
+     * read once a render: owed now is then the net price, which the row says (ledger m62).
+     *
+     * @return array<string, string>
+     */
+    private function offers(): array
+    {
+        return $this->offers ??= PlanDiscountOffers::byStudent($this->waitingStudents(), CarbonImmutable::parse(app(SchoolClock::class)->today()->toDateString()));
     }
 
     /** @return list<string> the students of the waiting releases */

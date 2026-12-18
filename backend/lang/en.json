@@ -1978,6 +1978,7 @@
     "fees.verify.deposit_differs": "Student :student holds :held in security deposits, but :balance on Security deposits held.",
     "fees.verify.deposit_not_set_up": "Fees has security deposits, but the school has no account for them (the mapping \"Security deposits held for students\"), so they cannot be tied to the books. Run ledger:security-deposits for this school.",
     "fees.payment.journal": "Receipt :receipt",
+    "fees.deposit.owed_now_offer": "That is with the plan discount, if paid in time: :offer",
     "fees.deposit.still_to_bill": "Still to be billed through :month: :amount",
     "fees.deposit.journal": "Security deposit :receipt",
     "fees.deposit.voided_note": "Voided on :date by :name: :reason",

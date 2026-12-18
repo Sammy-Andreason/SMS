@@ -29,6 +29,8 @@ use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\Ledger\FeesCloseChecks;
+use App\Modules\Fees\Livewire\Approvals\DepositReleases as DepositReleaseApprovals;
+use App\Modules\Fees\Livewire\StudentFees;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
@@ -43,6 +45,7 @@ use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Queries\DepositsHeld;
 use App\Modules\Fees\Queries\NeedsAttention;
 use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Fees\Queries\PlanDiscountOffers;
 use App\Modules\Fees\Reports\FeeReports;
 use App\Modules\Ledger\Contracts\CloseCheckResult;
 use App\Modules\Ledger\Contracts\PartyBalances;
@@ -73,6 +76,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Lang;
 use Illuminate\Support\Str;
+use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\DepositReleases;
 use Tests\Support\FeeConcessions;
@@ -775,4 +779,28 @@ it('moves the surplus and gives the discount on today when the month the in-time
         ->and(pdlOwed($charge))->toBe('Nu. 0.00')
         ->and(pdlAdvance($pema))->toBe('Nu. 7,500.00');
     DepositReleases::assertTied($pema->student_id);
+});
+
+it('says beside "Owed now" on the release form and the principal\'s row that it is the price with a live plan discount, so it does not read against the fees tab\'s full price (ledger m62)', function (): void {
+    $fixture = pdlSchool();
+    ['pema' => $pema] = $fixture;
+    app(RecordDeposit::class)->handle(new RecordDepositInput((string) Str::uuid7(), $pema->student_id, Money::ngultrum(12_500), CarbonImmutable::parse('2026-03-02'), PaymentMethod::BankTransfer, FeePayments::account(), 'BT-PDL-M62'));
+    Carbon::setTestNow('2026-03-05 10:00:00');
+    $student = Student::query()->findOrFail($pema->student_id);
+    $hint = (string) __('fees.deposit.owed_now_offer', ['offer' => PlanDiscountOffers::text(Money::ngultrum(7_500), CarbonImmutable::parse('2026-03-31'))]);
+    expect($hint)->toBe('That is with the plan discount, if paid in time: Nu. 7,500.00 less if paid by 31 Mar 2026');
+
+    // The fees tab shows the full Nu. 1,50,000 with the offer beside it; the release form's figure is the net price, said so.
+    Livewire::test(StudentFees::class, ['student' => $student])->call('openRelease')
+        ->assertSee(__('fees.student.release.owed', ['amount' => 'Nu. 142,500.00']))->assertSee($hint);
+    DepositReleases::ask($student->id, 12_500, 0, 0);
+    ActsInSchool::signedIn($fixture['school'], $fixture['principal']);
+    Livewire::test(DepositReleaseApprovals::class)->assertSee('Nu. 142,500.00')->assertSee($hint);
+
+    // Once the last day has passed, owed now is the full price and nothing is said.
+    Carbon::setTestNow('2026-04-02 10:00:00');
+    Livewire::test(DepositReleaseApprovals::class)->assertSee('Nu. 150,000.00')->assertDontSee('That is with the plan discount');
+    ActsInSchool::signedIn($fixture['school'], $fixture['accountant']);
+    Livewire::test(StudentFees::class, ['student' => $student])->call('openRelease')
+        ->assertSee(__('fees.student.release.owed', ['amount' => 'Nu. 150,000.00']))->assertDontSee('That is with the plan discount');
 });

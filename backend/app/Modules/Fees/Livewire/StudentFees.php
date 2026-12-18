@@ -596,7 +596,7 @@ class StudentFees extends Component
      * form's options, and the history: each deposit (its number, kind, day, method and number, amount, status, the
      * receipt to print for one received, and Void where VoidDeposit allows it now) and each release.
      *
-     * @return array{shown: bool, held: string, canRecord: bool, canRelease: bool, available: string, owedNow: string, stillToBill: string|null, methodOptions: array<string, string>, accountOptions: array<string, string>, isCheque: bool, needsReference: bool, deposits: list<array<string, mixed>>, releases: list<array<string, mixed>>, asked: array{receipt: string, amount: string}|null}
+     * @return array{shown: bool, held: string, canRecord: bool, canRelease: bool, available: string, owedNow: string, owedNowHint: string|null, stillToBill: string|null, methodOptions: array<string, string>, accountOptions: array<string, string>, isCheque: bool, needsReference: bool, deposits: list<array<string, mixed>>, releases: list<array<string, mixed>>, asked: array{receipt: string, amount: string}|null}
      */
     private function deposit(string $studentId, CarbonImmutable $today): array
     {
@@ -622,6 +622,7 @@ class StudentFees extends Component
             'canRelease' => $canRecord && $available->isPositive(),
             'available' => $available->format(),
             'owedNow' => $this->releasing ? (Outstanding::owedNow([$studentId], $today)[$studentId] ?? Money::zero())->format() : '',
+            'owedNowHint' => $this->releasing ? PlanDiscountOffers::owedNowHint(PlanDiscountOffers::byStudent([$studentId], $today), $studentId) : null,
             'stillToBill' => $this->releasing ? LeaverCharges::stillToBillText(LeaverCharges::stillToBill([$studentId], $today), $studentId) : null,
             'methodOptions' => PaymentMethod::options(receivedOnly: true),
             'accountOptions' => $accounts,

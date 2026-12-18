@@ -128,6 +128,19 @@ final class PlanDiscountOffers
         return self::lines($live, fn (array $offer): string => $classes->get($offer['enrolmentId'])->class_id ?? '');
     }
 
+    /**
+     * "That is with the plan discount, if paid in time: Nu. 7,500.00 less if paid by 31 Mar 2026", beside "Owed now" on
+     * the deposit release form and the principal's row while $studentId has a live offer (ledger m62): owed now is then
+     * the net price (OpenCharge::openFor()), where the fees tab shows the full price with the offer beside it. Null
+     * with no live offer.
+     *
+     * @param  array<string, string>  $byStudent  byStudent()'s answer
+     */
+    public static function owedNowHint(array $byStudent, string $studentId): ?string
+    {
+        return isset($byStudent[$studentId]) ? (string) __('fees.deposit.owed_now_offer', ['offer' => $byStudent[$studentId]]) : null;
+    }
+
     /** "Nu. 7,500.00 less if paid by 31 Mar 2026": the one wording of an offer beside a charge shown owed (C-10). */
     public static function text(Money $offer, CarbonImmutable $by): string
     {
