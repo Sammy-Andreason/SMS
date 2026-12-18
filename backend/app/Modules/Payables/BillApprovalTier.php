@@ -28,14 +28,37 @@ enum BillApprovalTier: string
         };
     }
 
-    /**
-     * The words of $key for a bill of this tier (pilot browser test, Major 4): `$key` names the principal, the standard
-     * tier's approver; a high bill's are `$key` plus `_high`, naming a director. The one place a bill's page, its flash
-     * and its status line choose whom to name.
+    /*
+     * The words for a bill of this tier (pilot browser test, Major 4): the standard tier's name the principal, a high
+     * bill's a director. The one place a bill's page, its flash and its status line choose whom to name. Literal keys,
+     * so the translation guard rail sees each (browser fix review m5).
      */
-    public function wordsKey(string $key): string
+
+    /** The flash once the bill is sent for approval. */
+    public function submittedKey(): string
     {
-        return $this === self::High ? $key.'_high' : $key;
+        return match ($this) {
+            self::Standard => 'payables.bills.submitted',
+            self::High => 'payables.bills.submitted_high',
+        };
+    }
+
+    /** The status line while the bill waits for its decision. */
+    public function waitingKey(): string
+    {
+        return match ($this) {
+            self::Standard => 'payables.bill.state.submitted',
+            self::High => 'payables.bill.state.submitted_high',
+        };
+    }
+
+    /** The status line once the bill is rejected. */
+    public function rejectedKey(): string
+    {
+        return match ($this) {
+            self::Standard => 'payables.bill.state.rejected',
+            self::High => 'payables.bill.state.rejected_high',
+        };
     }
 
     /**

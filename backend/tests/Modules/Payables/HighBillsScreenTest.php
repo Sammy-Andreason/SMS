@@ -353,6 +353,12 @@ it('names the tier that decides a bill on its page: sent to a director, and reje
     Livewire::test(BillShow::class, ['bill' => $standard])->call('submit');
     expect(session('status'))->toBe(__('payables.bills.submitted'));
 
+    // While waiting, the status line names who decides (browser fix review m5).
+    session()->forget('status');
+    Livewire::test(BillShow::class, ['bill' => $high->refresh()])->assertSee(__('payables.bill.state.submitted_high'))->assertDontSee(__('payables.bill.state.submitted'));
+    Livewire::test(BillShow::class, ['bill' => $standard->refresh()])->assertSee(__('payables.bill.state.submitted'));
+    expect(__('payables.bill.state.submitted_high'))->toBe("Waiting for a director's approval.");
+
     // Rejected by the director: "Rejected by a director", never "the principal".
     ActsInSchool::signedIn($school, hbDirector($school));
     app(RejectBill::class)->handle($high->refresh(), 'Not budgeted');

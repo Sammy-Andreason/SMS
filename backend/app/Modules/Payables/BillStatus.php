@@ -27,10 +27,10 @@ enum BillStatus: string
 
     /**
      * What a screen says once a bill of $tier is submitted: approved at once at or below the limit, or sent to whoever
-     * decides its tier (the principal, or a director above the principal's limit; BillApprovalTier::wordsKey()).
+     * decides its tier (the principal, or a director above the principal's limit; BillApprovalTier::submittedKey()).
      */
     public function submittedMessageKey(BillApprovalTier $tier): string
     {
-        return $this === self::Approved ? 'payables.bills.approved' : $tier->wordsKey('payables.bills.submitted');
+        return $this === self::Approved ? 'payables.bills.approved' : $tier->submittedKey();
     }
 }
