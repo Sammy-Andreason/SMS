@@ -22,7 +22,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * The office marks a staff member's day (plan D1, staff.attendance.mark): present, absent or on leave, for today or an
  * earlier working day of theirs (WorkingDays, design 2026-12-18: a school day, and for someone who works during student
- * breaks a students-away weekday too, by the switch on the row locked here). The day's one row is written or changed with source `office` and who marked it; a check-in time
+ * breaks a students-away weekday too, by the switch as it stood on that day, read under the staff row lock taken here). The day's one row is written or changed with source `office` and who marked it; a check-in time
  * already on it is kept (T34), so a day put back to present still shows when they came in. Audited (the model is
  * Auditable). It never touches the leave ledger: an office leave mark takes no days from a balance.
  *
@@ -61,7 +61,7 @@ final readonly class MarkStaffDay
             // The person as they are now, under their lock: not archived, and joined by the day (T210). The board
             // lists neither, so only a crafted call meets these.
             $locked = Staff::query()->whereKey($staff->id)->lockForUpdate()->firstOrFail();
-            if (! $this->working->isWorkingDay($locked, CarbonImmutable::parse($date))) {
+            if (! $this->working->isWorkingDay($locked->id, CarbonImmutable::parse($date))) {
                 throw new FieldError('day', 'staff_attendance.not_a_school_day');
             }
             if ($locked->archived_at !== null) {

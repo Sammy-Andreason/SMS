@@ -54,13 +54,15 @@ final class StaffAttendanceController
      * My attendance.
      *
      * Today, every day of `month` (YYYY-MM; this month when left out, never a later one) with its status, and how
-     * many of your working days in it so far were present, on leave, absent and not marked. `school_day` is true on a
-     * working day of yours (a school day, and a students-away weekday if you work during student breaks). A status is
-     * null on a day that is not one and has no mark, on a day still to come, and before the day you joined.
+     * many of your working days in it so far were present, on leave, absent and not marked. `school_day` is the
+     * students' school day, as before. `working_day` is true on a working day of yours: a school day, and a
+     * students-away weekday too from the day your staff record says you work during student breaks. A status is null
+     * on a day that is not a working day of yours and has no mark, on a day still to come, and before the day you
+     * joined.
      *
      * @param  School  $school  bound by the route (the tenant middleware has already made it current)
      *
-     * @response array{data: array{today: array{day: string, school_day: bool, status: 'present'|'leave'|'absent'|'not_marked'|null, source: 'check_in'|'office'|'leave_approval'|null, checked_in_at: string|null}, days: list<array{day: string, school_day: bool, status: 'present'|'leave'|'absent'|'not_marked'|null}>, counts: array{present: int, leave: int, absent: int, not_marked: int}}}
+     * @response array{data: array{today: array{day: string, school_day: bool, working_day: bool, status: 'present'|'leave'|'absent'|'not_marked'|null, source: 'check_in'|'office'|'leave_approval'|null, checked_in_at: string|null}, days: list<array{day: string, school_day: bool, working_day: bool, status: 'present'|'leave'|'absent'|'not_marked'|null}>, counts: array{present: int, leave: int, absent: int, not_marked: int}}}
      *
      * @throws Problem 403 leave.not_staff
      * @throws Problem 422 validation.failed

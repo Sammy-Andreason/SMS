@@ -8,6 +8,7 @@ use App\Modules\Leave\Livewire\Balances\Staff as LeaveStaffBalances;
 use App\Modules\Leave\Livewire\StaffAttendance\Index;
 use App\Modules\Leave\Models\StaffAttendanceDay;
 use App\Modules\Leave\StaffDayStatus;
+use App\Modules\People\Actions\SaveStaff;
 use App\Modules\People\Models\Staff;
 use App\Modules\School\ClosedFor;
 use App\Modules\School\ClosureKind;
@@ -177,7 +178,7 @@ it('marks from the screen and refuses marking to someone with view only', functi
         ->and(Livewire::withQueryParams(['day' => 'soon'])->test(Index::class)->get('day'))->toBe('2027-03-10');
 
     // A weekend shows no buttons; a refusal (here, a status that is none of the three) marks nothing.
-    Livewire::withQueryParams(['day' => '2027-03-06'])->test(Index::class)->assertSee('6 Mar is not a school day')->assertDontSeeHtml('wire:click="mark(');
+    Livewire::withQueryParams(['day' => '2027-03-06'])->test(Index::class)->assertSee('6 Mar is not a working day for anyone')->assertDontSeeHtml('wire:click="mark(');
     $rows = fn (): int => inSchool($school, fn (): int => StaffAttendanceDay::query()->count());
     $before = $rows();
     Livewire::withQueryParams([])->test(Index::class)->assertSet('day', '2027-03-10')->call('mark', $board->tshering->id, 'late', 'not_marked')->assertStatus(404);
@@ -364,9 +365,12 @@ it('lists only the staff who work on a students-away day, says how many, and off
     Livewire::withQueryParams(['day' => '2027-03-23'])->test(Index::class)->assertSee($away('23 Mar', 2));
 
     // With nobody working during breaks, the day is as any day that is not a school day: the words, and no button.
-    inSchool($school, fn () => Staff::query()->get()->each(fn (Staff $staff) => $staff->update(['works_during_breaks' => false])));
+    // (Switched off on the Monday: a change applies from its day, so one made today would leave the 23rd as it was.)
+    Carbon::setTestNow('2027-03-22 04:00:00');
+    inSchool($school, fn () => Staff::query()->get()->each(fn (Staff $staff) => app(SaveStaff::class)->handle(['works_during_breaks' => false], $staff)));
+    Carbon::setTestNow('2027-03-24 04:00:00');
     Livewire::withQueryParams(['day' => '2027-03-23'])->test(Index::class)
-        ->assertSee(__('staff_attendance.board.not_a_school_day', ['date' => '23 Mar']))
+        ->assertSee('23 Mar is not a working day for anyone, so there is nothing to mark.')
         ->assertDontSee('Students are away')
         ->assertDontSee('Not marked yet')
         ->assertDontSeeHtml('wire:click="mark(');
@@ -389,7 +393,7 @@ it('counts the staff who work on a students-away day on the home card, and says 
     expect(staffTodayNote($board, $board->leave->principal))->toBeNull();
 
     // Nobody works during breaks: the words.
-    inSchool($school, fn () => Staff::query()->get()->each(fn (Staff $staff) => $staff->update(['works_during_breaks' => false])));
+    inSchool($school, fn () => Staff::query()->get()->each(fn (Staff $staff) => app(SaveStaff::class)->handle(['works_during_breaks' => false], $staff)));
     expect(staffTodayNote($board, $board->leave->principal))->toBe(__('staff_attendance.home.not_a_school_day', ['date' => '16 Dec']))
         ->and(staffTodayCard($board, $board->leave->principal))->toBe([]);
 });

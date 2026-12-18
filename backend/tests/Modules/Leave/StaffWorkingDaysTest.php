@@ -11,6 +11,7 @@ use App\Modules\Leave\Queries\StaffDayStatuses;
 use App\Modules\Leave\StaffDayStatus;
 use App\Modules\Leave\Support\LeaveDays;
 use App\Modules\Leave\Support\WorkingDays;
+use App\Modules\People\Actions\SaveStaff;
 use App\Modules\People\Models\Staff;
 use App\Modules\School\ClosedFor;
 use App\Modules\School\ClosureKind;
@@ -23,10 +24,13 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\ChildLeaves;
+use Tests\Support\LeaveLedgers;
 use Tests\Support\StaffBoard;
 
 /*
@@ -89,10 +93,24 @@ function workingAsk(StaffBoard $board, User $user, array $input): float|string
     }
 }
 
-/** Sets $staff's "works during student breaks". */
+/** The office sets $staff's "works during student breaks" today, through SaveStaff (which writes its history). */
 function setWorksBreaks(School $school, Staff $staff, bool $works): void
 {
-    inSchool($school, fn () => Staff::query()->findOrFail($staff->id)->update(['works_during_breaks' => $works]));
+    inSchool($school, fn () => app(SaveStaff::class)->handle(['works_during_breaks' => $works], Staff::query()->findOrFail($staff->id)));
+}
+
+/**
+ * How many of $staff's working days from $from to $to were present, on leave, absent and not marked.
+ *
+ * @return array{present: int, leave: int, absent: int, not_marked: int}
+ */
+function workingCounts(School $school, Staff $staff, string $from, string $to): array
+{
+    return inSchool($school, function () use ($staff, $from, $to): array {
+        $statuses = app(StaffDayStatuses::class);
+
+        return $statuses->counts($statuses->forStaff($staff->id, CarbonImmutable::parse($from), CarbonImmutable::parse($to)));
+    });
 }
 
 /**
@@ -105,7 +123,7 @@ function workingMonth(School $school, Staff $staff, string $from, string $to): a
     return inSchool($school, function () use ($staff, $from, $to): array {
         $days = [];
         foreach (app(StaffDayStatuses::class)->forStaff($staff->id, CarbonImmutable::parse($from), CarbonImmutable::parse($to)) as $day) {
-            $days[$day['day']->toDateString()] = [$day['school_day'], $day['status']];
+            $days[$day['day']->toDateString()] = [$day['working_day'], $day['status']];
         }
 
         return $days;
@@ -210,7 +228,7 @@ it('counts a break\'s weekdays in leave for someone who works during breaks, and
     // LeaveDays::count itself, for both counting rules.
     inSchool($leave->school, function () use ($leave): void {
         $count = fn (Staff $staff, LeaveCounting $counting, bool $halfDay = false): float => LeaveDays::count(
-            LeaveType::factory()->make(['counting' => $counting]), CarbonImmutable::parse('2027-03-19'), CarbonImmutable::parse('2027-03-29'), $halfDay, app(WorkingDays::class), $staff->refresh(),
+            LeaveType::factory()->make(['counting' => $counting]), CarbonImmutable::parse('2027-03-19'), CarbonImmutable::parse('2027-03-29'), $halfDay, app(WorkingDays::class), $staff->id,
         );
 
         expect($count($leave->adminStaff, LeaveCounting::SchoolDays))->toBe(7.0)
@@ -237,12 +255,11 @@ it('behaves exactly as before inside the academic year for a school that changed
         $working = app(WorkingDays::class);
 
         foreach ([$leave->karmaStaff, $leave->principalStaff, $leave->adminStaff, $board->tshering] as $staff) {
-            $staff = Staff::query()->findOrFail($staff->id);
-            expect($working->between($staff, $from, $to))->toEqual($schoolDays)
-                ->and($working->count($staff, $from, $to))->toBe(count($schoolDays))
-                ->and($working->isWorkingDay($staff, CarbonImmutable::parse('2027-03-24')))->toBeFalse()
-                ->and($working->isWorkingDay($staff, CarbonImmutable::parse('2027-03-09')))->toBeFalse()
-                ->and($working->isWorkingDay($staff, CarbonImmutable::parse('2027-03-29')))->toBeTrue();
+            expect($working->between($staff->id, $from, $to))->toEqual($schoolDays)
+                ->and($working->count($staff->id, $from, $to))->toBe(count($schoolDays))
+                ->and($working->isWorkingDay($staff->id, CarbonImmutable::parse('2027-03-24')))->toBeFalse()
+                ->and($working->isWorkingDay($staff->id, CarbonImmutable::parse('2027-03-09')))->toBeFalse()
+                ->and($working->isWorkingDay($staff->id, CarbonImmutable::parse('2027-03-29')))->toBeTrue();
         }
     });
 
@@ -283,9 +300,9 @@ it('never reads another school\'s closures or switches', function (): void {
     // In the other school its own calendar holds: the holiday is nobody's day, its break is the principal's.
     inSchool($other, function () use ($stranger): void {
         $working = app(WorkingDays::class);
-        expect($working->isWorkingDay($stranger, CarbonImmutable::parse('2027-03-24')))->toBeFalse()
-            ->and($working->isWorkingDay($stranger, CarbonImmutable::parse('2027-03-25')))->toBeTrue()
-            ->and($working->isWorkingDay($stranger, CarbonImmutable::parse('2027-03-23')))->toBeTrue();
+        expect($working->isWorkingDay($stranger->id, CarbonImmutable::parse('2027-03-24')))->toBeFalse()
+            ->and($working->isWorkingDay($stranger->id, CarbonImmutable::parse('2027-03-25')))->toBeTrue()
+            ->and($working->isWorkingDay($stranger->id, CarbonImmutable::parse('2027-03-23')))->toBeTrue();
     });
 });
 
@@ -318,39 +335,196 @@ it('shows a person\'s month by their own working days', function (): void {
         ->and($counts($leave->karmaStaff))->toBe(['present' => 0, 'leave' => 0, 'absent' => 0, 'not_marked' => 2]);
 });
 
-it('applies a change of the switch from the day it is changed, and keeps the days already recorded', function (): void {
+it('keeps past recorded break days and past approved-leave days in the month\'s counts when the switch goes from yes to no', function (): void {
     $board = StaffBoard::school();
     $leave = $board->leave;
     studentBreak($leave->school, '2027-03-22', '2027-03-26');
-    Carbon::setTestNow('2027-03-24 04:00:00');
+    // Deki, who works during breaks: leave approved for the Tuesday, marked present on the Monday.
+    Carbon::setTestNow('2027-03-19 04:00:00');
+    $leave->approve($leave->principal, $leave->ask($leave->admin, ['from_date' => '2027-03-23', 'to_date' => '2027-03-23']));
+    Carbon::setTestNow('2027-03-22 04:00:00');
     $board->mark($leave->adminStaff, StaffDayStatus::Present, '2027-03-22');
 
+    // On the Thursday the office switches her off.
+    Carbon::setTestNow('2027-03-25 04:00:00');
     setWorksBreaks($leave->school, $leave->adminStaff, false);
 
-    // The recorded day stays as it is; the other days of the break are no longer hers, and cannot be marked.
-    expect(workingMonth($leave->school, $leave->adminStaff, '2027-03-22', '2027-03-24'))
-        ->toBe(['2027-03-22' => [false, 'present'], '2027-03-23' => [false, null], '2027-03-24' => [false, null]])
-        ->and(workingMark($board, $leave->adminStaff, '2027-03-23'))->toBe('day: '.NOT_WORKING)
+    // The days before the change stay hers to work, recorded or not; from the Thursday the break is not.
+    expect(workingMonth($leave->school, $leave->adminStaff, '2027-03-22', '2027-03-26'))->toBe([
+        '2027-03-22' => [true, 'present'], '2027-03-23' => [true, 'leave'], '2027-03-24' => [true, 'not_marked'],
+        '2027-03-25' => [false, null], '2027-03-26' => [false, null],
+    ])->and(workingCounts($leave->school, $leave->adminStaff, '2027-03-01', '2027-03-31'))->toBe(['present' => 1, 'leave' => 1, 'absent' => 0, 'not_marked' => 16])
+        // The office can still mark the Wednesday she worked, not the Thursday; she cannot check in today.
+        ->and(workingMark($board, $leave->adminStaff, '2027-03-24'))->toBeNull()
+        ->and(workingMark($board, $leave->adminStaff, '2027-03-25'))->toBe('day: '.NOT_WORKING)
         ->and(workingCheckIn($board, $leave->admin))->toBe('422 staff_attendance.not_a_school_day: '.NOT_WORKING)
-        ->and(StaffBoard::names($board->on('2027-03-22')))->toBe(['present' => ['Deki Wangmo'], 'on_leave' => [], 'absent' => [], 'not_marked' => ['Pema Choden', 'Tshering Wangdi']]);
+        // The boards of those days agree.
+        ->and(StaffBoard::names($board->on('2027-03-23')))->toBe(['present' => [], 'on_leave' => ['Deki Wangmo'], 'absent' => [], 'not_marked' => ['Pema Choden', 'Tshering Wangdi']])
+        ->and(StaffBoard::names($board->on('2027-03-25')))->toBe(['present' => [], 'on_leave' => [], 'absent' => [], 'not_marked' => ['Pema Choden', 'Tshering Wangdi']]);
 
-    // And the other way: Karma switched on works the break from now.
-    setWorksBreaks($leave->school, $leave->karmaStaff, true);
-    expect(workingCheckIn($board, $leave->karma))->toBe('2027-03-24 present')
-        ->and(workingMark($board, $leave->karmaStaff, '2027-03-23'))->toBeNull();
+    // A leave request counts each day by the switch of that day: Wednesday 24 (hers) to Monday 29 is the 24th and the 29th.
+    expect(workingAsk($board, $leave->admin, ['type' => LeaveSystemKey::Medical, 'from_date' => '2027-03-24', 'to_date' => '2027-03-29']))->toBe(2.0);
 });
 
-it('reads the switch from the staff row it locks, so a check-in sees a change made a moment before', function (): void {
+it('leaves earlier students-away days as non-working when the switch goes from no to yes', function (): void {
+    $board = StaffBoard::school();
+    $leave = $board->leave;
+    studentBreak($leave->school, '2027-03-22', '2027-03-26');
+
+    // On the Thursday of the break the office switches Karma, a facilitator, on.
+    Carbon::setTestNow('2027-03-25 04:00:00');
+    setWorksBreaks($leave->school, $leave->karmaStaff, true);
+
+    // Monday to Wednesday stay no days of his: nothing to mark, nothing "not marked". From the Thursday he works.
+    expect(workingMonth($leave->school, $leave->karmaStaff, '2027-03-19', '2027-03-26'))->toBe([
+        '2027-03-19' => [true, 'not_marked'], '2027-03-20' => [false, null], '2027-03-21' => [false, null],
+        '2027-03-22' => [false, null], '2027-03-23' => [false, null], '2027-03-24' => [false, null],
+        '2027-03-25' => [true, 'not_marked'], '2027-03-26' => [true, null],
+    ])->and(workingMark($board, $leave->karmaStaff, '2027-03-24'))->toBe('day: '.NOT_WORKING)
+        ->and(workingMark($board, $leave->karmaStaff, '2027-03-22'))->toBe('day: '.NOT_WORKING)
+        ->and(StaffBoard::names($board->on('2027-03-24'))['not_marked'])->toBe(['Deki Wangmo', 'Pema Choden', 'Tshering Wangdi'])
+        ->and(StaffBoard::names($board->on('2027-03-25'))['not_marked'])->toBe(['Deki Wangmo', 'Karma Dorji', 'Pema Choden', 'Tshering Wangdi'])
+        ->and(workingCheckIn($board, $leave->karma))->toBe('2027-03-25 present');
+
+    // A request from the Wednesday to the Friday counts the two days he works.
+    expect(workingAsk($board, $leave->karma, ['from_date' => '2027-03-24', 'to_date' => '2027-03-26']))->toBe(2.0)
+        // A half day on the Wednesday, before the change, is no working day of his.
+        ->and(workingAsk($board, $leave->karma, ['type' => LeaveSystemKey::Maternity, 'from_date' => '2027-03-24', 'to_date' => '2027-03-24', 'half_day' => true]))
+        ->toBe('422 leave.request.half_day_single_day: A half day must be a single working day.');
+});
+
+it('takes the last of two changes made on one day, and the value in force on each day between changes', function (): void {
+    $board = StaffBoard::school();
+    $leave = $board->leave;
+    studentBreak($leave->school, '2027-03-22', '2027-03-26');
+
+    // Tshering: off on the Tuesday, on again on the Thursday, then off and on again the same Thursday.
+    Carbon::setTestNow('2027-03-23 04:00:00');
+    setWorksBreaks($leave->school, $board->tshering, false);
+    Carbon::setTestNow('2027-03-25 04:00:00');
+    setWorksBreaks($leave->school, $board->tshering, true);
+    setWorksBreaks($leave->school, $board->tshering, false);
+    setWorksBreaks($leave->school, $board->tshering, true);
+
+    expect(array_map(fn (array $day): bool => $day[0], workingMonth($leave->school, $board->tshering, '2027-03-22', '2027-03-26')))
+        ->toBe(['2027-03-22' => true, '2027-03-23' => false, '2027-03-24' => false, '2027-03-25' => true, '2027-03-26' => true]);
+    inSchool($leave->school, function () use ($board): void {
+        $working = app(WorkingDays::class);
+        $days = fn (string $from, string $to): array => array_map(fn (CarbonImmutable $day): string => $day->toDateString(), $working->between($board->tshering->id, CarbonImmutable::parse($from), CarbonImmutable::parse($to)));
+
+        // Friday 19 to Monday 29: the school days at each end, and of the break the 22nd, 25th and 26th.
+        expect($days('2027-03-19', '2027-03-29'))->toBe(['2027-03-19', '2027-03-22', '2027-03-25', '2027-03-26', '2027-03-29'])
+            ->and($working->count($board->tshering->id, CarbonImmutable::parse('2027-03-19'), CarbonImmutable::parse('2027-03-29')))->toBe(5)
+            // A range that ends before a later change does not see it.
+            ->and($days('2027-03-22', '2027-03-24'))->toBe(['2027-03-22'])
+            ->and($working->isWorkingDay($board->tshering->id, CarbonImmutable::parse('2027-03-24 18:00:00')))->toBeFalse()
+            ->and($working->isWorkingDay($board->tshering->id, CarbonImmutable::parse('2027-03-25 18:00:00')))->toBeTrue()
+            // Someone with no history at all follows the school days.
+            ->and($working->isWorkingDay((string) Str::uuid7(), CarbonImmutable::parse('2027-03-25')))->toBeFalse()
+            ->and($working->isWorkingDay((string) Str::uuid7(), CarbonImmutable::parse('2027-03-29')))->toBeTrue()
+            ->and($working->whoWorksOn([$board->tshering->id, (string) Str::uuid7()], CarbonImmutable::parse('2027-03-25')))->toBe([$board->tshering->id]);
+    });
+});
+
+it('keeps school_day as the students\' day in a month, and says the person\'s own in working_day', function (): void {
+    $board = StaffBoard::school();
+    $leave = $board->leave;
+    studentBreak($leave->school, '2027-03-22', '2027-03-26');
+    Carbon::setTestNow('2027-03-24 04:00:00');
+    $day = fn (Staff $staff, string $date): array => inSchool($leave->school, function () use ($staff, $date): array {
+        $day = app(StaffDayStatuses::class)->forStaff($staff->id, CarbonImmutable::parse($date), CarbonImmutable::parse($date))[0];
+
+        return [$day['school_day'], $day['working_day'], $day['status']];
+    });
+
+    expect($day($leave->adminStaff, '2027-03-24'))->toBe([false, true, 'not_marked'])
+        ->and($day($leave->karmaStaff, '2027-03-24'))->toBe([false, false, null])
+        ->and($day($leave->karmaStaff, '2027-03-19'))->toBe([true, true, 'not_marked'])
+        ->and($day($leave->adminStaff, '2027-03-20'))->toBe([false, false, null]);
+});
+
+it('holds a change made before the joining date from the joining date on', function (): void {
+    $board = StaffBoard::school();
+    $school = $board->leave->school;
+    studentBreak($school, '2027-04-05', '2027-04-09');
+    // Added on 10 March to join on Thursday 1 April, not working breaks; switched on the same day.
+    $new = inSchool($school, fn (): Staff => app(SaveStaff::class)->handle(['name' => 'Sonam Lhamo', 'roles' => [], 'joined_on' => '2027-04-01', 'works_during_breaks' => false]));
+    setWorksBreaks($school, $new, true);
+
+    // The first row, dated the joining day, does not undo the change when that day comes.
+    Carbon::setTestNow('2027-04-07 04:00:00');
+    expect(workingMonth($school, $new, '2027-04-01', '2027-04-07'))->toBe([
+        '2027-04-01' => [true, 'not_marked'], '2027-04-02' => [true, 'not_marked'], '2027-04-03' => [false, null], '2027-04-04' => [false, null],
+        '2027-04-05' => [true, 'not_marked'], '2027-04-06' => [true, 'not_marked'], '2027-04-07' => [true, 'not_marked'],
+    ]);
+});
+
+it('starts the history on the day its migration runs, so no earlier day turns into "not marked"', function (): void {
+    $board = StaffBoard::school();
+    $leave = $board->leave;
+    studentBreak($leave->school, '2027-03-22', '2027-03-26');
+    // Someone from before the history: on the record they work during breaks, and nothing says since when.
+    $old = inSchool($leave->school, fn (): Staff => Staff::factory()->withoutBreakSwitch()->create(['name' => 'Old Hand', 'joined_on' => '2026-03-02']));
+    Carbon::setTestNow('2027-03-24 04:00:00');
+    ActsInSchool::none();
+
+    $migration = require base_path('app/Modules/People/Database/Migrations/2027_01_27_000005_start_the_break_switch_history.php');
+    if (! $migration instanceof Migration || ! method_exists($migration, 'up')) {
+        throw new LogicException('Not a migration.');
+    }
+    $migration->up();
+
+    // Before the run day they follow the school days, as they did: the break's Monday and Tuesday, and last winter's
+    // weekdays between the academic years, are no days of theirs. From the run day the break is.
+    expect(workingMonth($leave->school, $old, '2027-03-19', '2027-03-25'))->toBe([
+        '2027-03-19' => [true, 'not_marked'], '2027-03-20' => [false, null], '2027-03-21' => [false, null],
+        '2027-03-22' => [false, null], '2027-03-23' => [false, null], '2027-03-24' => [true, 'not_marked'], '2027-03-25' => [true, null],
+    ])->and(workingCounts($leave->school, $old, '2027-01-01', '2027-02-14'))->toBe(['present' => 0, 'leave' => 0, 'absent' => 0, 'not_marked' => 0])
+        ->and(workingCounts($leave->school, $old, '2027-03-22', '2027-03-24'))->toBe(['present' => 0, 'leave' => 0, 'absent' => 0, 'not_marked' => 1]);
+
+    // Those who had a history keep it as it was.
+    expect(workingMonth($leave->school, $leave->adminStaff, '2027-03-22', '2027-03-23'))->toBe(['2027-03-22' => [true, 'not_marked'], '2027-03-23' => [true, 'not_marked']]);
+});
+
+it('never recounts a request when the switch changes after it was asked', function (): void {
+    $board = StaffBoard::school();
+    $leave = $board->leave;
+    studentBreak($leave->school, '2027-03-22', '2027-03-26');
+    // Deki asks across the break while she works it: seven days.
+    $request = $leave->ask($leave->admin, ['from_date' => '2027-03-19', 'to_date' => '2027-03-29']);
+    expect($request->days)->toBe(7.0);
+
+    // Switched off before the decision: the request, and the days its approval takes, stay seven.
+    setWorksBreaks($leave->school, $leave->adminStaff, false);
+    $approved = $leave->approve($leave->principal, $request);
+
+    expect($approved->days)->toBe(7.0)
+        ->and(inSchool($leave->school, fn (): float => LeaveLedgers::balance($leave->adminStaff, LeaveSystemKey::Casual, 2027)->taken))->toBe(7.0);
+});
+
+it('counts a request that crosses the last day of the academic year by each person\'s own days', function (): void {
+    $board = StaffBoard::school();
+    $leave = $board->leave;
+    // The year ends on Wednesday 15 December 2027. Tuesday 14 to Monday 20: for the office the five weekdays, for a
+    // facilitator the two school days.
+    Carbon::setTestNow('2027-12-01 04:00:00');
+
+    expect(workingAsk($board, $leave->admin, ['from_date' => '2027-12-14', 'to_date' => '2027-12-20']))->toBe(5.0)
+        ->and(workingAsk($board, $leave->karma, ['from_date' => '2027-12-14', 'to_date' => '2027-12-20']))->toBe(2.0);
+});
+
+it('decides by the switch in force, whatever a model handed in still says', function (): void {
     $board = StaffBoard::school();
     $leave = $board->leave;
     studentBreak($leave->school, '2027-03-22', '2027-03-26');
     Carbon::setTestNow('2027-03-24 04:00:00');
 
-    // The mark is given a stale model that still says yes: the locked row, which says no, decides.
+    // The mark is given a stale model that still says yes: the history, which says no from today, decides.
     $stale = inSchool($leave->school, fn (): Staff => Staff::query()->findOrFail($board->tshering->id));
     setWorksBreaks($leave->school, $board->tshering, false);
     expect($stale->works_during_breaks)->toBeTrue()
-        ->and(workingMark($board, $stale, '2027-03-24'))->toBe('day: '.NOT_WORKING);
+        ->and(workingMark($board, $stale, '2027-03-24'))->toBe('day: '.NOT_WORKING)
+        ->and(workingMark($board, $stale, '2027-03-23'))->toBeNull();
 });
 
 it('marks today as leave when leave is approved on a working day of that person, and not otherwise', function (): void {

@@ -98,7 +98,8 @@ final readonly class ApproveLeave
 
     /**
      * Today's day of the staff member, when $approved covers it and it is a working day of theirs: leave, unless
-     * present. Their row is read here, inside the transaction that already holds it FOR UPDATE (lockWaiting).
+     * present. The switch's history is read here, inside the transaction that already holds their row FOR UPDATE
+     * (lockWaiting).
      */
     private function markToday(LeaveRequest $approved, string $userId): void
     {
@@ -106,7 +107,7 @@ final readonly class ApproveLeave
         if ($today < $approved->from_date->toDateString() || $today > $approved->to_date->toDateString()) {
             return;
         }
-        if (! $this->working->isWorkingDay(Staff::query()->findOrFail($approved->staff_id), $this->clock->today())) {
+        if (! $this->working->isWorkingDay($approved->staff_id, $this->clock->today())) {
             return;
         }
 

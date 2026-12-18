@@ -6,6 +6,7 @@ use App\Modules\People\Actions\SaveStaff;
 use App\Modules\People\Livewire\Staff\Form as StaffForm;
 use App\Modules\People\Livewire\Staff\Show as StaffShow;
 use App\Modules\People\Models\Staff;
+use App\Modules\People\Models\StaffBreakSwitch;
 use App\Modules\People\Models\StaffRole;
 use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\Role;
@@ -13,6 +14,9 @@ use App\Platform\Authorization\SchoolRoles;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 
@@ -205,6 +209,7 @@ it('sets the switch of the staff already there: no for holders of the facilitato
         ->and(worksBreaks($a, $none))->toBeTrue()
         ->and(worksBreaks($a, $custom))->toBeTrue()
         ->and(auditTextIn($a, $facilitator->id))->toContain('people.staff.updated [{"works_during_breaks":true},{"works_during_breaks":false}]')
+        ->and(inSchool($a, fn (): ?string => auditTrail($facilitator->id)[1]->reason))->toBe('Default set from roles (staff working calendar)')
         ->and(count(auditTextIn($a, $principal->id)))->toBe(1);
 
     // Run again, it changes nothing more.
@@ -214,4 +219,101 @@ it('sets the switch of the staff already there: no for holders of the facilitato
     // The column itself: never null, yes unless said.
     expect(dbRow("select is_nullable, column_default from information_schema.columns where table_name = 'staff' and column_name = 'works_during_breaks'"))
         ->toBe(['is_nullable' => 'NO', 'column_default' => 'true']);
+});
+
+/**
+ * $staff's history of the switch, oldest first, as "day value".
+ *
+ * @return list<string>
+ */
+function breakHistory(School $school, Staff $staff): array
+{
+    return inSchool($school, fn (): array => array_values(StaffBreakSwitch::query()->where('staff_id', $staff->id)->orderBy('effective_from')->orderBy('id')->get()
+        ->map(fn (StaffBreakSwitch $row): string => $row->effective_from->toDateString().' '.($row->works_during_breaks ? 'yes' : 'no'))->all()));
+}
+
+it('writes each setting of the switch to its history: a new person\'s from their joining date, a change from today', function (): void {
+    [$a] = twoSchools();
+    // Wednesday 10 March 2027, 22:00 UTC: already Thursday 11 March in the school.
+    Carbon::setTestNow('2027-03-10 22:00:00');
+
+    $joined = saveBreakStaff($a, ['name' => 'Deki', 'roles' => [], 'joined_on' => '2027-01-04']);
+    $undated = saveBreakStaff($a, ['name' => 'Karma', 'roles' => ['facilitator']]);
+    $later = saveBreakStaff($a, ['name' => 'Sonam', 'roles' => [], 'joined_on' => '2027-04-01', 'works_during_breaks' => false]);
+    expect(breakHistory($a, $joined))->toBe(['2027-01-04 yes'])
+        ->and(breakHistory($a, $undated))->toBe(['2027-03-11 no'])
+        ->and(breakHistory($a, $later))->toBe(['2027-04-01 no']);
+
+    // A change is in force from the school's today, whatever the joining date; the record holds the value now.
+    Carbon::setTestNow('2027-03-15 04:00:00');
+    saveBreakStaff($a, ['works_during_breaks' => false], $joined);
+    saveBreakStaff($a, ['works_during_breaks' => true], $later);
+    expect(breakHistory($a, $joined))->toBe(['2027-01-04 yes', '2027-03-15 no'])
+        // Sonam's first row is still to come: her change is dated with it, and wins it, so it holds from then on.
+        ->and(breakHistory($a, $later))->toBe(['2027-04-01 no', '2027-04-01 yes'])
+        ->and(worksBreaks($a, $joined))->toBeFalse()
+        ->and(worksBreaks($a, $later))->toBeTrue();
+
+    // The value already stored, a save that does not say, and a change of roles write nothing.
+    Carbon::setTestNow('2027-03-16 04:00:00');
+    saveBreakStaff($a, ['works_during_breaks' => '0'], $joined);
+    saveBreakStaff($a, ['name' => 'Deki Wangmo', 'roles' => ['facilitator'], 'joined_on' => '2027-01-11'], $joined);
+    saveBreakStaff($a, ['works_during_breaks' => ''], $joined);
+    expect(breakHistory($a, $joined))->toBe(['2027-01-04 yes', '2027-03-15 no']);
+
+    // A model that is out of date does not hide a change: the stored value is what a save is compared with.
+    $stale = inSchool($a, fn (): Staff => Staff::query()->findOrFail($joined->id));
+    saveBreakStaff($a, ['works_during_breaks' => true], $joined);
+    saveBreakStaff($a, ['works_during_breaks' => false], $stale);
+    expect(breakHistory($a, $joined))->toBe(['2027-01-04 yes', '2027-03-15 no', '2027-03-16 yes', '2027-03-16 no'])
+        ->and(worksBreaks($a, $joined))->toBeFalse();
+
+    Carbon::setTestNow();
+});
+
+it('keeps the history insert-only, and the switch out of a plain fill', function (): void {
+    [$a] = twoSchools();
+    $staff = saveBreakStaff($a, ['name' => 'Deki', 'roles' => []]);
+    $row = inSchool($a, fn (): StaffBreakSwitch => StaffBreakSwitch::query()->where('staff_id', $staff->id)->sole());
+
+    inSchool($a, function () use ($row, $staff): void {
+        expect(fn () => DB::transaction(fn () => $row->update(['works_during_breaks' => false])))->toThrow(QueryException::class)
+            ->and(fn () => DB::transaction(fn () => $row->delete()))->toThrow(QueryException::class);
+
+        // The record's value is SaveStaff's alone to set: a fill leaves it.
+        Staff::query()->findOrFail($staff->id)->update(['works_during_breaks' => false]);
+    });
+
+    expect(worksBreaks($a, $staff))->toBeTrue()
+        ->and(breakHistory($a, $staff))->toHaveCount(1);
+});
+
+it('gives every staff member already there a first history row, in force from the day the migration runs', function (): void {
+    [$a, $b] = twoSchools();
+    Carbon::setTestNow('2027-03-10 22:00:00');
+    // As the rows stood after the default was set and before the history: no row for anyone.
+    $office = inSchool($a, fn (): Staff => Staff::factory()->withoutBreakSwitch()->create(['joined_on' => '2025-02-03']));
+    $facilitator = inSchool($a, fn (): Staff => Staff::factory()->withoutBreakSwitch()->create(['works_during_breaks' => false]));
+    $archived = inSchool($a, fn (): Staff => Staff::factory()->withoutBreakSwitch()->create(['archived_at' => now()]));
+    $other = inSchool($b, fn (): Staff => Staff::factory()->withoutBreakSwitch()->create(['works_during_breaks' => false]));
+    // Someone added since, with a history of their own.
+    $added = saveBreakStaff($a, ['name' => 'New', 'roles' => [], 'joined_on' => '2027-03-01']);
+    expect(breakHistory($a, $office))->toBe([]);
+
+    $migration = require base_path('app/Modules/People/Database/Migrations/2027_01_27_000005_start_the_break_switch_history.php');
+    if (! $migration instanceof Migration || ! method_exists($migration, 'up')) {
+        throw new LogicException('Not a migration.');
+    }
+    $migration->up();
+    // Run again, it adds nothing.
+    $migration->up();
+
+    // The school's today, 11 March, not the joining date: before it everyone followed the school days.
+    expect(breakHistory($a, $office))->toBe(['2027-03-11 yes'])
+        ->and(breakHistory($a, $facilitator))->toBe(['2027-03-11 no'])
+        ->and(breakHistory($a, $archived))->toBe(['2027-03-11 yes'])
+        ->and(breakHistory($b, $other))->toBe(['2027-03-11 no'])
+        ->and(breakHistory($a, $added))->toBe(['2027-03-01 yes']);
+
+    Carbon::setTestNow();
 });

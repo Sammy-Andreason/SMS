@@ -6,6 +6,7 @@ namespace App\Modules\People\Actions;
 
 use App\Modules\People\EmploymentType;
 use App\Modules\People\Models\Staff;
+use App\Modules\People\Models\StaffBreakSwitch;
 use App\Modules\People\Models\StaffRole;
 use App\Modules\People\Support\CidHasher;
 use App\Platform\Authorization\AccessContext;
@@ -18,6 +19,7 @@ use App\Platform\Http\FieldInput;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\SchoolClock;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -42,7 +44,11 @@ use Illuminate\Support\Str;
  *  - works_during_breaks: yes or no (FieldInput::bool), whether their working days run through student breaks. Blank
  *    is the same as absent: an existing record keeps what it has, and a new one gets the default, no when the roles
  *    it is created with hold the built-in facilitator role and yes otherwise (design 2026-12-18). A later change of
- *    roles never changes it;
+ *    roles never changes it. Each setting is also written to the history (StaffBreakSwitch, review I1), which is what
+ *    decides a day: a new person's from their joining date (the school's today when they have none), a change from
+ *    the school's today (or from their latest row's day, when that is still to come), so it never rewrites the days
+ *    before it and holds from then on. The value already stored, given again, writes
+ *    nothing;
  *  - roles: list of the school's roles, each given as its school_roles id, a built-in Role or its key; synced
  *    exactly. A role of another school is not found and refused as invalid. Removing the built-in school admin
  *    role from the school's last active admin is refused (LastSchoolAdmin). A role deleted by a request that
@@ -60,6 +66,7 @@ final readonly class SaveStaff
         private LastSchoolAdmin $lastAdmin,
         private SchoolRoles $schoolRoles,
         private WithinOwnRoles $withinOwnRoles,
+        private SchoolClock $clock,
     ) {}
 
     /**
@@ -128,7 +135,32 @@ final readonly class SaveStaff
             $oldEmail = $staff->exists ? $staff->email : null; // @pest-mutate-ignore: TernaryNegated
             $oldPhone = $staff->exists ? $staff->phone : null; // @pest-mutate-ignore: TernaryNegated
 
-            $staff->fill($attributes)->save();
+            // The switch is set here alone, with its history row. Compared with the row as stored, under its lock.
+            $worksBreaks = $attributes['works_during_breaks'] ?? null;
+            unset($attributes['works_during_breaks']);
+            $isNew = ! $staff->exists;
+            $setsSwitch = is_bool($worksBreaks) && ($isNew || $worksBreaks !== Staff::query()->whereKey($staff->id)->value('works_during_breaks'));
+
+            $staff->fill($attributes);
+            if ($setsSwitch) {
+                // The stored value is the other one, whatever a model loaded earlier says: so the save writes, and audits, the change.
+                $staff->works_during_breaks = ! $worksBreaks;
+                $staff->syncOriginalAttribute('works_during_breaks');
+                $staff->works_during_breaks = $worksBreaks;
+            }
+            $staff->save();
+
+            if ($setsSwitch) {
+                $today = $this->clock->today()->toDateString();
+                // A change is never dated before a row already there (a first row from a joining date still to come), or
+                // that row would undo it when its day arrives: the latest written wins on a shared day.
+                $latest = $isNew ? null : StaffBreakSwitch::query()->where('staff_id', $staff->id)->max('effective_from');
+                StaffBreakSwitch::query()->create([
+                    'staff_id' => $staff->id,
+                    'works_during_breaks' => $worksBreaks,
+                    'effective_from' => $isNew ? ($staff->joined_on?->toDateString() ?? $today) : max($today, is_string($latest) ? $latest : $today),
+                ]);
+            }
 
             if ($roles !== null) {
                 $this->syncRoles($staff, $roles);

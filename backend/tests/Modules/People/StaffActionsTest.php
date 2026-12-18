@@ -251,6 +251,7 @@ it('lets only one of two concurrent admin removals succeed', function (string $f
         if ($school instanceof School) {
             $use('race_a');
             StaffRole::query()->delete();
+            ActsInSchool::purgeBreakSwitches($school);
             Staff::query()->delete();
             $current->clear();
             ActsInSchool::purgeAudit($school);
@@ -333,6 +334,7 @@ it('counts an admin archived by the transaction it waited for', function (): voi
             DB::setDefaultConnection('race_a');
             $current->set($school);
             StaffRole::query()->delete();
+            ActsInSchool::purgeBreakSwitches($school);
             Staff::query()->delete();
             $current->clear();
             ActsInSchool::purgeAudit($school);

@@ -59,7 +59,8 @@ use LogicException;
  *   list that is told, so a request never waits with nobody to decide it).
  *
  * A working day is the person's own (WorkingDays, design 2026-12-18): a school day, and for someone who works during
- * student breaks a students-away weekday too, by the switch on the staff row locked here.
+ * student breaks a students-away weekday too, by the switch as its history has it on each day, read under the staff
+ * row lock taken here.
  *
  * A request is charged wholly to the leave year of its first day, a span over the year start included (T22, T51). Its
  * days are counted once, as the calendar stands now (T24). After it is saved, everyone else who decides leave is told.
@@ -211,13 +212,13 @@ final readonly class AskLeave
 
         // 4. At least one working day of theirs, for a type that counts working days. Calendar-day leave counts every day, so it may
         //    fall wholly in the school break (controller ruling T167).
-        if ($type->counting === LeaveCounting::SchoolDays && $this->working->count($staff, $first, $last) === 0) {
+        if ($type->counting === LeaveCounting::SchoolDays && $this->working->count($staff->id, $first, $last) === 0) {
             throw new Problem(422, ProblemCodes::LEAVE_REQUEST_NO_SCHOOL_DAY);
         }
 
         // 5. A half day is one working day of theirs. (A working-day type's half day off work stopped at step 4; a calendar-day
         //    type's stops here, ruling T172.)
-        if ($halfDay && (! $first->equalTo($last) || ! $this->working->isWorkingDay($staff, $first))) {
+        if ($halfDay && (! $first->equalTo($last) || ! $this->working->isWorkingDay($staff->id, $first))) {
             throw new Problem(422, ProblemCodes::LEAVE_REQUEST_HALF_DAY_SINGLE_DAY);
         }
 
@@ -228,7 +229,7 @@ final readonly class AskLeave
         }
 
         // 7. Within what is left of the year's balance after their waiting requests.
-        $days = LeaveDays::count($type, $first, $last, $halfDay, $this->working, $staff);
+        $days = LeaveDays::count($type, $first, $last, $halfDay, $this->working, $staff->id);
         $balance = $this->balances->one($staff->id, $type->id, $year);
         if ($days > $balance->available) {
             // Each `(string)` in this class is for the type checker: __() of a key with text, and a number in a

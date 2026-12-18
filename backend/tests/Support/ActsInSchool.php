@@ -129,9 +129,25 @@ final class ActsInSchool
     }
 
     /**
+     * Removes a school's committed history of "works during student breaks": every staff member has a row, it is
+     * insert-only, and it blocks deleting the staff. On the owner connection with BlueprintMacros::PURGE_FACTS on, as
+     * that school. Call before deleting staff a race test really committed.
+     */
+    public static function purgeBreakSwitches(School $school): void
+    {
+        $connection = DB::connection('pgsql_owner');
+        $connection->transaction(function () use ($connection, $school): void {
+            $connection->select('select set_config(?, ?, true)', [BlueprintMacros::PURGE_FACTS, 'on']);
+            $connection->select("select set_config('app.school_id', ?, true)", [$school->id]);
+            $connection->table('staff_break_switches')->delete();
+        });
+    }
+
+    /**
      * Removes rows a race test really committed to insert-only tables, then the school's roles (purgeRoles) and the
      * school. The app role cannot, by design, and neither can the owner unless BlueprintMacros::PURGE_FACTS is on for
      * its transaction (the insert-only trigger checks both). $tables are deleted in the order given: children first.
+     * The staff's break-switch history goes first of all (purgeBreakSwitches), so 'staff' may be listed as before.
      * The school's other rows (audit events included: purgeAudit) must be gone already.
      *
      * @param  list<string>  $tables
@@ -139,6 +155,7 @@ final class ActsInSchool
     public static function purgeFacts(School $school, array $tables): void
     {
         self::purgeRoles($school);
+        self::purgeBreakSwitches($school);
         $connection = DB::connection('pgsql_owner');
         $connection->transaction(function () use ($connection, $school, $tables): void {
             $connection->select('select set_config(?, ?, true)', [BlueprintMacros::PURGE_FACTS, 'on']);

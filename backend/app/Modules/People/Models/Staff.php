@@ -45,15 +45,18 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $probation_ends_on
  * @property string|null $qualifications free text, at most 2,000 characters
  * @property bool $works_during_breaks whether their working days run through student breaks and between academic years
- *                                     (yes), or follow the school days (no); Leave reads it for every staff day
+ *                                     (yes), or follow the school days (no), as it stands now. Not fillable: SaveStaff
+ *                                     alone sets it, with a StaffBreakSwitch row saying from which day. Leave decides
+ *                                     a day by that history, never by this column
  * @property Carbon|null $archived_at
  * @property-read Collection<int, StaffRole> $roles
  * @property-read Collection<int, StaffPosition> $positions
  * @property-read Collection<int, StaffBankAccount> $bankAccounts
+ * @property-read Collection<int, StaffBreakSwitch> $breakSwitches
  */
 #[Fillable([
     'name', 'email', 'phone', 'staff_no', 'joined_on', 'archived_at',
-    'cid', 'employment_type', 'contract_ends_on', 'probation_ends_on', 'qualifications', 'works_during_breaks',
+    'cid', 'employment_type', 'contract_ends_on', 'probation_ends_on', 'qualifications',
 ])]
 #[Hidden(['cid_encrypted', 'cid_hash'])]
 #[Classified(DataClass::Master)]
@@ -99,6 +102,16 @@ class Staff extends Model
     public function bankAccounts(): HasMany
     {
         return $this->hasMany(StaffBankAccount::class);
+    }
+
+    /**
+     * Every setting of "works during student breaks", the history (review I1): each in force from its day.
+     *
+     * @return HasMany<StaffBreakSwitch, $this>
+     */
+    public function breakSwitches(): HasMany
+    {
+        return $this->hasMany(StaffBreakSwitch::class);
     }
 
     /**

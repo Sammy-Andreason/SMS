@@ -22,7 +22,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * The signed-in staff member checks in for today from the app (plan L3, T33), at the server's time, on a working day
  * of theirs (WorkingDays, design 2026-12-18: a school day, and for someone who works during student breaks a
- * students-away weekday too, by the switch on the row locked here) they had joined by. With no row yet the day becomes present; a day already present is answered as it is (a second
+ * students-away weekday too, by the switch's history, read under the staff row lock taken here) they had joined by. With no row yet the day becomes present; a day already present is answered as it is (a second
  * tap is the same day, so no Idempotency-Key); a leave mark written by an approval becomes present (they came in
  * after all); a mark the office wrote, absent or leave, refuses until the office changes it, unless approved leave
  * covers today: every screen then shows the leave, not the office's row, so the row must not stop them (review I1).
@@ -56,7 +56,7 @@ final readonly class CheckIn
 
         return DB::transaction(function () use ($staffId, $today): StaffAttendanceDay {
             $staff = Staff::query()->whereKey($staffId)->lockForUpdate()->firstOrFail();
-            if (! $this->working->isWorkingDay($staff, $today) || ($staff->joined_on !== null && $today->toDateString() < $staff->joined_on->toDateString())) {
+            if (! $this->working->isWorkingDay($staff->id, $today) || ($staff->joined_on !== null && $today->toDateString() < $staff->joined_on->toDateString())) {
                 throw new Problem(422, ProblemCodes::STAFF_ATTENDANCE_NOT_A_SCHOOL_DAY);
             }
 

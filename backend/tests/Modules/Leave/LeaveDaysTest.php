@@ -32,9 +32,9 @@ function leaveDaysSchool(School $school): School
 /** Counted for someone who does not work during student breaks: their working days are the school days. */
 function leaveDaysOf(LeaveCounting $counting, string $first, string $last, bool $halfDay = false): float
 {
-    $staff = Staff::factory()->make(['works_during_breaks' => false]);
+    $staff = Staff::factory()->create(['works_during_breaks' => false]);
 
-    return LeaveDays::count(LeaveType::factory()->make(['counting' => $counting]), CarbonImmutable::parse($first), CarbonImmutable::parse($last), $halfDay, app(WorkingDays::class), $staff);
+    return LeaveDays::count(LeaveType::factory()->make(['counting' => $counting]), CarbonImmutable::parse($first), CarbonImmutable::parse($last), $halfDay, app(WorkingDays::class), $staff->id);
 }
 
 it('prorates to the nearest half day: 10 days for 6 months is 5, for 1 month is 1, 12 days for 5 months is 5', function (float $yearly, int $months, float $days): void {
