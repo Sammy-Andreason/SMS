@@ -515,9 +515,7 @@ class DemoSeeder extends Seeder
         // The plans and concessions are set on the switch-over day, as the office would have: a plan saved makes the
         // dues as of the school's today, so the clock stands on 1 March meanwhile, and no charge is dated later than
         // its issue day (pilot browser test, Major 7).
-        $now = Carbon::getTestNow();
-        Carbon::setTestNow(CarbonImmutable::parse($start->toDateString().' 10:00:00', 'UTC'));
-        try {
+        $this->onDay($start, function () use ($ids, $start, $enrolments, $heads, $school, $principal, $accountant, $draft, $lines): void {
             app(SetPlanForMany::class)->handle($ids(self::ANNUAL), FeePlan::Annual, $start);
             $sibling = app(ProposeConcession::class)->handle($enrolments[self::SIBLING_SECOND], FeeConcessionType::query()->where('name', 'Sibling')->firstOrFail(),
                 $heads['TUI'] ?? throw new LogicException('no tuition head'), ConcessionMethod::Percent, '0.05', null, $start, null, 'Second child in the school');
@@ -539,9 +537,7 @@ class DemoSeeder extends Seeder
                 FeeHead::query()->where('code', 'TUI')->firstOrFail(), ConcessionMethod::Percent, '0.25', null, $start, null, 'Merit scholarship');
             $this->as($school, $principal, fn (): FeeConcession => app(ApproveConcession::class)->handle($concession));
             $this->actAs($school, $accountant);
-        } finally {
-            Carbon::setTestNow($now);
-        }
+        });
 
         // The old books' balances on the switch-over date: one owed, one in credit.
         $arrears = $enrolments[self::OPENING_ARREARS];
@@ -595,19 +591,16 @@ class DemoSeeder extends Seeder
     {
         $days = FeePlanInstalment::query()->where('academic_year_id', $year->id)->where('issue_on', '>=', $start->toDateString())
             ->where('issue_on', '<=', $today->toDateString())->distinct()->orderBy('issue_on')->pluck('issue_on')
-            ->map(fn (mixed $day): string => CarbonImmutable::parse((string) $day)->toDateString())->push($today->toDateString())->unique()->values()->all();
-        $now = Carbon::getTestNow();
-        try {
-            foreach ($days as $day) {
-                Carbon::setTestNow(CarbonImmutable::parse($day.' 10:00:00', 'UTC'));
+            ->map(fn (mixed $day): string => CarbonImmutable::parse((string) $day)->toDateString())->push($today->toDateString())->unique()
+            ->map(fn (string $day): CarbonImmutable => CarbonImmutable::parse($day))->values()->all();
+        foreach ($days as $day) {
+            $this->onDay($day, function () use ($day, $enrolments): void {
                 // One run's reads (heads, prices, calendar, settings) for every enrolment, as the nightly job shares them.
                 $context = new DuesContext;
                 foreach ($enrolments as $enrolment) {
-                    app(GenerateDues::class)->handle($enrolment->id, CarbonImmutable::parse($day), $context);
+                    app(GenerateDues::class)->handle($enrolment->id, $day, $context);
                 }
-            }
-        } finally {
-            Carbon::setTestNow($now);
+            });
         }
     }
 
@@ -627,13 +620,27 @@ class DemoSeeder extends Seeder
         if (! $late->greaterThan($today)) {
             $payments[] = [self::LATE_ANNUAL, 142_500, $late, 'MB-DEMO-1006'];
         }
+        foreach ($payments as [$index, $ngultrum, $on, $ref]) {
+            $this->onDay($on, fn (): FeePayment => app(RecordPayment::class)->handle(new RecordPaymentInput((string) Str::uuid7(), $on, PaymentMethod::Mbob, $bank, $ref, null, null,
+                [new PaymentLineInput($enrolments[$index]->student_id, Money::ngultrum($ngultrum))])));
+        }
+    }
+
+    /**
+     * $do with the clock standing on $day at 10:00 UTC, as the office would have done it that day; the clock as it was
+     * after, whatever happens.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $do
+     * @return T
+     */
+    private function onDay(CarbonImmutable $day, Closure $do): mixed
+    {
         $now = Carbon::getTestNow();
+        Carbon::setTestNow(CarbonImmutable::parse($day->toDateString().' 10:00:00', 'UTC'));
         try {
-            foreach ($payments as [$index, $ngultrum, $on, $ref]) {
-                Carbon::setTestNow(CarbonImmutable::parse($on->toDateString().' 10:00:00', 'UTC'));
-                app(RecordPayment::class)->handle(new RecordPaymentInput((string) Str::uuid7(), $on, PaymentMethod::Mbob, $bank, $ref, null, null,
-                    [new PaymentLineInput($enrolments[$index]->student_id, Money::ngultrum($ngultrum))]));
-            }
+            return $do();
         } finally {
             Carbon::setTestNow($now);
         }
