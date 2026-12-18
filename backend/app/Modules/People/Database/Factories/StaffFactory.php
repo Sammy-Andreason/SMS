@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
  * A staff member as SaveStaff leaves one: with the first row of their "works during student breaks" history, the value
- * given (yes unless said) in force from their joining date, or from the school's today when they have none.
+ * given (yes unless said) in force from the school's today, or from their joining date when that is still to come.
  *
  * @extends Factory<Staff>
  */
@@ -25,7 +25,7 @@ class StaffFactory extends Factory
             StaffBreakSwitch::query()->create([
                 'staff_id' => $staff->id,
                 'works_during_breaks' => $staff->works_during_breaks,
-                'effective_from' => $staff->joined_on?->toDateString() ?? app(SchoolClock::class)->today()->toDateString(),
+                'effective_from' => max($today = app(SchoolClock::class)->today()->toDateString(), $staff->joined_on?->toDateString() ?? $today),
             ]);
         });
     }

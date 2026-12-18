@@ -24,8 +24,6 @@ return new class extends Migration
             $table->boolean('works_during_breaks');
             $table->date('effective_from');
 
-            $table->index(['school_id', 'staff_id', 'effective_from']);
-
             $table->insertOnly();
         });
     }

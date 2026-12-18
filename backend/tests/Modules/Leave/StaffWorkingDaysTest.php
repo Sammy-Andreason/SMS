@@ -459,6 +459,61 @@ it('holds a change made before the joining date from the joining date on', funct
     ]);
 });
 
+it('dates a new person\'s first row today when the joining date is past: no students-away day before today is theirs', function (): void {
+    $board = StaffBoard::school();
+    $school = $board->leave->school;
+    studentBreak($school, '2027-03-22', '2027-03-26');
+    // Entered on the Wednesday of the break, with the true joining date, Monday 1 March; works during breaks.
+    Carbon::setTestNow('2027-03-24 04:00:00');
+    $new = inSchool($school, fn (): Staff => app(SaveStaff::class)->handle(['name' => 'Sonam Lhamo', 'roles' => [], 'joined_on' => '2027-03-01']));
+
+    // School days since joining are theirs as ever; of the break, only today onward.
+    expect(workingMonth($school, $new, '2027-03-19', '2027-03-25'))->toBe([
+        '2027-03-19' => [true, 'not_marked'], '2027-03-20' => [false, null], '2027-03-21' => [false, null],
+        '2027-03-22' => [false, null], '2027-03-23' => [false, null], '2027-03-24' => [true, 'not_marked'], '2027-03-25' => [true, null],
+    ])->and(workingMark($board, $new, '2027-03-23'))->toBe('day: '.NOT_WORKING)
+        ->and(workingMark($board, $new, '2027-03-24'))->toBeNull();
+});
+
+it('lets someone whose joining date is moved earlier work the students-away days from the later of today and the new date', function (): void {
+    $board = StaffBoard::school();
+    $school = $board->leave->school;
+    studentBreak($school, '2027-03-22', '2027-03-26');
+    // Both added on 10 March to join on Thursday 1 April, working during breaks.
+    $add = fn (string $name): Staff => inSchool($school, fn (): Staff => app(SaveStaff::class)->handle(['name' => $name, 'roles' => [], 'joined_on' => '2027-04-01']));
+    [$early, $past] = [$add('Sonam Lhamo'), $add('Ugyen Dema')];
+
+    // On 15 March Sonam's joining date becomes Tuesday 23 March, still to come: hers from the 23rd.
+    Carbon::setTestNow('2027-03-15 04:00:00');
+    inSchool($school, fn () => app(SaveStaff::class)->handle(['joined_on' => '2027-03-23'], Staff::query()->findOrFail($early->id)));
+    // On Wednesday 24 March Ugyen's becomes Monday 15 March, already past: hers from today.
+    Carbon::setTestNow('2027-03-24 04:00:00');
+    inSchool($school, fn () => app(SaveStaff::class)->handle(['joined_on' => '2027-03-15'], Staff::query()->findOrFail($past->id)));
+
+    Carbon::setTestNow('2027-03-25 04:00:00');
+    expect(workingMonth($school, $early, '2027-03-22', '2027-03-25'))->toBe([
+        '2027-03-22' => [false, null], '2027-03-23' => [true, 'not_marked'], '2027-03-24' => [true, 'not_marked'], '2027-03-25' => [true, 'not_marked'],
+    ])->and(workingMonth($school, $past, '2027-03-22', '2027-03-25'))->toBe([
+        '2027-03-22' => [false, null], '2027-03-23' => [false, null], '2027-03-24' => [true, 'not_marked'], '2027-03-25' => [true, 'not_marked'],
+    ])->and(workingCounts($school, $past, '2027-03-15', '2027-03-25'))->toBe(['present' => 0, 'leave' => 0, 'absent' => 0, 'not_marked' => 7]);
+});
+
+it('keeps someone who does not work breaks on the school days when their joining date is moved earlier', function (): void {
+    $board = StaffBoard::school();
+    $school = $board->leave->school;
+    studentBreak($school, '2027-03-22', '2027-03-26');
+    $new = inSchool($school, fn (): Staff => app(SaveStaff::class)->handle(['name' => 'Sonam Lhamo', 'roles' => [], 'joined_on' => '2027-04-01', 'works_during_breaks' => false]));
+
+    Carbon::setTestNow('2027-03-15 04:00:00');
+    inSchool($school, fn () => app(SaveStaff::class)->handle(['joined_on' => '2027-03-18'], Staff::query()->findOrFail($new->id)));
+
+    Carbon::setTestNow('2027-03-25 04:00:00');
+    expect(workingMonth($school, $new, '2027-03-18', '2027-03-25'))->toBe([
+        '2027-03-18' => [true, 'not_marked'], '2027-03-19' => [true, 'not_marked'], '2027-03-20' => [false, null], '2027-03-21' => [false, null],
+        '2027-03-22' => [false, null], '2027-03-23' => [false, null], '2027-03-24' => [false, null], '2027-03-25' => [false, null],
+    ]);
+});
+
 it('starts the history on the day its migration runs, so no earlier day turns into "not marked"', function (): void {
     $board = StaffBoard::school();
     $leave = $board->leave;

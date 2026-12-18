@@ -232,7 +232,7 @@ function breakHistory(School $school, Staff $staff): array
         ->map(fn (StaffBreakSwitch $row): string => $row->effective_from->toDateString().' '.($row->works_during_breaks ? 'yes' : 'no'))->all()));
 }
 
-it('writes each setting of the switch to its history: a new person\'s from their joining date, a change from today', function (): void {
+it('writes each setting of the switch to its history: a new person\'s from today or a joining date still to come, a change from today', function (): void {
     [$a] = twoSchools();
     // Wednesday 10 March 2027, 22:00 UTC: already Thursday 11 March in the school.
     Carbon::setTestNow('2027-03-10 22:00:00');
@@ -240,7 +240,8 @@ it('writes each setting of the switch to its history: a new person\'s from their
     $joined = saveBreakStaff($a, ['name' => 'Deki', 'roles' => [], 'joined_on' => '2027-01-04']);
     $undated = saveBreakStaff($a, ['name' => 'Karma', 'roles' => ['facilitator']]);
     $later = saveBreakStaff($a, ['name' => 'Sonam', 'roles' => [], 'joined_on' => '2027-04-01', 'works_during_breaks' => false]);
-    expect(breakHistory($a, $joined))->toBe(['2027-01-04 yes'])
+    // A joining date already past does not date the first row: today does, so no past day changes.
+    expect(breakHistory($a, $joined))->toBe(['2027-03-11 yes'])
         ->and(breakHistory($a, $undated))->toBe(['2027-03-11 no'])
         ->and(breakHistory($a, $later))->toBe(['2027-04-01 no']);
 
@@ -248,7 +249,7 @@ it('writes each setting of the switch to its history: a new person\'s from their
     Carbon::setTestNow('2027-03-15 04:00:00');
     saveBreakStaff($a, ['works_during_breaks' => false], $joined);
     saveBreakStaff($a, ['works_during_breaks' => true], $later);
-    expect(breakHistory($a, $joined))->toBe(['2027-01-04 yes', '2027-03-15 no'])
+    expect(breakHistory($a, $joined))->toBe(['2027-03-11 yes', '2027-03-15 no'])
         // Sonam's first row is still to come: her change is dated with it, and wins it, so it holds from then on.
         ->and(breakHistory($a, $later))->toBe(['2027-04-01 no', '2027-04-01 yes'])
         ->and(worksBreaks($a, $joined))->toBeFalse()
@@ -259,14 +260,48 @@ it('writes each setting of the switch to its history: a new person\'s from their
     saveBreakStaff($a, ['works_during_breaks' => '0'], $joined);
     saveBreakStaff($a, ['name' => 'Deki Wangmo', 'roles' => ['facilitator'], 'joined_on' => '2027-01-11'], $joined);
     saveBreakStaff($a, ['works_during_breaks' => ''], $joined);
-    expect(breakHistory($a, $joined))->toBe(['2027-01-04 yes', '2027-03-15 no']);
+    expect(breakHistory($a, $joined))->toBe(['2027-03-11 yes', '2027-03-15 no']);
 
     // A model that is out of date does not hide a change: the stored value is what a save is compared with.
     $stale = inSchool($a, fn (): Staff => Staff::query()->findOrFail($joined->id));
     saveBreakStaff($a, ['works_during_breaks' => true], $joined);
     saveBreakStaff($a, ['works_during_breaks' => false], $stale);
-    expect(breakHistory($a, $joined))->toBe(['2027-01-04 yes', '2027-03-15 no', '2027-03-16 yes', '2027-03-16 no'])
+    expect(breakHistory($a, $joined))->toBe(['2027-03-11 yes', '2027-03-15 no', '2027-03-16 yes', '2027-03-16 no'])
         ->and(worksBreaks($a, $joined))->toBeFalse();
+
+    Carbon::setTestNow();
+});
+
+it('writes the stored value again when a first row still to come is left behind by an earlier joining date', function (): void {
+    [$a] = twoSchools();
+    Carbon::setTestNow('2027-03-10 04:00:00');
+    $add = fn (string $name, bool $works): Staff => saveBreakStaff($a, ['name' => $name, 'roles' => [], 'joined_on' => '2027-04-01', 'works_during_breaks' => $works]);
+    [$sooner, $past, $cleared, $off, $same, $later, $both] = [$add('A', true), $add('B', true), $add('C', true), $add('D', false), $add('E', true), $add('F', true), $add('G', false)];
+
+    Carbon::setTestNow('2027-03-15 04:00:00');
+    saveBreakStaff($a, ['joined_on' => '2027-03-23'], $sooner);
+    saveBreakStaff($a, ['joined_on' => '2027-03-01'], $past);
+    saveBreakStaff($a, ['joined_on' => ''], $cleared);
+    saveBreakStaff($a, ['joined_on' => '2027-03-23'], $off);
+    // A save that leaves the joining date, one that moves it later, and one that moves it to today exactly.
+    saveBreakStaff($a, ['name' => 'E again'], $same);
+    saveBreakStaff($a, ['joined_on' => '2027-04-05'], $later);
+    // The switch changed in the same save: the change is dated with the first row, and the new value holds from the new date.
+    saveBreakStaff($a, ['joined_on' => '2027-03-23', 'works_during_breaks' => true], $both);
+
+    expect(breakHistory($a, $sooner))->toBe(['2027-03-23 yes', '2027-04-01 yes'])
+        ->and(breakHistory($a, $past))->toBe(['2027-03-15 yes', '2027-04-01 yes'])
+        ->and(breakHistory($a, $cleared))->toBe(['2027-03-15 yes', '2027-04-01 yes'])
+        ->and(breakHistory($a, $off))->toBe(['2027-03-23 no', '2027-04-01 no'])
+        ->and(breakHistory($a, $same))->toBe(['2027-04-01 yes'])
+        ->and(breakHistory($a, $later))->toBe(['2027-04-01 yes'])
+        ->and(breakHistory($a, $both))->toBe(['2027-03-23 yes', '2027-04-01 no', '2027-04-01 yes']);
+
+    // Saved again, nothing more is written; nor when the first row is dated today exactly.
+    saveBreakStaff($a, ['joined_on' => '2027-03-20'], $sooner);
+    saveBreakStaff($a, ['joined_on' => '2027-03-02'], $past);
+    expect(breakHistory($a, $sooner))->toBe(['2027-03-20 yes', '2027-03-23 yes', '2027-04-01 yes'])
+        ->and(breakHistory($a, $past))->toBe(['2027-03-15 yes', '2027-04-01 yes']);
 
     Carbon::setTestNow();
 });
@@ -313,7 +348,7 @@ it('gives every staff member already there a first history row, in force from th
         ->and(breakHistory($a, $facilitator))->toBe(['2027-03-11 no'])
         ->and(breakHistory($a, $archived))->toBe(['2027-03-11 yes'])
         ->and(breakHistory($b, $other))->toBe(['2027-03-11 no'])
-        ->and(breakHistory($a, $added))->toBe(['2027-03-01 yes']);
+        ->and(breakHistory($a, $added))->toBe(['2027-03-11 yes']);
 
     Carbon::setTestNow();
 });
