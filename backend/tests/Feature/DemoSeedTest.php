@@ -9,6 +9,8 @@ use App\Modules\Fees\ClaimStatus;
 use App\Modules\Fees\DepositKind;
 use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\FeePlan;
+use App\Modules\Fees\LeaverChargedThrough;
+use App\Modules\Fees\Ledger\FeesCloseChecks;
 use App\Modules\Fees\Ledger\FeesSubledgerChecks;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
@@ -27,6 +29,8 @@ use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Queries\DepositsHeld;
+use App\Modules\Fees\Queries\LeaverCharges;
+use App\Modules\Fees\Queries\NeedsAttention;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\RefundStatus;
 use App\Modules\Fees\Reports\FeeReports;
@@ -65,6 +69,7 @@ use App\Platform\Reporting\ReportRegistry;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\Models\School;
+use Carbon\CarbonImmutable;
 use Database\Seeders\DemoSeeder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
@@ -160,7 +165,8 @@ function demoUsableSchools(School $pilot, School $second): void
                 ->and(demoStaffWith(Role::SchoolAdmin))->toBe(1)
                 ->and(demoStaffWith(Role::Facilitator))->toBe(3)
                 ->and(Student::query()->count())->toBe(20)
-                ->and(Enrolment::query()->where('academic_year_id', $year->id)->where('status', EnrolmentStatus::Active)->count())->toBe(20)
+                // The pilot's leaver (pilot plan F3.2) has left; its returner is back.
+                ->and(Enrolment::query()->where('academic_year_id', $year->id)->where('status', EnrolmentStatus::Active)->count())->toBe($school->is($pilot) ? 19 : 20)
                 ->and(Guardian::query()->count())->toBe(18)
                 ->and($siblingGuardians)->toBe(2)
                 ->and(Student::query()->whereDoesntHave('guardians')->count())->toBe(0)
@@ -608,6 +614,55 @@ it('the seeded demo: two usable schools, the pilot\'s money side tied and nothin
     demoSeedsOnce();
     demoIsolation($pilot, $second);
     demoDirectorInbox($pilot);
+});
+
+it('sets the pilot\'s fees.leaver.charged_through to half_year, and its seeded leaver is charged through the half-year they left in', function (): void {
+    [$pilot, $second] = DemoSeed::run();
+
+    expect(Artisan::call('ledger:verify', ['--school' => DemoSeeder::PILOT]))->toBe(0, Artisan::output())
+        ->and(inSchool($second, fn (): string => app(Settings::class)->string(LeaverChargedThrough::SETTING)))->toBe('month');
+    inSchool($pilot, function (): void {
+        $tuition = FeeHead::query()->where('code', 'TUI')->sole()->id;
+        $enrolmentOf = fn (string $first): Enrolment => Enrolment::query()->whereIn('student_id', Student::query()->where('first_name', $first)->select('id'))->sole();
+        $months = fn (Enrolment $enrolment): array => FeeCharge::query()->where('enrolment_id', $enrolment->id)->where('fee_head_id', $tuition)->orderBy('covers_from')->get()
+            ->map(fn (FeeCharge $charge): array => [(string) $charge->covers_from?->toDateString(), $charge->amount->format(), Outstanding::ofCharge($charge)->format()])->all();
+        $leaver = $enrolmentOf('Wangchuk');
+        $returner = $enrolmentOf('Lhamo');
+
+        // The leaver, a monthly payer who left on 14 April: billed March to August, Nu. 12,500 each, never after, and
+        // nothing to settle.
+        expect(app(Settings::class)->string(LeaverChargedThrough::SETTING))->toBe('half_year')
+            ->and([$leaver->status, $leaver->left_on?->toDateString()])->toBe([EnrolmentStatus::Left, '2026-04-14'])
+            ->and(LeaverCharges::chargedThrough($leaver)?->toDateString())->toBe('2026-08-31')
+            ->and(array_map(fn (array $row): array => [$row[0], $row[1]], $months($leaver)))->toBe(array_map(fn (string $month): array => [$month, 'Nu. 12,500.00'],
+                ['2026-03-01', '2026-04-01', '2026-05-01', '2026-06-01', '2026-07-01', '2026-08-01']))
+            ->and(NeedsAttention::leavers())->toBe([]);
+
+        // The returner left the same day and came back on 5 October, never settled: September, the one month away, is
+        // cancelled whole (marked as a month away, the day she left kept); May to August stay charged.
+        $september = FeeCharge::query()->where('enrolment_id', $returner->id)->where('fee_head_id', $tuition)->where('covers_from', '2026-09-01')->sole();
+        $mark = FeeChargeAdjustment::query()->where('fee_charge_id', $september->id)->where('kind', AdjustmentKind::Cancellation)->sole();
+        expect($returner->status)->toBe(EnrolmentStatus::Active)
+            ->and(count($months($returner)))->toBe(9)
+            ->and([$mark->amount->format(), $mark->leaving_from?->toDateString(), $mark->leaving_to?->toDateString(), $mark->left_on?->toDateString()])
+            ->toBe(['Nu. 12,500.00', '2026-09-01', '2026-09-01', '2026-04-14'])
+            ->and(Outstanding::ofCharge($september)->format())->toBe('Nu. 0.00')
+            ->and(FeeChargeAdjustment::query()->where('kind', AdjustmentKind::Cancellation)->whereIn('fee_charge_id', FeeCharge::query()->where('enrolment_id', $returner->id)->select('id'))->count())->toBe(1)
+            ->and(NeedsAttention::away())->toBe([])
+            ->and(NeedsAttention::readmitted())->toBe([]);
+
+        // Every check that blocks a month's close passes for March to October (March to September are closed).
+        $blocking = [];
+        foreach (range(3, 10) as $month) {
+            foreach (app(FeesCloseChecks::class)->forMonth(CarbonImmutable::create(2026, $month, 1) ?? throw new LogicException('month')) as $check) {
+                if ($check->blocks && ! $check->passed) {
+                    $blocking[] = $month.' '.$check->name;
+                }
+            }
+        }
+        expect($blocking)->toBe([]);
+        demoTies();
+    });
 });
 
 it('seeds a tied pilot on another day of the year: in January, and on the first day of the year (review M4)', function (string $today): void {

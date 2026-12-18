@@ -34,7 +34,9 @@ use Carbon\CarbonImmutable;
  * (Queries\LeaverCharges::reissuable(): `leaving_from` set, review I3) is reversed, whole (ReverseAdjustment: the P4
  * mirrored under `reversed`), today. Then each such charge is put as a return makes it (LeaverSettlement::reissue(),
  * through CancelCharge::rework()): when the settlement began before $back, the months away (from its first month to
- * the month before $back) are cancelled again by amount, marked as months away (`leaving_to`), so they are not owed
+ * the month before $back: the settlement's marks start after the month the leaver was charged through under the rule
+ * in force when it was settled, the half-year's end under `half_year`, so a return inside that half-year has none
+ * away; a rule changed since does not move them, pilot plan F3.2, R208) are cancelled again by amount, marked as months away (`leaving_to`), so they are not owed
  * again (ruling I4: the review's, made for the owner: no overbilling by default) within what the settlement's marks
  * took (seed 252, ruling M1: when money paid then was voided or released since, part of them stays owed; the Away
  * list offers none of it, owner decision D1, and accounts may cancel more by hand), and each concession is written again

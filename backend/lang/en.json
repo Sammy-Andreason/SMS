@@ -2381,7 +2381,7 @@
     "fees.attention.about.class": "Charges priced for another class than the student's class now. Accept the price as charged, or correct it: the difference for the months not yet past is charged, or cancelled.",
     "fees.attention.about.plan": "Students still on the school's default plan: no one has chosen a plan for them.",
     "fees.attention.about.advance": "Students holding money in advance while they still owe a charge.",
-    "fees.attention.about.away": "Students who left and were re-admitted before anyone settled their fees: the months they were away are still charged. Settling cancels the unpaid part of those months; nothing paid is refunded.",
+    "fees.attention.about.away": "Students who left and were re-admitted before anyone settled their fees: the months they were away, after the month they are charged through (the month they left, or the end of the half-year they left in, as the fee calendar sets), are still charged. Settling cancels the unpaid part of those months; nothing paid is refunded.",
     "fees.attention.student": "Student",
     "fees.attention.class": "Class",
     "fees.attention.left_on": "Left on",

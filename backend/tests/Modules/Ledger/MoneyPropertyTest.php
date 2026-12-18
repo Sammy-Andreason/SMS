@@ -255,7 +255,11 @@ function moneySeeds(): array
     // settlement that cancelled something is reached by 8 of them (156 among them), a half-year leaver whose
     // discounted charge the settlement read and left whole by 6, 66, 84, 138, 204, 252 and 348. The six still do every
     // operation and count; 6 is added for the new one.
-    return ['seed 6' => [6, 160], 'seed 16' => [16, 160], 'seed 108' => [108, 160], 'seed 131' => [131, 160], 'seed 141' => [141, 160], 'seed 143' => [143, 160], 'seed 156' => [156, 160]];
+    // Pilot plan F3.2: a returned student's months away start after the half-year they left in, on a seed charging
+    // leavers through it, so 108 and 156 came back inside it and no longer settled any (none of the seven did). Seeds 1
+    // to 180 at 160 steps, each its own test (6 parallel files): all keep the books right (3, 52, 54, 60 and 102 fall
+    // under the floor); 20 settle a returned student's months away, and 40 joins the seven, which still do the rest.
+    return ['seed 6' => [6, 160], 'seed 16' => [16, 160], 'seed 40' => [40, 160], 'seed 108' => [108, 160], 'seed 131' => [131, 160], 'seed 141' => [141, 160], 'seed 143' => [143, 160], 'seed 156' => [156, 160]];
 }
 
 /**

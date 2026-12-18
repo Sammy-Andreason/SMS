@@ -26,13 +26,16 @@ use App\Modules\Fees\Actions\SaveFeeHead;
 use App\Modules\Fees\Actions\SaveInstalment;
 use App\Modules\Fees\Actions\SendPaymentClaim;
 use App\Modules\Fees\Actions\SetPlanForMany;
+use App\Modules\Fees\Actions\SettleAwayMonths;
 use App\Modules\Fees\Actions\SwitchFeesOn;
 use App\Modules\Fees\ConcessionMethod;
 use App\Modules\Fees\FeePlan;
+use App\Modules\Fees\LeaverChargedThrough;
 use App\Modules\Fees\Models\FeeConcession;
 use App\Modules\Fees\Models\FeeConcessionType;
 use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeeDepositRelease;
+use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentClaim;
@@ -50,6 +53,7 @@ use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\People\Actions\EnrolStudent;
 use App\Modules\People\Actions\LinkGuardian;
+use App\Modules\People\Actions\ReadmitStudent;
 use App\Modules\People\Actions\SaveGuardian;
 use App\Modules\People\Actions\SaveStaff;
 use App\Modules\People\Actions\SaveStudent;
@@ -61,6 +65,7 @@ use App\Modules\School\Actions\SaveAcademicYear;
 use App\Modules\School\Actions\SaveClass;
 use App\Modules\School\Actions\SaveSection;
 use App\Modules\School\Models\AcademicYear;
+use App\Modules\School\Models\Section;
 use App\Platform\Authorization\Actions\SaveSchoolRole;
 use App\Platform\Identity\Identifier;
 use App\Platform\Identity\IdentityBinder;
@@ -114,7 +119,10 @@ use LogicException;
  *    one opening arrears and one opening credit; the annual payers' year charged on 1 March, the rest of the dues
  *    generated to today; the year paid in time in March by a lump-sum payer (Nu. 1,42,500, the discount of Nu. 7,500
  *    earned) and by the second child (Nu. 1,35,000), each entered on the day received, and late on 1 April by the
- *    third annual payer (Nu. 1,42,500, the Nu. 7,500 still owed); payments by mBoB, MPay and cash, one shared by a
+ *    third annual payer (Nu. 1,42,500, the Nu. 7,500 still owed); a leaver charged through the half-year they leave in
+ *    (the school's rule, pilot plan F3.2): one monthly payer who left on 14 April, billed March to August, and one who
+ *    left the same day and came back on 5 October, never settled, whose one month away (September) is settled;
+ *    payments by mBoB, MPay and cash, one shared by a
  *    sibling pair and one that leaves money in advance; and two parents' payment proof waiting in the accountant's queue, each sent from the
  *    app (SendPaymentClaim) by the child's guardian, signed in, with a generated screenshot. They post nothing until
  *    confirmed. Second Demo School has no fees (Books set up the same way, fees off).
@@ -220,6 +228,20 @@ class DemoSeeder extends Seeder
     private const int OPENING_ARREARS = 10;
 
     private const int OPENING_CREDIT = 11;
+
+    /**
+     * The pilot's leaver and returner (pilot plan F3.2), both monthly payers who left on 14 April, under the school's
+     * rule that a leaver is charged through the half-year they leave in: the leaver is billed March to August and never
+     * after; the returner, back on 5 October and never settled, has September as the one month away, settled.
+     */
+    private const int LEAVER = 12;
+
+    private const int RETURNER = 14;
+
+    /** Their leaving day and the returner's return, as [months, days] after the fee year's first day: 14 April, 5 October. */
+    private const array LEFT_ON = [1, 13];
+
+    private const array BACK_ON = [7, 4];
 
     /** The pilot's waiting payment proof: [student index, method, journal number as typed], Nu. 12,500 each (a month's tuition), paid today. */
     private const array CLAIMS = [[16, 'mbob', '7729 0415'], [17, 'mpay', '8831-0522']];
@@ -378,8 +400,32 @@ class DemoSeeder extends Seeder
             app(LinkGuardian::class)->handle($guardian ?? throw new LogicException('no guardian'), $student, true, $guardian->relation === 'father' ? GuardianRole::Father : GuardianRole::Mother);
             app(EnrolStudent::class)->handle($student, $sections[$i % count($sections)], $start);
         }
+        if ($pilot) {
+            $this->leaverAndReturner($start, $sections);
+        }
 
         return $year;
+    }
+
+    /**
+     * The pilot's leaver and returner (LEAVER, RETURNER; pilot plan F3.2), as the school admin records them: both leave
+     * on 14 April, the returner is re-admitted into the same section on 5 October. Written before fees are switched
+     * on, so the dues are generated knowing it. On a seed day before the return (early in a year), neither.
+     *
+     * @param  list<Section>  $sections  by class position
+     */
+    private function leaverAndReturner(CarbonImmutable $start, array $sections): void
+    {
+        $leftOn = $start->addMonths(self::LEFT_ON[0])->addDays(self::LEFT_ON[1]);
+        $backOn = $start->addMonths(self::BACK_ON[0])->addDays(self::BACK_ON[1]);
+        if ($backOn->greaterThan(app(SchoolClock::class)->today())) {
+            return;
+        }
+        $students = Student::query()->orderBy('admission_no')->get()->all();
+        foreach ([self::LEAVER, self::RETURNER] as $index) {
+            app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => $leftOn->toDateString()], $students[$index]);
+        }
+        app(ReadmitStudent::class)->handle($students[self::RETURNER]->refresh(), $sections[self::RETURNER % count($sections)], $backOn);
     }
 
     /**
@@ -433,6 +479,8 @@ class DemoSeeder extends Seeder
         PilotChart::apply();
         app(CreateFeeCalendar::class)->handle($year, null);
         $this->pilotDates($year, $start);
+        // A leaver is charged through the half-year they leave in (pilot plan F3.1, F3.2; spec 7), set before any dues.
+        app(SaveSetting::class)->handle(LeaverChargedThrough::SETTING, LeaverChargedThrough::HalfYear->value);
         $draft = FeeScheduleVersion::query()->where('academic_year_id', $year->id)->with(['lines', 'terms'])->sole();
         // The school's own prices, for every class, in place of the draft's default (tuition Nu. 14,000 a month).
         $heads = FeeHead::query()->whereIn('code', array_keys(self::PILOT_FEES))->get()->keyBy('code');
@@ -478,6 +526,12 @@ class DemoSeeder extends Seeder
         $context = new DuesContext;
         foreach ($enrolments as $enrolment) {
             app(GenerateDues::class)->handle($enrolment->id, $today, $context);
+        }
+        // The returner's month away (September: May to August are charged by the rule), settled by the accountant. Its
+        // charge was issued today, unpaid, so it is cancelled at once.
+        $returner = FeeEnrolment::query()->where('enrolment_id', $enrolments[self::RETURNER]->id)->first();
+        if ($returner !== null && $enrolments[self::RETURNER]->placements()->count() > 1) {
+            app(SettleAwayMonths::class)->handle($returner, 'Away in September; back on 5 October');
         }
 
         // School fees go to the school's account (1100) or the cash box; only the enrichment program's to its own (1110).

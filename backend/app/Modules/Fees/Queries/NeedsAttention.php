@@ -9,6 +9,7 @@ use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\Calculation\LeaverSettlement;
 use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\FeeBasis;
+use App\Modules\Fees\LeaverChargedThrough;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeReminder;
@@ -39,7 +40,8 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  *   one has confirmed: confirmed_by_user_id null);
  * - away(): fee enrolments (active, or left again: C12 review M4) with a gap in their placements (C11 M6: re-admitted
  *   before being settled; a settlement's mark is not looked for, but a gap a re-issue dealt with offers nothing,
- *   owner decision D1), whose months away (LeaverCharges::aways(), every gap) are still charged and unpaid in part at
+ *   owner decision D1), whose months away (LeaverCharges::aways(), every gap, from the month after the one each
+ *   leaving is charged through under the school's leaver rule, pilot plan F3.2) are still charged and unpaid in part at
  *   least (LeaverSettlement::away()), with the day they left, the first month away and the month they came back
  *   (Settle the months away, SettleAwayMonths);
  * - advance(): students holding advance (refunds asked for not counted, C10b) with a charge issued by today still
@@ -155,10 +157,15 @@ final class NeedsAttention
                 ->whereColumn('p1.enrolment_id', 'enrolments.id')->whereRaw("p2.starts_on >= date_trunc('month', p1.ends_on) + interval '2 months'")))
             ->with('enrolment.placements')->orderBy('id')->get();
 
+        // The leaver rule once, and each year's half-years once, under the half-year rule only (pilot plan F3.2).
+        $rule = LeaverCharges::rule();
+        $halfYears = [];
         $away = [];
         foreach ($candidates as $fe) {
+            $year = $fe->enrolment->academic_year_id;
+            $halfYears[$year] ??= $rule === LeaverChargedThrough::HalfYear ? LeaverCharges::halfYears($year) : [];
             $listed = [];
-            foreach (LeaverCharges::aways($fe->enrolment->placements) as $months) {
+            foreach (LeaverCharges::aways($fe->enrolment->placements, $rule, $halfYears[$year]) as $months) {
                 $charges = LeaverCharges::awayCharges($fe->enrolment, $months['from'], $months['back'])->get();
                 foreach (ChargeFactsReader::factsOf($charges) as $id => $facts) {
                     if (LeaverSettlement::away($id, $facts, $months['from'], $months['back']) !== null) {

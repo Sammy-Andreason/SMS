@@ -47,7 +47,8 @@ use LogicException;
  * - gaps(), aways(), awayCharges(): a student re-admitted before being settled (C11 M6; ReadmitStudent clears
  *   `left_on`, and no mark was written): every gap between two placements (the day the one before ended is the day they left,
  *   the next one's first month the month they came back), the months away between (from the month after the one they
- *   left in, D22: charged up to and including it, to the month before the return), and the charges a settlement
+ *   are charged through as they left that day, D22 and pilot plan F3.2: the month they left in, or the end of the
+ *   half-year that holds it, to the month before the return), and the charges a settlement
  *   reads (as toSettle()) covering any of them, but for one a re-issue dealt with for that return (owner decision D1).
  */
 final class LeaverCharges
@@ -76,10 +77,16 @@ final class LeaverCharges
         if ($enrolment->left_on === null) {
             return null;
         }
-        $rule = LeaverChargedThrough::from(app(Settings::class)->string(LeaverChargedThrough::SETTING));
+        $rule = self::rule();
 
         return LeaverSettlement::chargedThrough(CarbonImmutable::parse($enrolment->left_on->toDateString()), $rule,
             $rule === LeaverChargedThrough::HalfYear ? self::halfYears($enrolment->academic_year_id) : []);
+    }
+
+    /** The school's leaver rule, `fees.leaver.charged_through` (pilot plan F3.1). */
+    public static function rule(): LeaverChargedThrough
+    {
+        return LeaverChargedThrough::from(app(Settings::class)->string(LeaverChargedThrough::SETTING));
     }
 
     /**
@@ -214,18 +221,20 @@ final class LeaverCharges
     /**
      * The months a returned student was away (C11 M6), for every gap between their placements (C12 review M4: a student
      * who came back and left again has an earlier gap): the day they left (`left`), the first month away (`from`, the
-     * month after the one they left in) and the month they came back (`back`); a gap inside a month or two neighbouring
-     * months has nothing away and is left out.
+     * month after the one they are charged through as they left that day: under $rule the month they left in, or the
+     * half-year that holds it in $halfYears, pilot plan F3.2) and the month they came back (`back`); a gap with no
+     * month between those two (a return inside the month, or inside the half-year they left in) is left out.
      *
      * @param  Collection<int, EnrolmentPlacement>  $placements  one enrolment's
+     * @param  list<array{from: CarbonImmutable, to: CarbonImmutable}>  $halfYears  that enrolment's year's (halfYears())
      * @return list<array{left: CarbonImmutable, from: CarbonImmutable, back: CarbonImmutable}>
      */
-    public static function aways(Collection $placements): array
+    public static function aways(Collection $placements, LeaverChargedThrough $rule, array $halfYears): array
     {
         $aways = [];
         foreach (self::gaps($placements) as [$before, $after]) {
             $left = CalendarDay::of(CarbonImmutable::parse((string) $before->ends_on?->toDateString()));
-            $from = $left->startOfMonth()->addMonth();
+            $from = LeaverSettlement::chargedThrough($left, $rule, $halfYears)->startOfMonth()->addMonth();
             $back = CalendarDay::of(CarbonImmutable::parse($after->starts_on->toDateString()))->startOfMonth();
             if ($from->lessThan($back)) {
                 $aways[] = ['left' => $left, 'from' => $from, 'back' => $back];
@@ -233,6 +242,23 @@ final class LeaverCharges
         }
 
         return $aways;
+    }
+
+    /**
+     * aways() of $enrolment's $placements under the school's rule, its year's half-years read only under the
+     * half-year rule and only when there is a gap.
+     *
+     * @param  Collection<int, EnrolmentPlacement>  $placements  $enrolment's
+     * @return list<array{left: CarbonImmutable, from: CarbonImmutable, back: CarbonImmutable}>
+     */
+    public static function awaysOf(Enrolment $enrolment, Collection $placements): array
+    {
+        if (self::gaps($placements) === []) {
+            return [];
+        }
+        $rule = self::rule();
+
+        return self::aways($placements, $rule, $rule === LeaverChargedThrough::HalfYear ? self::halfYears($enrolment->academic_year_id) : []);
     }
 
     /**
