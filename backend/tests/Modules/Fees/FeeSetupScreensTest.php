@@ -206,6 +206,7 @@ it('sets the default plan on the start page once fees are started, refusing a pl
     $page->set('defaultPlan', 'weekly')->call('saveDefaultPlan')->assertHasErrors('defaultPlan');
     expect(app(Settings::class)->fresh('fees.default_plan')->string('fees.default_plan'))->toBe('monthly');
 
-    $page->set('defaultPlan', 'quarterly')->call('saveDefaultPlan')->assertHasNoErrors()->assertSee(__('fees.start.default_plan_saved'));
+    $page->set('defaultPlan', 'quarterly')->call('saveDefaultPlan')->assertHasNoErrors();
+    $page->assertSee(__('fees.start.default_plan_saved'));
     expect(app(Settings::class)->fresh('fees.default_plan')->string('fees.default_plan'))->toBe('quarterly');
 });
