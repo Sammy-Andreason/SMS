@@ -7,6 +7,7 @@ use App\Modules\Fees\Actions\GenerateDues;
 use App\Modules\Fees\Actions\Input\RecordDepositInput;
 use App\Modules\Fees\Actions\RecordDeposit;
 use App\Modules\Fees\Actions\RequestDepositRelease;
+use App\Modules\Fees\Actions\VoidDeposit;
 use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeeDepositRelease;
@@ -135,6 +136,35 @@ it('serialises an approval and a void of the deposit it draws on: one wins, and 
     }
 });
 
+it('makes VoidDeposit wait for a release asked at the same moment, then refuse the void the release leaves no room for (final review A, m17)', function (): void {
+    FeeRace::run(function (FeeRace $r): void {
+        $pema = $r->enrolment('Pema');
+        $first = drrDeposit($pema, 12_500, 'BT-7001');
+        drrDeposit($pema, 5_000, 'BT-7002');
+        // The other clerk asks for Nu. 10,000 back, as RequestDepositRelease does: Pema's fee enrolments first.
+        $holder = RaceHolder::start('fees_release_against_void_holder', <<<'PHP'
+            $pdo->prepare('select id from students where id = ? for key share')->execute([$c['student']]);
+            $pdo->prepare('select id from fee_enrolments where id = ? for update')->execute([$c['fee_enrolment']]);
+            $pdo->prepare("insert into fee_deposit_releases (id, school_id, student_id, refund_amount, damages_amount, fees_amount, reason, status, requested_on, submitted_by_user_id, submitted_at, created_at, updated_at) values (gen_random_uuid(), ?, ?, 1000000, 0, 0, 'The student has left', 'requested', '2026-11-15', ?, now(), now(), now())")
+                ->execute([$c['school'], $c['student'], $c['user']]);
+            echo 'asked';
+            PHP, ['school' => $r->school->id, 'student' => $pema->student_id, 'fee_enrolment' => FeeEnrolment::query()->sole()->id, 'user' => $r->user->id]);
+
+        // The void of the Nu. 12,500 deposit, through the Action: it waits at her fee enrolments, then sees the release
+        // and only Nu. 7,500 free, so it refuses rather than leave the release drawing on money no longer held.
+        $started = microtime(true);
+        $refused = refusedWith(fn () => app(VoidDeposit::class)->handle($first, 'Entered twice'));
+        $waited = microtime(true) - $started;
+
+        expect($holder->output())->toBe('asked')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and($refused)->toBe('deposit|fees.deposit.void.released')
+            ->and($first->refresh()->voided_at)->toBeNull()
+            ->and(DepositsHeld::available($pema->student_id)->format())->toBe('Nu. 7,500.00')
+            ->and(app(PartyBalances::class)->balance(DepositReceived::HELD, PartyKind::Student, $pema->student_id)->format())->toBe('Nu. 17,500.00');
+    });
+});
+
 it('lets an approval with a fees part and a new deposit of another student run at the same moment without a deadlock', function (): void {
     $principal = null;
     try {
@@ -145,7 +175,8 @@ it('lets an approval with a fees part and a new deposit of another student run a
             $release = app(RequestDepositRelease::class)->handle($pema->student_id, Money::zero(), Money::zero(), Money::ngultrum(2_000), 'Fees owed');
             $principal = drrPrincipal();
             // Karma's deposit recorded at the same moment, as RecordDeposit numbers it: the month, then the deposit
-            // counter, then the journal counter, each held until it commits.
+            // counter, then the journal counter, each held until it commits. It pauses a second between the two
+            // counters (m17), so an approval that took the journal counter first would deadlock with it here.
             $karma = $r->enrolment('Karma');
             $holder = RaceHolder::start('fees_deposit_against_release_holder', <<<'PHP'
                 $pdo->prepare('select id from students where id = ? for key share')->execute([$c['student']]);
@@ -153,6 +184,8 @@ it('lets an approval with a fees part and a new deposit of another student run a
                 $next = $c['next'];
                 $deposit = $pdo->prepare($next);
                 $deposit->execute([$c['id1'], $c['school'], 'deposit', '2026']);
+                $pdo->prepare("select set_config('application_name', ?, false)")->execute([$c['name']]);
+                $pdo->query('select pg_sleep(1)');
                 $journal = $pdo->prepare($next);
                 $journal->execute([$c['id2'], $c['school'], 'journal', '2026']);
                 echo 'numbered '.$deposit->fetchColumn().' '.$journal->fetchColumn();

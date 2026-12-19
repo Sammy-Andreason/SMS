@@ -8,6 +8,7 @@ use App\Modules\Fees\Actions\ReissueCancelledMonths;
 use App\Modules\Fees\Actions\RejectAdjustmentRequest;
 use App\Modules\Fees\Actions\SettleAwayMonths;
 use App\Modules\Fees\Actions\SettleLeaver;
+use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\FeePlan;
@@ -559,4 +560,37 @@ it('holds the close for a returner\'s months away by the month rule under the ha
         ->and(lrtAwayCheckPasses('2026-04-01'))->toBeFalse()
         ->and(app(SettleAwayMonths::class)->handle($fe, 'Away May to September'))->toBe(1)
         ->and(lrtAway($fe))->toBe([]);
+});
+
+it('settles nothing for a gap whose return still waits for its re-issue under the half-year rule, and holds the close until the re-issue (final review C, m58)', function (): void {
+    $fixture = lrtSchool();
+    lrtRule(LeaverChargedThrough::HalfYear);
+    $pema = lrtAnnual($fixture['section'], 'Pema');
+    // Nu. 1,00,000 paid: March to October. Left on 14 April: the half-year rule keeps March to August, September and
+    // October are paid and left alone, so the settlement cancels November to February only.
+    $payment = FeePayments::record([[$pema->student_id, 100_000]]);
+    $fe = lrtLeave($pema, '2026-04-14');
+    expect(lrtSettle($fixture, $fe))->toBe(1)
+        ->and(lrtCancelled($pema))->toBe([['Nu. 50,000.00', '2026-11-01', null, '2026-04-14']]);
+    lrtBack($pema, '2026-11-02');
+
+    // The payment voided after the return (a bounced transfer): September and October are owed again and away, while
+    // November's mark still waits for the re-issue. Settle does nothing for that gap and April's close is held.
+    app(VoidPayment::class)->handle($payment, 'The transfer was reversed');
+    expect(lrtAway($fe))->toBe([['2026-04-14', '2026-09-01', '2026-11-01']])
+        ->and(NeedsAttention::away()[$fe->id][0]['reissue_first'])->toBeTrue()
+        ->and(lrtAwayCheckPasses('2026-04-01'))->toBeFalse()
+        ->and(app(SettleAwayMonths::class)->handle($fe, 'Away September and October'))->toBe(0)
+        ->and(FeeAdjustmentRequest::query()->where('status', AdjustmentRequestStatus::Submitted)->exists())->toBeFalse()
+        ->and(lrtCancelled($pema))->toBe([['Nu. 50,000.00', '2026-11-01', null, '2026-04-14']]);
+
+    // Re-issued: November on is owed again. The settlement's marks began in November, the month she came back, so the
+    // re-issue has no month away to cancel again: September and October, kept because they were paid, stay owed now
+    // the payment is void (ruling M1, owner decision D1: the Away list offers none of it; accounts may cancel by
+    // hand). The re-issue dealt with the charge for this return, so nothing is listed or held.
+    app(ReissueCancelledMonths::class)->handle($fe, CarbonImmutable::parse('2026-11-01'), 'Back from 2 November');
+    expect(lrtCancelled($pema))->toBe([])
+        ->and(lrtOwed($pema))->toBe('Nu. 150,000.00')
+        ->and(lrtAway($fe))->toBe([])
+        ->and(lrtAwayCheckPasses('2026-04-01'))->toBeTrue();
 });

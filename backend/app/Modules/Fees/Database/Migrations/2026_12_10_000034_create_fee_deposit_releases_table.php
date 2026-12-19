@@ -21,10 +21,15 @@ return new class extends Migration
      * reference, its `RF-` number) and only a release with a refund part is; a void (with its reason, by whom, when)
      * ends it.
      *
-     * What the decision covers (the student and the three parts) never changes once decided (approvable). From
-     * approval on nothing changes but the marking paid (once) and the void (the freeze trigger), so `entry_date` and
-     * `fee_payment_id` are frozen for a release that ends at approved too. The trigger `fee_deposits_held`
-     * (DepositTriggers) keeps every part of the releases that hold within the student's deposits not voided.
+     * What the decision covers (the student and the three parts) never changes once decided (approvable). From the
+     * decision on (approved, paid, rejected or void) nothing changes but the status and the paid and void columns, each
+     * set once (the freeze trigger), so `entry_date`, `reason` and `fee_payment_id` are frozen for a release that ends
+     * at approved or rejected too (B2.4b review F4). Its moves are approved to paid, approved to void and paid to void
+     * (B2.5, R37: a paid release may be voided, as a fee payment is); the way back is shut by the CHECKs: `paid_as_marked`
+     * and `void_complete`. A release voided before it was paid is never marked paid afterwards (B2.5 review F2a,
+     * DepositTriggers::createPaidAfterVoidCheck()). The trigger `fee_deposits_held` (DepositTriggers) keeps every part
+     * of the releases that hold within the student's deposits not voided. Follow-ups 000035 to 000037 were folded in
+     * here before the branch reached main (not-done list, item D).
      */
     public function up(): void
     {
@@ -70,16 +75,17 @@ return new class extends Migration
             $table->freezeRows(
                 settableOnce: ['voided_at', 'voided_by_user_id', 'void_reason', 'paid_on', 'paid_at', 'method', 'paid_from_account_id', 'reference', 'refund_no'],
                 changeable: ['status'],
-                when: "old.status in ('approved', 'paid')",
-                exitTo: ['status' => ['paid', 'void']],
+                when: "old.status in ('approved', 'paid', 'rejected', 'void')",
             );
         });
 
         DepositTriggers::createHeldCheck();
+        DepositTriggers::createPaidAfterVoidCheck();
     }
 
     public function down(): void
     {
+        DepositTriggers::dropPaidAfterVoidCheck();
         DepositTriggers::dropHeldCheck();
         Schema::dropIfExists('fee_deposit_releases');
     }
