@@ -195,3 +195,17 @@ it('adds a concession type on its screen', function (): void {
 
     expect(FeeConcessionType::query()->where('name', 'Merit')->exists())->toBeTrue();
 });
+
+it('sets the default plan on the start page once fees are started, refusing a plan that is none (pilot browser test, minor 21)', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    Livewire::test(StartFees::class)->assertDontSee(__('fees.start.default_plan'));
+    Livewire::test(StartFees::class)->set('startMonth', '2026-12-01')->call('save')->assertHasNoErrors();
+
+    $page = Livewire::test(StartFees::class)->assertSee(__('fees.start.default_plan'))->assertSet('defaultPlan', 'monthly');
+    $page->set('defaultPlan', 'weekly')->call('saveDefaultPlan')->assertHasErrors('defaultPlan');
+    expect(app(Settings::class)->fresh('fees.default_plan')->string('fees.default_plan'))->toBe('monthly');
+
+    $page->set('defaultPlan', 'quarterly')->call('saveDefaultPlan')->assertHasNoErrors()->assertSee(__('fees.start.default_plan_saved'));
+    expect(app(Settings::class)->fresh('fees.default_plan')->string('fees.default_plan'))->toBe('quarterly');
+});

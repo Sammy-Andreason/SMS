@@ -34,8 +34,8 @@ use Livewire\Component;
  * Row actions, each under the permission its Action checks, and shown only where the Action would let the user through:
  * - Mark paid (fees.deposit.record) on an approved release with a refund part: this screen's dialog for the method, the
  *   account the method takes, the reference and the day (MarkDepositReleasePaid), as on the fee refunds tab;
- * - Void (fees.deposit.record) where VoidDepositRelease::allows() says so: a waiting release, or one decided or paid
- *   today;
+ * - Withdraw (fees.deposit.record) on a waiting release (pilot browser test, minor 15), and Void (fees.deposit.record)
+ *   on one decided or paid today, where VoidDepositRelease::allows() says so: both VoidDepositRelease;
  * - Void (fees.deposit.approve) on a decided or paid release, where VoidDepositRelease::allows() says so, for one who
  *   holds no fees.deposit.record (else the first Void is theirs): the principal's, after the day.
  * Each Void asks for a reason in the kit's dialog. The Actions check everything again.
@@ -95,8 +95,14 @@ class DepositReleases extends Component
             RowAction::make('mark_release_paid', 'fees.refunds.mark_paid')->permission(FeesPermission::DEPOSIT_RECORD)
                 ->visible(fn (FeeDepositRelease $row): bool => $row->status === DepositReleaseStatus::Approved && $row->refund_amount->isPositive())
                 ->handle(fn (FeeDepositRelease $row) => $this->ask('pay', $row->id)),
+            // A release still waiting is withdrawn, not voided (pilot browser test, minor 15): nothing has posted yet.
+            // The same Action (VoidDepositRelease) as Void.
+            RowAction::make('withdraw_release', 'fees.refunds.withdraw')->permission(FeesPermission::DEPOSIT_RECORD)
+                ->confirm('fees.refunds.deposit.withdraw_confirm', reason: true)->tone('danger')->warning(fn (FeeDepositRelease $row): string => (string) __('fees.refunds.deposit.withdraw_warning'))
+                ->visible(fn (FeeDepositRelease $row): bool => $row->status === DepositReleaseStatus::Requested)->offeredWhen($allows)
+                ->handle($void)->done('fees.refunds.deposit.withdrawn'),
             $voidAction('void_release', FeesPermission::DEPOSIT_RECORD)
-                ->visible(fn (FeeDepositRelease $row): bool => in_array($row->status, DepositReleaseStatus::holding(), true))->offeredWhen($allows),
+                ->visible(fn (FeeDepositRelease $row): bool => in_array($row->status, DepositReleaseStatus::posted(), true))->offeredWhen($allows),
             $voidAction('void_paid_release', FeesPermission::DEPOSIT_APPROVE)
                 ->visible(fn (FeeDepositRelease $row): bool => in_array($row->status, DepositReleaseStatus::posted(), true))
                 ->offeredWhen(fn (FeeDepositRelease $row): bool => ! $this->may(FeesPermission::DEPOSIT_RECORD) && $allows($row)),

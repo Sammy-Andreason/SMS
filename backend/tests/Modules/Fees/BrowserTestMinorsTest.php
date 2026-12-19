@@ -2,16 +2,19 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Actions\RequestWriteOff;
 use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\Livewire\Approvals\DepositReleases as DepositApprovals;
 use App\Modules\Fees\Livewire\Payments\Record;
 use App\Modules\Fees\Livewire\Refunds\DepositReleases;
 use App\Modules\Fees\Livewire\StudentFees;
+use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\Reports\FeeReports;
 use App\Modules\Fees\Reports\SecurityDepositsHeld;
 use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\Student;
+use App\Platform\Money\Money;
 use App\Platform\Reporting\ReportRegistry;
 use App\Platform\Settings\Actions\SaveSetting;
 use Illuminate\Support\Carbon;
@@ -89,4 +92,32 @@ it('says "Release voided." once a deposit release is voided on the deposit relea
     Livewire::test(DepositReleases::class)->call('runRowAction', 'void_release', $release->id, 'Asked by mistake')
         ->assertSee(__('fees.refunds.deposit.voided'))->assertSee('Release voided.')->assertHasNoErrors();
     expect($release->fresh()?->status)->toBe(DepositReleaseStatus::Void);
+});
+
+it('offers a waiting release "Withdraw", and an approved one "Void" (pilot browser test, minor 15)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'student' => $studentId] = DepositReleaseFixtures::school();
+    $waiting = DepositReleaseFixtures::ask($studentId, 4_000, 0, 0);
+
+    Livewire::test(DepositReleases::class)->assertSeeHtml("askRowAction('withdraw_release', '{$waiting->id}')")->assertDontSeeHtml("askRowAction('void_release', '{$waiting->id}')")
+        ->assertSee(__('fees.refunds.withdraw'))->assertSee('Withdraw');
+    Livewire::test(DepositReleases::class)->call('runRowAction', 'withdraw_release', $waiting->id, 'Asked by mistake')
+        ->assertSee(__('fees.refunds.deposit.withdrawn'))->assertSee('Request withdrawn.');
+    expect($waiting->fresh()?->status)->toBe(DepositReleaseStatus::Void);
+
+    $approved = DepositReleaseFixtures::approved($school, $studentId, $principal, $accountant, 4_000, 0, 0);
+    Livewire::test(DepositReleases::class)->assertSeeHtml("askRowAction('void_release', '{$approved->id}')")->assertDontSeeHtml("askRowAction('withdraw_release', '{$approved->id}')");
+    // Withdraw is for a waiting release only.
+    Livewire::test(DepositReleases::class)->call('runRowAction', 'withdraw_release', $approved->id, 'Not this one')->assertForbidden();
+    expect($approved->fresh()?->status)->toBe(DepositReleaseStatus::Approved);
+});
+
+it('says on the payment form which charge has a write-off waiting for the principal (pilot browser test, minor 18)', function (): void {
+    ['student' => $studentId] = DepositReleaseFixtures::school();
+    $charge = FeeCharge::query()->where('student_id', $studentId)->orderBy('due_on')->orderBy('id')->firstOrFail();
+    $note = __('fees.payments.record.write_off_waiting', ['amount' => 'Nu. 5,000.00']);
+
+    Livewire::withQueryParams(['student' => $studentId])->test(Record::class)->assertDontSee($note);
+    app(RequestWriteOff::class)->handle($charge, Money::ngultrum(5_000), 'The family cannot pay');
+    Livewire::withQueryParams(['student' => $studentId])->test(Record::class)
+        ->assertSee($note)->assertSee('Write-off of Nu. 5,000.00 waiting for the principal');
 });

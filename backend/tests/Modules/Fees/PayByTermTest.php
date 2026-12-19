@@ -504,3 +504,10 @@ it('reads the charges with an offer in the order of their ids, however the table
 
     expect(array_keys(Outstanding::planDiscountFacts(array_reverse($ids))))->toBe($ids);
 });
+
+it('says on the schedule screen what 0 days to pay within means: only on the day the charge is issued (pilot browser test, minor 23)', function (): void {
+    FeeDues::school(publish: false);
+
+    Livewire::test(Schedule::class)->assertSee(__('fees.schedule.pay_by_hint'))
+        ->assertSee('0: only money received on the day the charge is issued earns it.');
+});

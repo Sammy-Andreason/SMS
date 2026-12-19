@@ -744,7 +744,7 @@ class StudentFees extends Component
      * Each row also has its status word (Calculation\ChargeStatus, with the school's grace days, D4), and each enrolment
      * what of its total is overdue.
      *
-     * @return array<string, array{rows: list<array{id: string, description: string, issued: string, due: string, amount: string, owed: string, offer: string|null, status: string, tone: string, owing: bool, cancellable: bool, months: array<string, string>, waiting: string|null}>, owed: Money, overdue: Money}>
+     * @return array<string, array{rows: list<array{id: string, description: string, issued: string, due: string, amount: string, takenOff: string|null, owed: string, offer: string|null, status: string, tone: string, owing: bool, cancellable: bool, months: array<string, string>, waiting: string|null}>, owed: Money, overdue: Money}>
      */
     private static function charges(Student $student, bool $actions): array
     {
@@ -755,6 +755,7 @@ class StudentFees extends Component
         $grace = app(Settings::class)->int('fees.grace_days');
         $taken = $actions ? Outstanding::takenOff($charges) : [];
         $offers = PlanDiscountOffers::live([$student->id], $today);
+        $takenOff = self::takenOffWords($charges->modelKeys());
         $waiting = $actions ? FeeAdjustmentRequest::query()->whereIn('fee_charge_id', $charges->modelKeys())->where('status', AdjustmentRequestStatus::Submitted)->pluck('kind', 'fee_charge_id') : collect();
         $byEnrolment = [];
         foreach ($charges as $charge) {
@@ -774,6 +775,7 @@ class StudentFees extends Component
                 'issued' => $charge->issued_on->translatedFormat(Column::DATE_FORMAT),
                 'due' => $charge->due_on->translatedFormat(Column::DATE_FORMAT),
                 'amount' => $charge->amount->format(),
+                'takenOff' => $takenOff[$charge->id] ?? null,
                 'owed' => $outstanding->format(),
                 'offer' => PlanDiscountOffers::textFor($offers, $charge->id),
             ];
@@ -782,6 +784,40 @@ class StudentFees extends Component
         }
 
         return $byEnrolment;
+    }
+
+    /**
+     * What is taken off each charge by the adjustments in force, by kind in AdjustmentKind's order, worded
+     * ("Concession: Nu. 7,500.00 · Discount for paying in time: Nu. 7,500.00"; pilot browser test, minor 13), so the
+     * tab says why a charge owes less than its amount. Charges with none are left out.
+     *
+     * @param  array<int, mixed>  $chargeIds
+     * @return array<string, string>
+     */
+    private static function takenOffWords(array $chargeIds): array
+    {
+        if ($chargeIds === []) {
+            return [];
+        }
+        $sums = [];
+        foreach (Outstanding::inForce()->whereIn('fee_charge_adjustments.fee_charge_id', $chargeIds)
+            ->selectRaw('fee_charge_adjustments.fee_charge_id, fee_charge_adjustments.kind, sum(fee_charge_adjustments.amount)::bigint as total')
+            ->groupBy('fee_charge_adjustments.fee_charge_id', 'fee_charge_adjustments.kind')->toBase()->get() as $row) {
+            /** @var object{fee_charge_id: string, kind: string, total: int|string} $row */
+            $sums[$row->fee_charge_id][$row->kind] = Money::chhetrum((int) $row->total);
+        }
+        $words = [];
+        foreach ($sums as $chargeId => $kinds) {
+            $parts = [];
+            foreach (AdjustmentKind::cases() as $kind) {
+                if (isset($kinds[$kind->value])) {
+                    $parts[] = (string) __('fees.student.taken_off', ['kind' => __('fees.statement.kind.'.$kind->value), 'amount' => $kinds[$kind->value]->format()]);
+                }
+            }
+            $words[$chargeId] = implode(' · ', $parts);
+        }
+
+        return $words;
     }
 
     /**

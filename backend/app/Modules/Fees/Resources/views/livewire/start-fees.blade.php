@@ -36,6 +36,15 @@
                     <dd class="m-0">{{ $started }}</dd>
                 </dl>
             </section>
+
+            {{-- The plan a student is billed on until one is set for them (pilot browser test, minor 21). --}}
+            <div class="ui-panel">
+                <h2 class="mt-0 mb-1 text-[18px]">{{ __('fees.start.default_plan') }}</h2>
+                <p class="mt-0 mb-4 text-muted">{{ __('fees.start.default_plan_intro') }}</p>
+                <x-ui::form submit="saveDefaultPlan" :submit-label="__('ui.form.save')">
+                    <x-ui::field.select name="defaultPlan" :label="__('fees.start.default_plan')" :options="$plans" :placeholder="false" required />
+                </x-ui::form>
+            </div>
         @endif
 
         @if (! $frozen)

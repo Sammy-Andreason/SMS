@@ -779,8 +779,11 @@ it('offers every year\'s sections but a closed year\'s on the add form, labelled
     $form->assertHasNoErrors();
     $form->call('back');
 
-    // Choosing the upcoming year's section moves today's date to the start of that year.
-    $form->set('section', $upcoming->id)->assertSet('joinedOn', '2027-01-01');
+    // Choosing the upcoming year's section moves the date to the start of that year, and says so (pilot browser test,
+    // minor 25: never silently); typing a date clears the note.
+    $form->set('section', $upcoming->id)->assertSet('joinedOn', '2027-01-01')
+        ->assertSee(__('people.students.joined_on_moved', ['date' => '1 Jan 2027']))->assertSee('The date joined was moved to 1 Jan 2027, inside the section\'s year.');
+    $form->set('joinedOn', '2027-01-04')->assertDontSee('The date joined was moved')->set('joinedOn', '2027-01-01');
     // A date outside the chosen section's year is refused under the date.
     $form->set('joinedOn', '2026-11-14')->call('next')->assertSet('step', 5);
     expect(livewireErrors($form)->first('joinedOn'))->toBe(__('people.enrolment.date_outside_year'));

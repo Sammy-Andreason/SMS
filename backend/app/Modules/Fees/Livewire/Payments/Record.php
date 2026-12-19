@@ -8,10 +8,13 @@ use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\Input\RecordPaymentInput;
 use App\Modules\Fees\Actions\RecordPayment;
 use App\Modules\Fees\Actions\RenderReceipt;
+use App\Modules\Fees\AdjustmentKind;
+use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\Calculation\Allocator;
 use App\Modules\Fees\Calculation\OpenCharge;
 use App\Modules\Fees\DuplicateWarningKind;
 use App\Modules\Fees\FeesPermission;
+use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Posting\PaymentRecorded;
@@ -784,7 +787,7 @@ class Record extends Component
      * Beside what is owed, while an offer is live on the day received, that it is the price with the plan discount, in
      * the deposit release form's words (PlanDiscountOffers::owedNowHint(); pilot browser test, Major 8).
      *
-     * @return list<array{id: string, name: string, admissionNo: string, owed: string, owedHint: string|null, held: string|null, charges: list<array{id: string, description: string, due: string, owed: string}>, advance: string|null}>
+     * @return list<array{id: string, name: string, admissionNo: string, owed: string, owedHint: string|null, held: string|null, charges: list<array{id: string, description: string, due: string, owed: string, writeOff: string|null}>, advance: string|null}>
      */
     private function studentRows(): array
     {
@@ -797,6 +800,7 @@ class Record extends Component
         $totals = Outstanding::totals($open, $day);
         $held = Outstanding::usableAdvance($ids);
         $offers = PlanDiscountOffers::byStudentOf($open, $day);
+        $writeOffs = $this->writeOffsWaiting($open);
         $students = [];
         foreach ([Student::query()->find($this->studentId), ...$this->siblings()] as $student) {
             if ($student !== null) {
@@ -824,12 +828,37 @@ class Record extends Component
                     'description' => $charge->description,
                     'due' => $charge->dueOn->translatedFormat(Column::DATE_FORMAT),
                     'owed' => $charge->openFor($day)->format(),
+                    'writeOff' => $writeOffs[$charge->chargeId] ?? null,
                 ], $charges),
                 'advance' => $this->advanceOf($id),
             ];
         }
 
         return $rows;
+    }
+
+    /**
+     * The write-offs waiting for the principal on the open charges, worded by charge id (pilot browser test, minor 18):
+     * the clerk sees one before taking money for the charge.
+     *
+     * @param  array<string, list<OpenCharge>>  $open
+     * @return array<string, string>
+     */
+    private function writeOffsWaiting(array $open): array
+    {
+        $ids = [];
+        foreach ($open as $charges) {
+            array_push($ids, ...array_map(fn (OpenCharge $charge): string => $charge->chargeId, $charges));
+        }
+        if ($ids === []) {
+            return [];
+        }
+        $waiting = [];
+        foreach (FeeAdjustmentRequest::query()->whereIn('fee_charge_id', $ids)->where('kind', AdjustmentKind::WriteOff)->where('status', AdjustmentRequestStatus::Submitted)->get() as $request) {
+            $waiting[$request->fee_charge_id] = (string) __('fees.payments.record.write_off_waiting', ['amount' => $request->amount->format()]);
+        }
+
+        return $waiting;
     }
 
     /** What of the student's part the allocation typed leaves to advance, or null when it cannot be read. */

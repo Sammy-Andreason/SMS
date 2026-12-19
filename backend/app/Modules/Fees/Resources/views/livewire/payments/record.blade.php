@@ -82,7 +82,7 @@
                     @else
                         <ul class="m-0 list-none p-0 text-[13px]">
                             @foreach ($row['charges'] as $charge)
-                                <li>{{ $charge['description'] }} · {{ __('fees.payments.record.due_on', ['date' => $charge['due']]) }} · {{ $charge['owed'] }}</li>
+                                <li>{{ $charge['description'] }} · {{ __('fees.payments.record.due_on', ['date' => $charge['due']]) }} · {{ $charge['owed'] }}@if ($charge['writeOff'] !== null) · <span class="text-warn">{{ $charge['writeOff'] }}</span>@endif</li>
                             @endforeach
                         </ul>
                     @endif

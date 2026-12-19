@@ -493,3 +493,15 @@ it('never leaves a charge that can never be paid after a void: the void gives th
         ->and(pdAdvance($pema))->toBe('Nu. 1,000.00');
     pdWithin();
 });
+
+it('says on the fees tab what was taken off a charge, a concession and the discount for paying in time (pilot browser test, minor 13)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'section' => $section] = pdSchool();
+    $charge = pdSibling($school, $accountant, $section, 'Karma', '0.05');
+    $student = Student::query()->findOrFail($charge->student_id);
+    Livewire::test(StudentFees::class, ['student' => $student])->assertSee('Concession: Nu. 7,500.00')->assertDontSee('Discount for paying in time: Nu. 7,500.00');
+
+    FeePayments::record([[$charge->student_id, 135_000]], on: '2026-03-20', ref: 'MB-SIB-2');
+    Livewire::test(StudentFees::class, ['student' => $student])
+        ->assertSee(__('fees.student.taken_off', ['kind' => __('fees.statement.kind.concession'), 'amount' => 'Nu. 7,500.00']))
+        ->assertSee('Concession: Nu. 7,500.00 · Discount for paying in time: Nu. 7,500.00');
+});

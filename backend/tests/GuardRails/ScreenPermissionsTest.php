@@ -306,6 +306,7 @@ it('refuses every row action of every kit table to a role that may only view the
             'Refunds.void' => 'fees.refund.request',
             'Refunds.void_paid_release' => 'fees.deposit.approve',
             'Refunds.void_release' => 'fees.deposit.record',
+            'Refunds.withdraw_release' => 'fees.deposit.record',
             'Sections.void' => 'school.class.manage',
             'Staff.archive' => 'people.staff.manage',
             'Staff.restore' => 'people.staff.manage',

@@ -230,7 +230,13 @@
                                     <td>{{ $charge['description'] }}</td>
                                     <td>{{ $charge['issued'] }}</td>
                                     <td>{{ $charge['due'] }}</td>
-                                    <td class="text-right tabular-nums">{{ $charge['amount'] }}</td>
+                                    <td class="text-right tabular-nums">
+                                        {{ $charge['amount'] }}
+                                        @if ($charge['takenOff'] !== null)
+                                            {{-- What concessions, discounts, cancellations and write-offs took off it (pilot browser test, minor 13). --}}
+                                            <span class="block text-muted text-[13px]">{{ $charge['takenOff'] }}</span>
+                                        @endif
+                                    </td>
                                     <td class="text-right tabular-nums">
                                         {{ $charge['owed'] }}
                                         @if ($charge['offer'] !== null)

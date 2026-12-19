@@ -278,3 +278,26 @@ it('issues each quarter on its own first day, due on the 10th, when the dues run
         ['2026-12-01..2027-02-28', '2026-12-01', '2026-12-10'],
     ]);
 });
+
+it('takes quarterly from January inside the December to February quarter: December stays monthly, January and February are one charge of two months (pilot browser test, minor 20)', function (): void {
+    Carbon::setTestNow('2026-12-18 10:00:00');
+    ['section' => $section] = quarterlySchool();
+    // Monthly, charged March to December by 18 December.
+    $sangay = FeeEnrolments::enrol($section, 'Sangay');
+    FeeDues::generate($sangay, '2026-12-18');
+
+    // Quarterly from January is accepted (January is not charged yet), and the run that day charges January and
+    // February at once, under the quarter's row: nothing is left unbilled, nothing is billed twice.
+    app(SetFeePlan::class)->handle($sangay, FeePlan::Quarterly, CarbonImmutable::parse('2027-01-01'));
+    FeeDues::generate($sangay, '2026-12-18');
+    $tuition = array_values(array_filter(FeeDues::rows($sangay), fn (array $row): bool => $row[0] === 'TUI'));
+    expect(array_map(fn (array $row): array => array_slice($row, 1, 3), array_slice($tuition, -2)))->toBe([
+        ['2026-12-01..2026-12-31', 1, 'Nu. 12,500.00'],
+        ['2027-01-01..2027-02-28', 2, 'Nu. 25,000.00'],
+    ])->and(count($tuition))->toBe(11);
+
+    // The January and February runs make nothing more.
+    FeeDues::generate($sangay, '2027-01-01');
+    FeeDues::generate($sangay, '2027-02-01');
+    expect(count(array_filter(FeeDues::rows($sangay), fn (array $row): bool => $row[0] === 'TUI')))->toBe(11);
+});
