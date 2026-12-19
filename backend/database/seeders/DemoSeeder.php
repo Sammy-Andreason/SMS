@@ -109,6 +109,8 @@ use LogicException;
  *    section A of each in the current academic year (March to mid-December), a school admin, three facilitators as
  *    the sections' class facilitators, and twenty students enrolled, each with a guardian (two pairs of siblings
  *    share one). One pilot student may sign in (login_enabled). One guardian's phone is on a child in both schools.
+ *    The pilot has a 21st student, who joined a fortnight before the seed day on the annual plan: his charges are
+ *    overdue while their plan discount can still be earned (JOINER).
  *  - Each school also has an accountant and a principal. The pilot also has a "Director" role of its own (approves bills
  *    above the principal's limit and sees the bills; pilot plan B1.3) and one invented director holding it.
  *  - Demo Pilot School only (the fees side, end to end; task 21 carry 1): Books set up
@@ -253,6 +255,18 @@ class DemoSeeder extends Seeder
     private const array LEFT_ON = [1, 13];
 
     private const array BACK_ON = [7, 4];
+
+    /**
+     * The pilot's 21st student (by index; not-done list, item A), who joins mid-year on the annual plan JOINER_DAYS_AGO
+     * days before the seed day (never after the year's last day, and only from the year's second month): his charges
+     * are issued the day he joins and due ten days later, so on the seed day they are overdue while the plan discount
+     * (30 days from issue) can still be earned. The demo's one charge both overdue and with a live offer.
+     */
+    private const int JOINER = 20;
+
+    private const int JOINER_DAYS_AGO = 15;
+
+    private const string JOINER_NAME = 'Dawa';
 
     /** The pilot's waiting payment proof: [student index, method, journal number as typed], Nu. 12,500 each (a month's tuition), paid today. */
     private const array CLAIMS = [[16, 'mbob', '7729 0415'], [17, 'mpay', '8831-0522']];
@@ -413,9 +427,43 @@ class DemoSeeder extends Seeder
         }
         if ($pilot) {
             $this->leaverAndReturner($start, $sections);
+            $this->joiner($start, $sections, $domain);
         }
 
         return $year;
+    }
+
+    /**
+     * The day the pilot's mid-year joiner (JOINER) joins: JOINER_DAYS_AGO days before today, but never after the year's
+     * last day (15 December); null when that falls in the year's first month or before, when there is no mid-year yet.
+     */
+    private static function joinerOn(CarbonImmutable $start, CarbonImmutable $today): ?CarbonImmutable
+    {
+        $on = $today->subDays(self::JOINER_DAYS_AGO)->min($start->setDate($start->year, 12, 15));
+
+        return $on->lessThan($start->addMonth()) ? null : $on;
+    }
+
+    /**
+     * The pilot's mid-year joiner, as the school admin admits him on the day he joins (joinerOn()): a student with a
+     * guardian of his own, enrolled from that day. His plan is set with the annual payers'; his dues are made that day.
+     *
+     * @param  list<Section>  $sections  by class position
+     */
+    private function joiner(CarbonImmutable $start, array $sections, string $domain): void
+    {
+        $on = self::joinerOn($start, app(SchoolClock::class)->today());
+        if ($on === null) {
+            return;
+        }
+        $i = self::JOINER;
+        $student = app(SaveStudent::class)->handle([
+            'first_name' => self::JOINER_NAME, 'last_name' => self::FAMILY_NAMES[$i % count(self::FAMILY_NAMES)], 'admission_no' => sprintf('D1-%03d', $i + 1),
+            'gender' => 'male', 'date_of_birth' => $start->subYears(7)->toDateString(),
+        ]);
+        $guardian = app(SaveGuardian::class)->handle(['name' => 'Parent of '.self::JOINER_NAME, 'phone' => sprintf('+975%d%06d', 17, $i + 1), 'email' => sprintf('parent%d@%s', $i + 1, $domain), 'relation' => 'mother']);
+        app(LinkGuardian::class)->handle($guardian, $student, true, GuardianRole::Mother);
+        app(EnrolStudent::class)->handle($student, $sections[$i % count($sections)], $on);
     }
 
     /**
@@ -512,11 +560,13 @@ class DemoSeeder extends Seeder
         // Nu. 1,50,000 less 7,500 less the 7,500 to earn is Nu. 1,35,000.
         $enrolments = Enrolment::query()->select('enrolments.*')->join('students', 'students.id', '=', 'enrolments.student_id')->orderBy('students.admission_no')->get()->all();
         $ids = fn (array $indexes): array => array_map(fn (int $i): string => $enrolments[$i]->id, $indexes);
+        // The mid-year joiner (JOINER), where the seed day has one, pays annually too.
+        $annual = isset($enrolments[self::JOINER]) ? [...self::ANNUAL, self::JOINER] : self::ANNUAL;
         // The plans and concessions are set on the switch-over day, as the office would have: a plan saved makes the
         // dues as of the school's today, so the clock stands on 1 March meanwhile, and no charge is dated later than
         // its issue day (pilot browser test, Major 7).
-        $this->onDay($start, function () use ($ids, $start, $enrolments, $heads, $school, $principal, $accountant, $draft, $lines): void {
-            app(SetPlanForMany::class)->handle($ids(self::ANNUAL), FeePlan::Annual, $start);
+        $this->onDay($start, function () use ($ids, $annual, $start, $enrolments, $heads, $school, $principal, $accountant, $draft, $lines): void {
+            app(SetPlanForMany::class)->handle($ids($annual), FeePlan::Annual, $start);
             $sibling = app(ProposeConcession::class)->handle($enrolments[self::SIBLING_SECOND], FeeConcessionType::query()->where('name', 'Sibling')->firstOrFail(),
                 $heads['TUI'] ?? throw new LogicException('no tuition head'), ConcessionMethod::Percent, '0.05', null, $start, null, 'Second child in the school');
             $this->as($school, $principal, fn (): FeeConcession => app(ApproveConcession::class)->handle($sibling));
@@ -583,22 +633,33 @@ class DemoSeeder extends Seeder
 
     /**
      * Each charge issued on its own issue day, as the nightly job would have (pilot browser test, Major 7): the dues run
-     * for every enrolment on each issue day of the year's calendar up to today, the clock on that day, then today.
+     * for every enrolment on each issue day of the year's calendar up to today, the clock on that day, then today. An
+     * enrolment is run only from the day it starts (the joiner's, admitted mid-year, never on an earlier day); on a day
+     * an enrolment starts that is no issue day, only the enrolments starting then, as the office makes a joiner's dues
+     * the day it admits him.
      *
      * @param  array<int, Enrolment>  $enrolments  in admission order
      */
     private function duesOnTheirDays(AcademicYear $year, array $enrolments, CarbonImmutable $start, CarbonImmutable $today): void
     {
-        $days = FeePlanInstalment::query()->where('academic_year_id', $year->id)->where('issue_on', '>=', $start->toDateString())
+        $issueDays = FeePlanInstalment::query()->where('academic_year_id', $year->id)->where('issue_on', '>=', $start->toDateString())
             ->where('issue_on', '<=', $today->toDateString())->distinct()->orderBy('issue_on')->pluck('issue_on')
-            ->map(fn (mixed $day): string => CarbonImmutable::parse((string) $day)->toDateString())->push($today->toDateString())->unique()
-            ->map(fn (string $day): CarbonImmutable => CarbonImmutable::parse($day))->values()->all();
+            ->map(fn (mixed $day): string => CarbonImmutable::parse((string) $day)->toDateString())->push($today->toDateString())->unique()->values()->all();
+        $joinDays = array_values(array_filter(array_unique(array_map(fn (Enrolment $enrolment): string => $enrolment->joined_on->toDateString(), $enrolments)),
+            fn (string $day): bool => $day > $start->toDateString() && $day <= $today->toDateString() && ! in_array($day, $issueDays, true)));
+        $days = [...$issueDays, ...$joinDays];
+        sort($days);
         foreach ($days as $day) {
-            $this->onDay($day, function () use ($day, $enrolments): void {
+            $joinDay = in_array($day, $joinDays, true);
+            $this->onDay(CarbonImmutable::parse($day), function () use ($day, $joinDay, $enrolments): void {
                 // One run's reads (heads, prices, calendar, settings) for every enrolment, as the nightly job shares them.
                 $context = new DuesContext;
                 foreach ($enrolments as $enrolment) {
-                    app(GenerateDues::class)->handle($enrolment->id, $day, $context);
+                    $joined = $enrolment->joined_on->toDateString();
+                    if ($joined > $day || ($joinDay && $joined !== $day)) {
+                        continue;
+                    }
+                    app(GenerateDues::class)->handle($enrolment->id, CarbonImmutable::parse($day), $context);
                 }
             });
         }
