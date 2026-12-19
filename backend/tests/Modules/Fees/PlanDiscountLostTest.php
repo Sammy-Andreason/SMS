@@ -788,7 +788,7 @@ it('says beside "Owed now" on the release form and the principal\'s row that it 
     Carbon::setTestNow('2026-03-05 10:00:00');
     $student = Student::query()->findOrFail($pema->student_id);
     $hint = (string) __('fees.deposit.owed_now_offer', ['offer' => PlanDiscountOffers::text(Money::ngultrum(7_500), CarbonImmutable::parse('2026-03-31'))]);
-    expect($hint)->toBe('That is with the plan discount, if paid in time: Nu. 7,500.00 less if paid by 31 Mar 2026');
+    expect($hint)->toBe('With the plan discount: Nu. 7,500.00 less if paid by 31 Mar 2026');
 
     // The fees tab shows the full Nu. 1,50,000 with the offer beside it; the release form's figure is the net price, said so.
     Livewire::test(StudentFees::class, ['student' => $student])->call('openRelease')
@@ -799,8 +799,8 @@ it('says beside "Owed now" on the release form and the principal\'s row that it 
 
     // Once the last day has passed, owed now is the full price and nothing is said.
     Carbon::setTestNow('2026-04-02 10:00:00');
-    Livewire::test(DepositReleaseApprovals::class)->assertSee('Nu. 150,000.00')->assertDontSee('That is with the plan discount');
+    Livewire::test(DepositReleaseApprovals::class)->assertSee('Nu. 150,000.00')->assertDontSee('With the plan discount');
     ActsInSchool::signedIn($fixture['school'], $fixture['accountant']);
     Livewire::test(StudentFees::class, ['student' => $student])->call('openRelease')
-        ->assertSee(__('fees.student.release.owed', ['amount' => 'Nu. 150,000.00']))->assertDontSee('That is with the plan discount');
+        ->assertSee(__('fees.student.release.owed', ['amount' => 'Nu. 150,000.00']))->assertDontSee('With the plan discount');
 });

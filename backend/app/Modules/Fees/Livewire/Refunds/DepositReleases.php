@@ -89,7 +89,7 @@ class DepositReleases extends Component
         $void = fn (FeeDepositRelease $row, ?string $reason) => app(VoidDepositRelease::class)->handle($row, (string) $reason);
         $voidAction = fn (string $name, string $permission): RowAction => RowAction::make($name, 'fees.refunds.void')->permission($permission)
             ->confirm('fees.refunds.deposit.void_confirm', reason: true)->tone('danger')->warning(fn (FeeDepositRelease $row): string => (string) __('fees.refunds.deposit.void_warning'))
-            ->handle($void);
+            ->handle($void)->done('fees.refunds.deposit.voided');
 
         return [
             RowAction::make('mark_release_paid', 'fees.refunds.mark_paid')->permission(FeesPermission::DEPOSIT_RECORD)

@@ -152,7 +152,7 @@ final class PlanDiscountOffers
     }
 
     /**
-     * "That is with the plan discount, if paid in time: Nu. 7,500.00 less if paid by 31 Mar 2026", beside "Owed now" on
+     * "With the plan discount: Nu. 7,500.00 less if paid by 31 Mar 2026", beside "Owed now" on
      * the deposit release form and the principal's row while $studentId has a live offer (ledger m62): owed now is then
      * the net price (OpenCharge::openFor()), where the fees tab shows the full price with the offer beside it. Null
      * with no live offer.

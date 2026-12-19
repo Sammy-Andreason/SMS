@@ -374,3 +374,23 @@ it('names the tier that decides a bill on its page: sent to a director, and reje
     ActsInSchool::signedIn($school, $accountant);
     Livewire::test(BillShow::class, ['bill' => $standard->refresh()])->assertSee(__('payables.bill.state.rejected'));
 });
+
+it('tells the menu the new "Approvals (n)" once a director decides a bill, with no reload (browser re-check, minor 2)', function (): void {
+    [$school, $accountant, $druk] = hbBooks();
+    $first = hbSubmit($school, $accountant, $druk, 64_800, 'INV-1', 'Library books');
+    $second = hbSubmit($school, $accountant, $druk, 70_000, 'INV-2', 'Science kits');
+    $director = hbDirector($school);
+
+    // The page's menu entry listens for the new count.
+    http()->actingAs($director)->get(route('payables.approvals.high', ['school' => $school]))->assertOk()
+        ->assertSee('Approvals (2)')->assertSeeHtml('x-on:ui-approvals-count.window');
+
+    ActsInSchool::signedIn($school, $director);
+    $screen = Livewire::test(BillApprovalsScreen::class, ['tier' => 'high']);
+    $screen->call('runRowAction', 'reject_bill', $first->id, 'Not ordered by the school')->assertSee(__('ui.table.rejected'))
+        ->assertHasNoErrors();
+    $screen->assertDispatched('ui-approvals-count', label: 'Approvals (1)');
+    $screen->call('runRowAction', 'approve_bill', $second->id)->assertSee(__('ui.table.approved'))
+        ->assertHasNoErrors();
+    $screen->assertDispatched('ui-approvals-count', label: 'Approvals (0)');
+});

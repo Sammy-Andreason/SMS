@@ -2,8 +2,10 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\Livewire\Approvals\DepositReleases as DepositApprovals;
 use App\Modules\Fees\Livewire\Payments\Record;
+use App\Modules\Fees\Livewire\Refunds\DepositReleases;
 use App\Modules\Fees\Livewire\StudentFees;
 use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\Reports\FeeReports;
@@ -78,4 +80,13 @@ it('opens the payment form for the student whose fees tab Record payment was pre
     Livewire::withQueryParams(['student' => $studentId])->test(Record::class)->assertSet('studentId', $studentId);
     // An id that is no student chooses nobody.
     Livewire::withQueryParams(['student' => 'nobody'])->test(Record::class)->assertSet('studentId', null);
+});
+
+it('says "Release voided." once a deposit release is voided on the deposit releases tab, as Mark paid says what it did (browser re-check, minor 1)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'student' => $studentId] = DepositReleaseFixtures::school();
+    $release = DepositReleaseFixtures::approved($school, $studentId, $principal, $accountant);
+
+    Livewire::test(DepositReleases::class)->call('runRowAction', 'void_release', $release->id, 'Asked by mistake')
+        ->assertSee(__('fees.refunds.deposit.voided'))->assertSee('Release voided.')->assertHasNoErrors();
+    expect($release->fresh()?->status)->toBe(DepositReleaseStatus::Void);
 });

@@ -28,7 +28,12 @@
                     @foreach ($group['items'] as $item)
                         <a href="{{ $item['url'] }}" class="ui-nav-link" data-icon="{{ $item['icon'] }}" @if ($item['active']) aria-current="page" @endif>
                             <span class="size-1.5 flex-none rounded-full bg-current opacity-60" aria-hidden="true"></span>
-                            {{ $item['label'] }}
+                            {{-- "Approvals (n)" takes the count a table sends after a decision (ApprovalsCount). --}}
+                            @if ($item['counts'])
+                                <span x-data x-on:{{ \App\Platform\Ui\ApprovalsCount::EVENT }}.window="$el.textContent = $event.detail.label">{{ $item['label'] }}</span>
+                            @else
+                                {{ $item['label'] }}
+                            @endif
                         </a>
                     @endforeach
                 </div>

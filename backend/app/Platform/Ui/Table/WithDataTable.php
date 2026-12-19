@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Platform\Ui\Table;
 
 use App\Platform\Audit\AuditReason;
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Like;
 use App\Platform\Http\FieldError;
+use App\Platform\Ui\ApprovalsCount;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -496,6 +498,11 @@ trait WithDataTable
             $action->run($row, $reason);
             if ($action->doneKey() !== null) {
                 session()->now('status', (string) __($action->doneKey()));
+            }
+            // A decision lowers the menu's "Approvals (n)", which sits outside this component (browser re-check, minor 2).
+            $count = app(ApprovalsCount::class)->afresh(AccessContext::current());
+            if ($count !== null) {
+                $this->dispatch(ApprovalsCount::EVENT, label: $count);
             }
         } catch (FieldError $e) {
             // An Action's own refusal (a rule about this row), shown above the table.
