@@ -268,8 +268,11 @@ class DemoSeeder extends Seeder
 
     private const string JOINER_NAME = 'Dawa';
 
-    /** The pilot's waiting payment proof: [student index, method, journal number as typed], Nu. 12,500 each (a month's tuition), paid today. */
-    private const array CLAIMS = [[16, 'mbob', '7729 0415'], [17, 'mpay', '8831-0522']];
+    /**
+     * The pilot's waiting payment proof: [student index, method, journal number as typed], Nu. 12,500 each (a month's
+     * tuition), paid today. Each is for a monthly payer who owes more than that (pilot browser test, minor 26).
+     */
+    private const array CLAIMS = [[11, 'mbob', '7729 0415'], [17, 'mpay', '8831-0522']];
 
     /** @var list<string> invented names */
     private const array FIRST_NAMES = [

@@ -263,7 +263,10 @@ function demoMoneySide(School $pilot, School $second): void
             // by the child's guardian, with a screenshot. They post nothing until confirmed.
             ->and(FeePaymentClaim::query()->where('status', ClaimStatus::Waiting)->with('student')->orderBy('journal_key')->get()
                 ->map(fn (FeePaymentClaim $claim): array => [$claim->student->first_name, $claim->amount->format(), $claim->method->value, $claim->screenshot()->exists()])->all())
-            ->toBe([['Phuntsho', 'Nu. 12,500.00', 'mbob', true], ['Sonam', 'Nu. 12,500.00', 'mpay', true]])
+            ->toBe([['Tshering', 'Nu. 12,500.00', 'mbob', true], ['Sonam', 'Nu. 12,500.00', 'mpay', true]])
+            // Each proof is for a child who owes at least what it says was paid (pilot browser test, minor 26).
+            ->and(FeePaymentClaim::query()->where('status', ClaimStatus::Waiting)->get()
+                ->filter(fn (FeePaymentClaim $claim): bool => (Outstanding::perStudent()[$claim->student_id] ?? Money::zero())->compare($claim->amount) < 0)->count())->toBe(0)
             ->and(FeePaymentClaim::query()->whereNot('status', ClaimStatus::Waiting)->count())->toBe(0);
         demoTies();
     });
