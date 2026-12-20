@@ -16,6 +16,8 @@ use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\PeriodKind;
 use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\Queries\DepositsHeld;
+use App\Modules\Fees\Queries\FeeCollections;
+use App\Modules\Fees\Reports\FeeReports;
 use App\Modules\Ledger\Actions\PostOpeningJournal;
 use App\Modules\Ledger\Actions\SaveOpeningFigures;
 use App\Modules\Ledger\Calculation\OpeningCheck;
@@ -37,6 +39,7 @@ use App\Modules\School\Models\Section;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Money\Money;
+use App\Platform\Reporting\ReportRegistry;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -340,4 +343,15 @@ it('offers a security deposit in the Balance choice only while the school has th
         'arrears' => __('fees.opening.kind.arrears'),
         'credit' => __('fees.opening.kind.credit'),
     ]);
+});
+
+it('leaves an opening deposit out of the day sheet: it is no money received (accountant round 2 review, M6)', function (): void {
+    ['karma' => $karma] = odSchool();
+    $deposit = odDeposit($karma->student_id);
+    $day = $deposit->entry_date;
+
+    $names = array_column([...app(ReportRegistry::class)->get(FeeReports::DAILY_COLLECTION)->rows(['day' => $day->toDateString()])], 'name');
+    expect(FeeCollections::depositsOn($day)->all())->toBe([])
+        ->and($names)->not->toContain(__('fees.reports.daily_collection.deposits'))
+        ->and($names)->not->toContain($deposit->receipt_no);
 });

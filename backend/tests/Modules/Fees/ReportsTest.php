@@ -970,13 +970,17 @@ it('lists the security deposits received on the day sheet in a block of their ow
     $rows = rpRows(FeeReports::DAILY_COLLECTION, ['day' => '2026-11-12']);
     $names = array_column($rows, 'name');
     $heading = array_search(__('fees.reports.daily_collection.deposits'), $names, true);
+    $byMethod = fn (string $method): string => (string) __('fees.reports.daily_collection.deposits_by_method', ['method' => __('fees.payment.method.'.$method)]);
 
     // The fee collections are as they were: the deposits are in no method's figure and not in their total.
     expect(rpCell(rpRow($rows, __('fees.reports.total'))['amount']))->toBe('Nu. 137,000.00')
         ->and(rpCell(rpRow($rows, __('fees.payment.method.cash'))['amount']))->toBe('Nu. 5,000.00')
         // Then, last, their own block: the heading, each DEP receipt in the order recorded, and their total.
-        ->and($heading)->toBe(count($rows) - 4)
-        ->and(array_slice($names, (int) $heading + 1))->toBe([$kept->receipt_no, $voided->receipt_no, __('fees.reports.daily_collection.deposits_total')])
+        // Cash and bank are not mixed (accountant round 2 review, M6): a line for each way of paying, then the total.
+        ->and($heading)->toBe(count($rows) - 6)
+        ->and(array_slice($names, (int) $heading + 1))->toBe([$kept->receipt_no, $voided->receipt_no, $byMethod('bank_transfer'), $byMethod('cash'), __('fees.reports.daily_collection.deposits_total')])
+        ->and([rpCell(rpRow($rows, $byMethod('bank_transfer'))['amount']), rpCell(rpRow($rows, $byMethod('bank_transfer'))['voided'])])->toBe(['Nu. 12,500.00', 'Nu. 0.00'])
+        ->and([rpCell(rpRow($rows, $byMethod('cash'))['amount']), rpCell(rpRow($rows, $byMethod('cash'))['voided'])])->toBe(['Nu. 12,500.00', 'Nu. 12,500.00'])
         ->and(array_map(rpCell(...), array_intersect_key(rpRow($rows, $kept->receipt_no), array_flip(['student', 'method', 'account', 'amount', 'voided']))))
         ->toBe(['student' => 'Pema Dorji', 'method' => __('fees.payment.method.bank_transfer'), 'account' => $bank->code.' '.$bank->name, 'amount' => 'Nu. 12,500.00', 'voided' => ''])
         ->and(array_map(rpCell(...), array_intersect_key(rpRow($rows, $voided->receipt_no), array_flip(['student', 'method', 'account', 'amount', 'voided']))))

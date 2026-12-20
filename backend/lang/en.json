@@ -2610,6 +2610,7 @@
     "fees.reports.by.method": "By method",
     "fees.reports.daily_collection.title": "Daily collection",
     "fees.reports.daily_collection.deposits": "Security deposits received (not fees)",
+    "fees.reports.daily_collection.deposits_by_method": "Security deposits, :method",
     "fees.reports.daily_collection.deposits_total": "Total security deposits",
     "fees.reports.collections.title": "Collections by period",
     "fees.reports.outstanding_by_class.title": "Outstanding by class",

@@ -109,6 +109,16 @@ final class DailyCollection extends FeeReport
                 'voided' => $deposit->voided_at !== null ? $deposit->amount : null,
             ];
         }
+        // Cash and bank apart, as the fee collections above (accountant round 2 review, M6): a line for each way of
+        // paying, in the same order, then the total of them all.
+        $byMethod = $deposits->groupBy(fn (FeeDeposit $deposit): string => $deposit->method->value)->sortKeys();
+        foreach ($byMethod as $method => $paid) {
+            yield [
+                'name' => (string) __('fees.reports.daily_collection.deposits_by_method', ['method' => __('fees.payment.method.'.$method)]),
+                'amount' => Money::sum($paid->map(fn (FeeDeposit $deposit): Money => $deposit->amount)->all()),
+                'voided' => Money::sum($paid->map(fn (FeeDeposit $deposit): Money => $deposit->voided_at !== null ? $deposit->amount : Money::zero())->all()),
+            ];
+        }
         yield [
             'name' => (string) __('fees.reports.daily_collection.deposits_total'),
             'amount' => Money::sum($deposits->map(fn (FeeDeposit $deposit): Money => $deposit->amount)->all()),
