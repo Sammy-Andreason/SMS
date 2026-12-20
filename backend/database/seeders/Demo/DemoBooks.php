@@ -51,8 +51,9 @@ use LogicException;
  *  - The opening figures (every account the old books held, the fee control accounts at what Fees' opening entries
  *    posted, Accumulated surplus balancing) and the opening journal, so the opening check is settled.
  *  - Each month: an electricity and water bill and a stationery bill (below the Nu. 10,000 limit, approved at submit);
- *    a repairs bill every third month, a book order and the audit fee once (above it, approved by the principal; in
- *    the pilot, whose principal's limit is Nu. 50,000, the book order by its director); the
+ *    a repairs bill every third month, a book order and the audit fee once (above it, approved by the principal). In
+ *    the pilot no bill is approved at submit (its limit is nothing, the accountant's answer 16): the principal
+ *    approves every bill up to her limit of Nu. 50,000, and the book order, above it, its director. The
  *    month's bills paid on the 20th from Bank of Bhutan, the audit fee by cheque with tax deducted at source; two
  *    petty cash vouchers and the float topped up from the bank on the 25th; a transfer to the second bank every third
  *    month; the cash held at switch-over banked in the first month; bank charges and interest on the 28th; and once a
@@ -91,8 +92,9 @@ final class DemoBooks
             'budget' => ['4010' => 2_400_000, '4210' => 14_000, '5220' => 85_000, '5120' => 45_000, '5230' => 120_000, '5110' => 70_000, '5440' => 40_000, '5490' => 9_000, '5240' => 16_000, '5460' => 2_500],
             'accountant' => 'Pema Accounts',
             // The pilot school's accountant, 15 December 2026: the principal approves bills up to Nu. 50,000 and a
-            // director those above it (pilot plan B1.3); the approval limit stays the system's Nu. 10,000.
-            'principal_limit' => 50_000, 'transfer_note' => 'Transfer to the enrichment program account',
+            // director those above it (pilot plan B1.3). Her answer 16 of 21 December 2026: the principal approves the
+            // small bills too, so the limit under which the accountant's own submit approves a bill is nothing here.
+            'principal_limit' => 50_000, 'approval_limit' => 0, 'transfer_note' => 'Transfer to the enrichment program account',
         ],
         'second-demo-school' => [
             'code' => 'SD',
@@ -109,7 +111,7 @@ final class DemoBooks
             'unmatched' => [['1100', 0, 85, 'SMS alert charges'], ['1100', 1_900, 0, 'Cash deposit'], ['1110', 2_780, 0, 'Deposit, depositor not named']],
             'budget' => ['4210' => 10_000, '5220' => 65_000, '5120' => 35_000, '5230' => 90_000, '5110' => 45_000, '5440' => 32_000, '5490' => 7_500, '5240' => 13_000, '5460' => 2_000],
             'accountant' => 'Tashi Accounts',
-            'principal_limit' => null, 'transfer_note' => 'Transfer to the savings account',
+            'principal_limit' => null, 'approval_limit' => null, 'transfer_note' => 'Transfer to the savings account',
         ],
     ];
 
@@ -126,7 +128,7 @@ final class DemoBooks
     private const int FLOAT = 10_000;
 
     /**
-     * @var array{code: string, opening: array<string, int>, suppliers: array<string, array{string, string}>, utilities: array{int, int}, stationery: array{int, int}, repairs: int, books: int, audit: array{int, int}, tea: array{int, int}, cleaning: array{int, int}, transfer: int, charges: array{int, int}, interest: array{int, int}, unmatched: list<array{string, int, int, string}>, budget: array<string, int>, accountant: string, principal_limit: int|null, transfer_note: string}
+     * @var array{code: string, opening: array<string, int>, suppliers: array<string, array{string, string}>, utilities: array{int, int}, stationery: array{int, int}, repairs: int, books: int, audit: array{int, int}, tea: array{int, int}, cleaning: array{int, int}, transfer: int, charges: array{int, int}, interest: array{int, int}, unmatched: list<array{string, int, int, string}>, budget: array<string, int>, accountant: string, principal_limit: int|null, approval_limit: int|null, transfer_note: string}
      */
     private array $profile;
 
@@ -304,16 +306,19 @@ final class DemoBooks
     }
 
     /**
-     * The school's principal's limit for bills, when it sets one (pilot plan B1.3): set for the first time by the
-     * principal, which BillLimitsGuard allows once a live director may approve above it (DemoSeeder made them first).
+     * The school's limits for bills, when it sets its own: the principal's limit (pilot plan B1.3), set for the first
+     * time by the principal, which BillLimitsGuard allows once a live director may approve above it (DemoSeeder made
+     * them first); then the limit under which a bill is approved at submit.
      */
     private function principalLimit(): void
     {
-        $limit = $this->profile['principal_limit'];
-        if ($limit === null) {
-            return;
+        $limits = array_filter([
+            Bill::PRINCIPAL_LIMIT_SETTING => $this->profile['principal_limit'],
+            Bill::APPROVAL_LIMIT_SETTING => $this->profile['approval_limit'],
+        ], fn (?int $limit): bool => $limit !== null);
+        foreach ($limits as $key => $limit) {
+            $this->as($this->school, $this->principal, fn () => app(SaveSetting::class)->handle($key, Money::ngultrum($limit)->chhetrum));
         }
-        $this->as($this->school, $this->principal, fn () => app(SaveSetting::class)->handle(Bill::PRINCIPAL_LIMIT_SETTING, Money::ngultrum($limit)->chhetrum));
         $this->actAs($this->school, $this->accountant);
     }
 

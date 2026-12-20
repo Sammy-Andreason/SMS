@@ -524,14 +524,15 @@ function demoPilotRules(School $pilot, School $second): void
             // archived. The two income accounts stay: an account a fee head points at, archived or not, cannot be.
             ->and($heads())->toBe([])
             ->and($unused())->toBe(['4040', '4050'])
-            // Answer 12 and the pilot plan (spec 3.5, B1.3): bills up to the default Nu. 10,000 are approved at submit,
-            // the principal approves those up to Nu. 50,000 (the three repairs bills and the audit fee), and a director
-            // those above it (the Nu. 64,800 book order).
-            ->and($limit())->toBe('Nu. 10,000.00')
+            // Answer 12 and the pilot plan (spec 3.5, B1.3), and her answer 16 of 21 December 2026: no bill is approved
+            // at the accountant's own submit (the limit is nothing), the principal approves every bill up to
+            // Nu. 50,000, the small ones too, and a director those above it (the Nu. 64,800 book order).
+            ->and($limit())->toBe('Nu. 0.00')
             ->and($principalLimit())->toBe('Nu. 50,000.00')
-            ->and($decidedBy(DemoSeeder::userFor('principal@demo-pilot-school.example')))->toBe(['Nu. 28,500.00', 'Nu. 28,500.00', 'Nu. 36,000.00', 'Nu. 28,500.00'])
+            ->and(array_values(array_unique($decidedBy(DemoSeeder::userFor('principal@demo-pilot-school.example')))))->toContain('Nu. 6,200.00', 'Nu. 3,400.00', 'Nu. 28,500.00', 'Nu. 36,000.00')
             ->and($decidedBy(DemoSeeder::userFor(DemoSeeder::DIRECTOR_EMAIL)))->toBe(['Nu. 64,800.00'])
-            ->and(Bill::query()->whereColumn('decided_by_user_id', '<>', 'submitted_by_user_id')->count())->toBe(5)
+            ->and(Bill::query()->whereColumn('decided_by_user_id', '<>', 'submitted_by_user_id')->count())->toBe(Bill::query()->count())
+            ->and(Bill::query()->count())->toBeGreaterThan(20)
             // A Director role of the school's own (spec 3.3, R50): it may approve above the principal's limit and see
             // the bills, not approve the principal's tier; its approvals inbox is derived. One invented director with
             // an email holds it.
