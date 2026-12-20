@@ -84,6 +84,14 @@ class Edit extends Component
      */
     public string $joinedOn = '';
 
+    /**
+     * The joining day as stored when the form last read it: the Office tab changes the day only when what is typed
+     * differs from this, so a save of another field never writes a day back over a correction made meanwhile
+     * (full test fix review M2).
+     */
+    #[Locked]
+    public string $joinedOnStored = '';
+
     /** Whether the student had an enrolment in the current year when the form opened ($joinedOn is its day). */
     #[Locked]
     public bool $joinedOnEditable = false;
@@ -100,7 +108,7 @@ class Edit extends Component
         $this->fillRecord($student);
         $current = $student->currentEnrolment;
         $this->joinedOnEditable = $current !== null;
-        $this->joinedOn = $current?->joined_on->toDateString() ?? '';
+        $this->joinedOn = $this->joinedOnStored = $current?->joined_on->toDateString() ?? '';
         $this->tab = in_array($this->tab, self::TABS, true) ? $this->tab : 'student';
 
         if ($this->tab === 'questionnaire') {
@@ -329,7 +337,10 @@ class Edit extends Component
      * (STUDENT_FIELDS' sections) are one SaveStudent call, whichever of them is open, so an edit on one is never
      * dropped by a save from another. The saved part is read back (as stored: a phone normalised, a text trimmed).
      */
-    /** The Office tab's joining day, when the student has an enrolment this year: ChangeJoiningDay, which writes only a changed day. */
+    /**
+     * The Office tab's joining day, when the student has an enrolment this year: ChangeJoiningDay, only when the day
+     * typed is not the one the form read ($joinedOnStored); then the form shows the day as stored now.
+     */
     private function saveJoiningDay(): void
     {
         $enrolment = $this->joinedOnEditable ? $this->record()->currentEnrolment : null;
@@ -337,10 +348,13 @@ class Edit extends Component
             return;
         }
 
-        NestedFieldError::within('enrolment', function () use ($enrolment): void {
-            $day = FieldInput::requiredDate($this->joinedOn, new FieldError('joined_on', 'people.admission.joined_on_invalid'), new FieldError('joined_on', 'people.admission.joined_on_required'));
-            app(ChangeJoiningDay::class)->handle($enrolment, CarbonImmutable::parse($day));
-        });
+        if ($this->joinedOn !== $this->joinedOnStored) {
+            NestedFieldError::within('enrolment', function () use ($enrolment): void {
+                $day = FieldInput::requiredDate($this->joinedOn, new FieldError('joined_on', 'people.admission.joined_on_invalid'), new FieldError('joined_on', 'people.admission.joined_on_required'));
+                app(ChangeJoiningDay::class)->handle($enrolment, CarbonImmutable::parse($day));
+            });
+        }
+        $this->joinedOn = $this->joinedOnStored = $enrolment->refresh()->joined_on->toDateString();
     }
 
     private function saveTab(): void
