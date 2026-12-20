@@ -27,7 +27,7 @@ use Livewire\Component;
  * `/students/{student}/leave`: marks an active student as left (SaveStudent with status left, owner decision O7): the
  * leaving day (the school's today by default) and, only when the student has an active enrolment in a year that has
  * not started (Enrolment::activeInUpcomingYear(), the set SaveStudent asks about), whether to close or void it (O13).
- * A confirm step names the student, their class this year and the day; a day that is not a date is refused under the
+ * A confirm step names the student, their class this year and the day, and warns when the day has not come yet; a day that is not a date is refused under the
  * field before it opens. SaveStudent's refusals then show under their fields, a refusal to void the coming-year
  * enrolment (VoidEnrolment, or the gate a module binds, Fees' while money hangs on it) under the choice. A student who
  * has already left gets a note and nothing to save: SaveStudent would write nothing for them.
@@ -101,6 +101,7 @@ class MarkLeft extends Component
             'upcoming' => $hasLeft ? [] : $this->upcomingYears(),
             'choices' => Options::fromEnum(UpcomingEnrolmentChoice::class, 'people.leave.choice.'),
             'confirm' => $this->asking === 'leave' ? $this->confirmMessage($name) : '',
+            'warning' => $this->asking === 'leave' ? $this->warning() : '',
             'backUrl' => $this->studentUrl(),
         ])->title(__('people.leave.title_for', ['name' => $name]));
     }
@@ -115,6 +116,19 @@ class MarkLeft extends Component
         return $class === null
             ? (string) __('people.leave.confirm_no_class', ['name' => $name, 'day' => $day])
             : (string) __('people.leave.confirm', ['name' => $name, 'class' => $class, 'day' => $day]);
+    }
+
+    /**
+     * The confirm step's warning. A leaving day after today is accepted (owner decision O15), so the step says what it
+     * does (full test walk 1 M1, walk 2 Major 4): the student is marked as left at once, the day cannot be changed, and
+     * fees run to it.
+     */
+    private function warning(): string
+    {
+        // Compared as calendar days: the school's today carries the school's time zone.
+        return FieldInput::isDate($this->leftOn) && $this->leftOn > app(SchoolClock::class)->today()->toDateString()
+            ? (string) __('people.leave.warning_future', ['day' => CarbonImmutable::parse($this->leftOn)->translatedFormat(Column::DATE_FORMAT)])
+            : (string) __('people.leave.warning');
     }
 
     /**

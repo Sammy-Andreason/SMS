@@ -21,7 +21,7 @@
     @endif
 
     @if ($asking === 'leave')
-        <x-ui::confirm-dialog :message="$confirm" :warning="__('people.leave.warning')" confirm="save" cancel="stopAsking"
+        <x-ui::confirm-dialog :message="$confirm" :warning="$warning" confirm="save" cancel="stopAsking"
             :danger="true" :confirm-label="__('people.leave.submit')" />
     @endif
 </div>

@@ -826,6 +826,7 @@
     "people.leave.confirm": "Mark :name as left from class :class on :day?",
     "people.leave.confirm_no_class": "Mark :name as left on :day?",
     "people.leave.warning": "The student's place in their class ends on that day. A school admin can re-admit them later.",
+    "people.leave.warning_future": ":day has not come yet. The student is marked as left now all the same, the leaving day cannot be changed afterwards, and fees are charged up to that day. If the student is still attending, cancel and come back on their last day.",
     "people.leave.saved": ":name was marked as left.",
     "people.leave.already_left": "This student has already left the school.",
     "people.enrol.title_for": "Enrol in a year: :name",

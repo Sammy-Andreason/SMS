@@ -120,6 +120,14 @@ it('marks a student as left from the record, closing the enrolment and placement
     // No coming-year enrolment: nothing to ask about it.
     expect($screen->viewData('upcoming'))->toBe([]);
 
+    // A day that has not come is accepted (owner decision O15), but the confirm step says what it does (full test walk 1
+    // M1, walk 2 Major 4); a day that has come gets the usual words, today included.
+    $future = __('people.leave.warning_future', ['day' => '1 Jun 2027']);
+    $screen->set('leftOn', '2027-06-01')->call('askLeave')->assertSet('asking', 'leave')->assertSee($future)->assertDontSee(__('people.leave.warning'));
+    $screen->call('stopAsking')->set('leftOn', '2026-11-14')->call('askLeave')->assertSee(__('people.leave.warning'))->assertDontSee(__('people.leave.warning_future', ['day' => '14 Nov 2026']));
+    $screen->call('stopAsking');
+    expect($future)->not->toBe('people.leave.warning_future')->and(Student::query()->findOrFail($pema->id)->status)->toBe(StudentStatus::Active);
+
     // A save the confirm dialog did not ask for does nothing.
     $screen->set('leftOn', '2026-10-31')->call('save')->assertNoRedirect();
     expect(Student::query()->findOrFail($pema->id)->status)->toBe(StudentStatus::Active);
