@@ -11,6 +11,7 @@ use App\Modules\Payables\BillApprovalTier;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillLine;
 use App\Modules\Payables\Queries\BillApprovals;
+use App\Modules\Payables\Support\BillPostingDay;
 use App\Modules\Payables\Support\SupplierAccounts;
 use App\Platform\Ui\Forms\OpensFiles;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -99,6 +100,8 @@ class Bills extends Component
             RowAction::make('approve_bill', 'payables.approvals.approve')->permission($this->permission())
                 ->visible(fn (Bill $row): bool => ! $row->is_opening)
                 ->confirm('payables.approvals.approve_confirm')
+                // The bill's month closed since: it is posted on today's date, said before the decision (walk 2, Major 5).
+                ->warning(fn (Bill $row): ?string => app(BillPostingDay::class)->notice($row->bill_date))
                 ->handle(fn (Bill $row) => app(ApproveBill::class)->handle($row))->done('ui.table.approved'),
             RowAction::make('reject_bill', 'payables.approvals.reject')->permission($this->permission())
                 ->visible(fn (Bill $row): bool => ! $row->is_opening)

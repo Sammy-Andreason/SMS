@@ -10,6 +10,9 @@
     <div class="flex flex-col gap-4">
         <x-ui::flash />
 
+        @if ($postingNotice !== null)
+            <p class="ui-note ui-note-warn m-0" role="status">{{ $postingNotice }}</p>
+        @endif
         @if ($status === \App\Modules\Payables\BillStatus::Draft)
             <p class="ui-note m-0" role="status">{{ __('payables.bill.state.draft') }}</p>
         @elseif ($status === \App\Modules\Payables\BillStatus::Submitted)
@@ -21,6 +24,9 @@
                     <a href="{{ $journalUrl }}" class="underline">{{ __('payables.bill.state.approved', ['journal' => $journal['journal_no']]) }}</a>
                 @else
                     {{ __('payables.bill.state.approved', ['journal' => $journal['journal_no'] ?? '']) }}
+                @endif
+                @if ($postedOnToday !== null)
+                    {{ $postedOnToday }}
                 @endif
             </p>
         @elseif ($status === \App\Modules\Payables\BillStatus::Rejected)

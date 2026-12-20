@@ -13,6 +13,7 @@ use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillLine;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Queries\BillReads;
+use App\Modules\Payables\Support\BillPostingDay;
 use App\Modules\Payables\Support\SupplierAccounts;
 use App\Platform\Files\FileStore;
 use App\Platform\Identity\Models\User;
@@ -71,7 +72,7 @@ class Show extends Component
 
         $submitted = $this->handleFieldErrors(fn (): Bill => app(SubmitBill::class)->handle($bill));
         if ($submitted !== null) {
-            $this->finishSave(__($submitted->status->submittedMessageKey($submitted->approval_tier)), 'payables.bills.show', ['bill' => $bill->id]);
+            $this->finishSave(BillPostingDay::posted($submitted, 'payables.bills.approved_on_today') ?? __($submitted->status->submittedMessageKey($submitted->approval_tier)), 'payables.bills.show', ['bill' => $bill->id]);
         }
     }
 
@@ -139,6 +140,9 @@ class Show extends Component
             'awaitsConfirmation' => $bill->awaitsConfirmation(),
             'confirmedBy' => $bill->confirmed_by_user_id === null ? null : ($people[$bill->confirmed_by_user_id] ?? null),
             'journal' => $journal,
+            // The day it is, or was, posted on when its bill date's month is closed (walk 2, Major 5).
+            'postingNotice' => in_array($bill->status, [BillStatus::Draft, BillStatus::Submitted], true) ? app(BillPostingDay::class)->notice($bill->bill_date) : null,
+            'postedOnToday' => $bill->status === BillStatus::Approved ? BillPostingDay::posted($bill, 'payables.bill.state.posted_on_today') : null,
             'journalUrl' => $journal !== null && app(RouteAccess::class)->mayOpen('ledger.journals.show') ? route('ledger.journals.show', ['school' => $school, 'journal' => $journal['id']]) : null,
             'editUrl' => $manages && $bill->status->isEditable() ? route('payables.bills.edit', ['school' => $school, 'bill' => $bill]) : null,
             'canCopy' => $manages && $bill->status === BillStatus::Rejected,

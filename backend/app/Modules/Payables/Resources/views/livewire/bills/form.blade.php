@@ -13,7 +13,12 @@
                 <a href="{{ $duplicateUrl }}" class="ui-hint underline">{{ __('payables.bill.duplicate_open') }}</a>
             @endif
         </div>
-        <x-ui::field.date name="billDate" :label="__('payables.bill.date')" required />
+        <div class="flex flex-col gap-1">
+            <x-ui::field.date name="billDate" :label="__('payables.bill.date')" required modifier=".live" />
+            @if ($postingNotice !== null)
+                <p class="ui-note ui-note-warn m-0" role="status">{{ $postingNotice }}</p>
+            @endif
+        </div>
         <x-ui::field.date name="dueOn" :label="__('payables.bill.due_on')" :hint="__('payables.bill.due_on_hint')" />
         <x-ui::field.text name="description" :label="__('payables.bill.description')" required full />
         <x-ui::field.upload wire:model="photo" :label="__('payables.bill.photo')" :hint="$hasPhoto ? __('payables.bill.photo_held') : __('payables.bill.photo_hint').' '.__('payables.bill.photo_needed_to_submit')" accept="image/*,application/pdf" full />
