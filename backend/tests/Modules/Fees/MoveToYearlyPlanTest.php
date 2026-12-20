@@ -29,7 +29,6 @@ use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Livewire\Livewire;
-use LogicException;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeConcessions;
 use Tests\Support\FeeDues;
