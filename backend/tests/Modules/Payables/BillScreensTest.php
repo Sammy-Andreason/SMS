@@ -283,6 +283,10 @@ it('says which day a bill dated in a closed month is posted on, before and after
     $form = $typed()->set('billDate', '2026-11-20')->assertSee($notice);
     $form->set('billDate', '2026-12-02')->assertDontSee($notice);
     $form->set('billDate', 'soon')->assertDontSee($notice);
+    // Today itself, late in the school's day (already the 16th in Thimphu), is in an open month: nothing to say.
+    Carbon::setTestNow('2026-12-15 19:30:00');
+    $typed()->set('billDate', '2026-12-16')->assertDontSee(__('payables.bill.closed_month_notice', ['month' => 'December 2026', 'date' => '16 Dec 2026']));
+    Carbon::setTestNow('2026-12-15 10:00:00');
 
     // Submitted at or below the limit: approved, and the message names the day it was posted on.
     $form->set('billDate', '2026-11-20')->call('submit')->assertHasNoErrors();

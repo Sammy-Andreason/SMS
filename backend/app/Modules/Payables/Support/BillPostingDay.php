@@ -34,7 +34,8 @@ final readonly class BillPostingDay
         }
         $day = CarbonImmutable::parse(is_string($billDate) ? $billDate : $billDate->toDateString());
         $today = $this->clock->today();
-        if ($day->greaterThan($today) || $this->periods->isOpen($day)) {
+        // Compared as calendar days: the school's today carries the school's time zone.
+        if ($day->toDateString() > $today->toDateString() || $this->periods->isOpen($day)) {
             return null;
         }
 
