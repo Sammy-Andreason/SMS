@@ -209,7 +209,7 @@ class DemoSeeder extends Seeder
     /** Students (by index) who share their guardian with the next index: two sibling pairs. */
     private const array SIBLING_FIRSTS = [0, 2];
 
-    /** The pilot's students (by index, in admission order) on each plan other than monthly, and given a concession or an opening balance. */
+    /** The pilot's students (by index, in admission order) on each plan other than the school's default (the four instalments), and given a concession or an opening balance. */
     private const array HALF_YEARLY = [4, 5, 6];
 
     private const array ANNUAL = [3, 7, 8, 19];
@@ -285,7 +285,7 @@ class DemoSeeder extends Seeder
 
     /**
      * The pilot's waiting payment proof: [student index, method, journal number as typed], Nu. 12,500 each (a month's
-     * tuition), paid today. Each is for a monthly payer who owes more than that (pilot browser test, minor 26).
+     * tuition), paid today. Each is for a student on the four instalments who owes more than that (pilot browser test, minor 26).
      */
     private const array CLAIMS = [[11, 'mbob', '7729 0415'], [10, 'mpay', '8831-0522']];
 
@@ -597,7 +597,8 @@ class DemoSeeder extends Seeder
                 $heads['TUI'] ?? throw new LogicException('no tuition head'), ConcessionMethod::Percent, '0.1', null, $start, null, 'Third child in the school');
             $this->as($school, $principal, fn (): FeeConcession => app(ApproveConcession::class)->handle($third));
             $this->actAs($school, $accountant);
-            // The annual plan 5% off when paid within 30 days of issue (spec R4), set on the draft before it is published (a
+            // The annual plan 5% off when paid in time (spec R4: 30 days on the term; the pilot's fixed last day, 31 March,
+            // set after the calendar, then decides each charge's own last day), set on the draft before it is published (a
             // published term is frozen); quarterly and half-yearly keep the draft's, no discount.
             app(PublishSchedule::class)->handle($draft, $start, $lines, [...$draft->rates(), FeePlan::Annual->value => '0.05'], [FeePlan::Annual->value => 30]);
 
