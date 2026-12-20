@@ -63,14 +63,20 @@ final readonly class DepositAccounts
     }
 
     /**
-     * The cash guard for money a fee Action pays out (a refund, a deposit refund; full test walk 2, Major 1): what can
-     * leave $accountId on $paidOn when it is cash on hand (or a petty cash float), read under its balance lock, which is
-     * taken here and held until the transaction ends; null for a bank account, which is never checked. Asked once the
-     * month is locked, so the day is the one the entry lands on.
+     * The cash guard for money a fee Action pays out (a refund, a deposit refund; full test walk 2, Major 1), its lock:
+     * the balance lock of $accountId when it is cash on hand (or a petty cash float), held until the transaction ends;
+     * whether it is one. Taken before the month is locked, as every writer of a guarded balance takes it (Payables'
+     * Concerns\LocksBills, step 5). A bank account takes no lock and is never checked.
      */
-    public function cashToGive(string $accountId, CarbonImmutable $paidOn): ?Money
+    public function lockCash(string $accountId): bool
     {
-        return $this->accounts->lockCash($accountId) ? $this->accounts->canLeave($accountId, $paidOn) : null;
+        return $this->accounts->lockCash($accountId);
+    }
+
+    /** What can leave $accountId on $paidOn (MoneyAccounts::canLeave()), read under lockCash() once the month is locked. */
+    public function cashToGive(string $accountId, CarbonImmutable $paidOn): Money
+    {
+        return $this->accounts->canLeave($accountId, $paidOn);
     }
 
     /** @return array<string, string> account id => name */

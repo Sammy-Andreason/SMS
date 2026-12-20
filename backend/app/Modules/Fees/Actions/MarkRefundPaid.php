@@ -110,11 +110,15 @@ final readonly class MarkRefundPaid
         }
         $this->accounts->assertTakes($accountId, $method->accountKind(),
             new FieldError('paid_from_account_id', 'fees.refund.account_invalid'), new FieldError('paid_from_account_id', 'fees.refund.account_kind'));
+        // The cash guard: a refund in cash may not take cash on hand below nothing on any day from $paidOn on. Its
+        // balance lock is taken before the month, the figure read after it.
+        $fromCash = $this->accounts->lockCash($accountId);
         $year = $this->lockMonth($paidOn);
-        // The cash guard: a refund in cash may not take cash on hand below nothing on any day from $paidOn on.
-        $available = $this->accounts->cashToGive($accountId, $paidOn);
-        if ($available !== null && $locked->amount->compare($available) > 0) {
-            throw new FieldError('paid_from_account_id', 'fees.refund.cash_overdrawn', ['available' => $available->format()]);
+        if ($fromCash) {
+            $available = $this->accounts->cashToGive($accountId, $paidOn);
+            if ($locked->amount->compare($available) > 0) {
+                throw new FieldError('paid_from_account_id', 'fees.refund.cash_overdrawn', ['available' => $available->format()]);
+            }
         }
         $voucherNo = $this->numbering->formatted(self::COUNTER, self::FORMAT, $year)->number;
 
