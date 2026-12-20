@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use App\Modules\Payables\Actions\SwitchPayablesOn;
+use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\Role;
+use App\Platform\Authorization\RoleRules;
 use App\Platform\Modules\ModuleList;
 use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SaveSetting;
@@ -232,4 +234,49 @@ it('links only module routes that take the school alone, so a link never needs a
 
     expect($links)->not->toBe([])
         ->and(array_filter($links, fn (?array $parameters): bool => $parameters !== ['school']))->toBe([]);
+});
+
+it('tells whoever is refused how a director comes to change the principal\'s limit, and lets that director raise and remove it (full test walk 2, Major 6)', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    app(SwitchPayablesOn::class)->handle();
+    ActsInSchool::none();
+    // The Director role as the design makes it (spec 3.3): it approves bills above the limit and sees the bills.
+    $director = ActsInSchool::userWithCustomRole($a, ['payables.bill.approve_high', 'payables.report.view']);
+    $stored = fn (): ?int => app(Settings::class)->fresh('payables.bill.principal_limit')->moneyOrNull('payables.bill.principal_limit')?->chhetrum;
+    $field = 'values.payables_bill_principal_limit';
+    $moneyTick = __('permission.settings.money.manage');
+
+    // The school admin sets it for the first time, and is then refused a raise and a removal: the message says who may,
+    // and names the tick their role needs, by the words the role editor shows.
+    ActsInSchool::setupAdmin($a);
+    Livewire::test(MoneySettings::class)->set($field, '50,000')->call('save')->assertHasNoErrors();
+    $refusal = __('payables.bill.principal_limit.raise_needs_high_approver');
+    expect($refusal)->toContain($moneyTick)->toContain(__('permission.payables.bill.approve_high'));
+    foreach ([Role::SchoolAdmin, Role::Principal] as $role) {
+        ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, $role));
+        foreach (['80,000', ''] as $lifted) {
+            Livewire::test(MoneySettings::class)->set($field, $lifted)->call('save')->assertHasErrors([$field => $refusal]);
+        }
+    }
+    expect($stored())->toBe(50_000_00);
+
+    // The director's role as first made does not open the page; the tick the message names is one the role editor
+    // offers a role of the school's own.
+    ActsInSchool::signedIn($a, $director);
+    Livewire::test(MoneySettings::class)->assertForbidden();
+    $role = inSchool($a, fn (): SchoolRole => SchoolRole::query()->where('name', 'Director')->sole());
+    expect(inSchool($a, fn (): array => app(RoleRules::class)->offeredKeys($role)))->toContain('settings.money.manage', 'payables.bill.approve_high');
+
+    // With that tick, the director raises the limit and removes it; the principal still cannot.
+    ActsInSchool::none();
+    $director = ActsInSchool::userWithCustomRole($a, ['settings.money.manage']);
+    ActsInSchool::signedIn($a, $director);
+    Livewire::test(MoneySettings::class)->set($field, '80,000')->call('save')->assertHasNoErrors();
+    expect($stored())->toBe(80_000_00);
+    ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, Role::Principal));
+    Livewire::test(MoneySettings::class)->set($field, '90,000')->call('save')->assertHasErrors([$field => $refusal]);
+    ActsInSchool::signedIn($a, $director);
+    Livewire::test(MoneySettings::class)->set($field, '')->call('save')->assertHasNoErrors();
+    expect($stored())->toBeNull();
 });
