@@ -79,6 +79,7 @@ use App\Platform\Reporting\ReportRegistry;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\Models\School;
+use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 use Database\Seeders\DemoSeeder;
 use Illuminate\Database\Eloquent\Model;
@@ -529,10 +530,17 @@ function demoPilotRules(School $pilot, School $second): void
             // Nu. 50,000, the small ones too, and a director those above it (the Nu. 64,800 book order).
             ->and($limit())->toBe('Nu. 0.00')
             ->and($principalLimit())->toBe('Nu. 50,000.00')
-            ->and(array_values(array_unique($decidedBy(DemoSeeder::userFor('principal@demo-pilot-school.example')))))->toContain('Nu. 6,200.00', 'Nu. 3,400.00', 'Nu. 28,500.00', 'Nu. 36,000.00')
+            // Every bill of his, in bill date order (accountant round 2 review, M12): the two small monthly bills from
+            // March to November, the three repairs bills, the audit fee, and the small one of the seed day.
+            ->and($decidedBy(DemoSeeder::userFor('principal@demo-pilot-school.example')))->toBe([
+                'Nu. 6,200.00', 'Nu. 3,400.00', 'Nu. 6,337.00', 'Nu. 3,490.00', 'Nu. 28,500.00', 'Nu. 6,474.00', 'Nu. 3,580.00', 'Nu. 6,611.00', 'Nu. 3,670.00',
+                'Nu. 6,748.00', 'Nu. 3,760.00', 'Nu. 28,500.00', 'Nu. 6,885.00', 'Nu. 3,850.00', 'Nu. 36,000.00', 'Nu. 7,022.00', 'Nu. 3,940.00', 'Nu. 7,159.00',
+                'Nu. 4,030.00', 'Nu. 28,500.00', 'Nu. 7,296.00', 'Nu. 4,120.00', 'Nu. 910.00',
+            ])
             ->and($decidedBy(DemoSeeder::userFor(DemoSeeder::DIRECTOR_EMAIL)))->toBe(['Nu. 64,800.00'])
-            ->and(Bill::query()->whereColumn('decided_by_user_id', '<>', 'submitted_by_user_id')->count())->toBe(Bill::query()->count())
-            ->and(Bill::query()->count())->toBeGreaterThan(20)
+            // All 24 bills were decided by someone other than their maker: the principal's 23 and the director's one.
+            ->and(Bill::query()->whereColumn('decided_by_user_id', '<>', 'submitted_by_user_id')->count())->toBe(24)
+            ->and(Bill::query()->count())->toBe(24)
             // A Director role of the school's own (spec 3.3, R50): it may approve above the principal's limit and see
             // the bills, not approve the principal's tier; its approvals inbox is derived. One invented director with
             // an email holds it.
@@ -715,6 +723,8 @@ it('leaves the pilot on the rule that a leaver pays up to the month they leave i
         $enrolmentOf = fn (string $first): Enrolment => Enrolment::query()->whereIn('student_id', Student::query()->where('first_name', $first)->select('id'))->sole();
         $months = fn (Enrolment $enrolment): array => FeeCharge::query()->where('enrolment_id', $enrolment->id)->where('fee_head_id', $tuition)->orderBy('covers_from')->get()
             ->map(fn (FeeCharge $charge): array => [(string) $charge->covers_from?->toDateString(), (string) $charge->covers_to?->toDateString(), $charge->amount->format()])->all();
+        $owed = fn (Enrolment $enrolment): array => FeeCharge::query()->where('enrolment_id', $enrolment->id)->where('fee_head_id', $tuition)->orderBy('covers_from')->get()
+            ->map(fn (FeeCharge $charge): string => Outstanding::ofCharge($charge)->format())->all();
         $leaver = $enrolmentOf('Wangchuk');
         $returner = $enrolmentOf('Lhamo');
 
@@ -724,6 +734,7 @@ it('leaves the pilot on the rule that a leaver pays up to the month they leave i
             ->and([$leaver->status, $leaver->left_on?->toDateString()])->toBe([EnrolmentStatus::Left, '2026-04-14'])
             ->and(LeaverCharges::chargedThrough($leaver)?->toDateString())->toBe('2026-04-14')
             ->and($months($leaver))->toBe([['2026-03-01', '2026-04-30', 'Nu. 25,000.00']])
+            ->and($owed($leaver))->toBe(['Nu. 0.00'])
             ->and(NeedsAttention::leavers())->toBe([]);
 
         // The returner left the same day and came back on 5 October, never settled: May to September, the months
@@ -735,6 +746,9 @@ it('leaves the pilot on the rule that a leaver pays up to the month they leave i
             ->map(fn (FeeChargeAdjustment $mark): array => [$mark->amount->format(), $mark->leaving_from?->toDateString(), $mark->leaving_to?->toDateString(), $mark->left_on?->toDateString()])->all();
         expect($returner->status)->toBe(EnrolmentStatus::Active)
             ->and(count($months($returner)))->toBe(4)
+            // What she still owes of each instalment (accountant round 2 review, M12): April of the first, nothing of
+            // the second (all months away), October and November of the third (September owes nothing), all the fourth.
+            ->and($owed($returner))->toBe(['Nu. 12,500.00', 'Nu. 0.00', 'Nu. 25,000.00', 'Nu. 37,500.00'])
             ->and($marks)->toBe([
                 ['Nu. 12,500.00', '2026-05-01', '2026-05-01', '2026-04-14'],
                 ['Nu. 37,500.00', '2026-06-01', '2026-08-01', '2026-04-14'],
@@ -757,16 +771,22 @@ it('leaves the pilot on the rule that a leaver pays up to the month they leave i
     });
 });
 
-it('seeds a tied pilot on another day of the year: in January, and on the first day of the year (review M4)', function (string $today): void {
+it('seeds a tied pilot on another day of the year: in January, and on the first day of the year (review M4)', function (string $today, array $offers): void {
     Carbon::setTestNow($today);
     [$pilot] = DemoSeed::run();
 
     expect(Artisan::call('ledger:verify', ['--school' => DemoSeeder::PILOT]))->toBe(0, Artisan::output());
-    inSchool($pilot, function (): void {
-        expect(FeeCharge::query()->where('source', 'schedule')->count())->toBeGreaterThan(0);
+    inSchool($pilot, function () use ($offers): void {
+        expect(FeeCharge::query()->where('source', 'schedule')->count())->toBeGreaterThan(0)
+            // The pay-in-time offer is live only up to the school's last day, 31 March (accountant round 2 review, M7):
+            // a demo seeded in March shows it on the yearly payer who has not paid yet; one seeded later shows none.
+            ->and(array_values(PlanDiscountOffers::byStudent(Student::query()->pluck('id')->all(), app(SchoolClock::class)->today())))->toBe($offers);
         demoTies();
     });
-})->with(['January' => '2027-01-15 10:00:00', 'the first of March' => '2027-03-01 10:00:00']);
+})->with([
+    'January' => ['2027-01-15 10:00:00', []],
+    'the first of March' => ['2027-03-01 10:00:00', ['Nu. 7,500.00 less if paid by 31 Mar 2027']],
+]);
 
 it('refuses a seed that stopped midway, and writes nothing more (review M4)', function (): void {
     // As if a run stopped after CreateSchool: one demo school and no payment.

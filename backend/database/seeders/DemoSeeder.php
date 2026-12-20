@@ -158,8 +158,11 @@ class DemoSeeder extends Seeder
     /** The pilot's director (pilot plan B1.3): approves the bills above the principal's limit. */
     public const string DIRECTOR_EMAIL = 'director@demo-pilot-school.example';
 
-    /** The guardian whose phone is on a child record in both schools (one login, two schools). */
-    public const string SHARED_PHONE = '+97577123456';
+    /**
+     * The guardian whose phone is on a child record in both schools (one login, two schools). An invented number:
+     * all noughts after the prefix the phone rule needs (accountant round 2 review).
+     */
+    public const string SHARED_PHONE = '+97577000000';
 
     /** That guardian's email, the same in both schools (every parent has an email). */
     public const string SHARED_EMAIL = 'shared.parent@demo-sms.example';
