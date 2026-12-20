@@ -22,6 +22,7 @@ use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeConcession;
 use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeeDepositRelease;
+use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
@@ -40,7 +41,9 @@ use App\Modules\Fees\Queries\PlanDiscountOffers;
 use App\Modules\Fees\RefundStatus;
 use App\Modules\Fees\Reports\FeeReports;
 use App\Modules\Fees\ScheduleStatus;
+use App\Modules\Fees\Support\DepositNumbers;
 use App\Modules\Fees\Support\DiscountRate;
+use App\Modules\Fees\Support\PlanDiscountLastDay;
 use App\Modules\Fees\Support\ReminderSettings;
 use App\Modules\Fees\Support\ReminderText;
 use App\Modules\Ledger\Contracts\PartyBalances;
@@ -238,8 +241,12 @@ function demoMoneySide(School $pilot, School $second): void
         };
         $students = Student::query()->count();
 
-        // The joiner's year from November: four months, Nu. 50,000 (not-done list, item A).
-        expect($prices)->toBe([[1, 'Nu. 12,500.00'], [3, 'Nu. 37,500.00'], [4, 'Nu. 50,000.00'], [6, 'Nu. 75,000.00'], [12, 'Nu. 150,000.00']])
+        // The leaver's March and April, Nu. 25,000; an instalment of three months; the joiner's year from November, four
+        // months, Nu. 50,000 (not-done list, item A); a half-year; a year. Nobody pays month by month.
+        expect($prices)->toBe([[2, 'Nu. 25,000.00'], [3, 'Nu. 37,500.00'], [4, 'Nu. 50,000.00'], [6, 'Nu. 75,000.00'], [12, 'Nu. 150,000.00']])
+            ->and(FeeHead::query()->where('code', 'TUI')->sole()->name)->toBe('School fee')
+            ->and(app(Settings::class)->string('fees.default_plan'))->toBe('quarterly')
+            ->and($plans['monthly'] ?? 0)->toBe(0)
             // The admission fee of Nu. 2,000, once, on each student's first enrolment; and the additional learning
             // resource fee of Nu. 2,000, once a year, on the head the standard list calls Development.
             ->and($once('ADM'))->toBe([$students, $students, ['Nu. 2,000.00']])
@@ -247,7 +254,7 @@ function demoMoneySide(School $pilot, School $second): void
             ->and(FeeHead::query()->where('code', 'DEV')->sole()->name)->toBe('Additional learning resource fee')
             ->and($plans['half_yearly'] ?? 0)->toBe(3)
             ->and($plans['annual'] ?? 0)->toBe(5)
-            ->and($plans['quarterly'] ?? 0)->toBe(1)
+            ->and($plans['quarterly'] ?? 0)->toBe(13)
             ->and(FeeConcession::query()->whereNotNull('decided_at')->count())->toBe(3)
             ->and(FeeChargeAdjustment::query()->where('kind', AdjustmentKind::Concession)->count())->toBeGreaterThan(0)
             ->and(FeeCharge::query()->where('source', 'opening')->count())->toBe(1)
@@ -263,7 +270,7 @@ function demoMoneySide(School $pilot, School $second): void
             // by the child's guardian, with a screenshot. They post nothing until confirmed.
             ->and(FeePaymentClaim::query()->where('status', ClaimStatus::Waiting)->with('student')->orderBy('journal_key')->get()
                 ->map(fn (FeePaymentClaim $claim): array => [$claim->student->first_name, $claim->amount->format(), $claim->method->value, $claim->screenshot()->exists()])->all())
-            ->toBe([['Tshering', 'Nu. 12,500.00', 'mbob', true], ['Sonam', 'Nu. 12,500.00', 'mpay', true]])
+            ->toBe([['Tshering', 'Nu. 12,500.00', 'mbob', true], ['Tandin', 'Nu. 12,500.00', 'mpay', true]])
             // Each proof is for a child who owes at least what it says was paid (pilot browser test, minor 26).
             ->and(FeePaymentClaim::query()->where('status', ClaimStatus::Waiting)->get()
                 ->filter(fn (FeePaymentClaim $claim): bool => (Outstanding::perStudent()[$claim->student_id] ?? Money::zero())->compare($claim->amount) < 0)->count())->toBe(0)
@@ -289,6 +296,9 @@ function demoDeposits(School $pilot): void
         $owed = fn (string $code): mixed => dbRow('select coalesce(sum(l.credit_amount - l.debit_amount), 0)::bigint as owed from journal_lines l join ledger_accounts a on a.id = l.account_id where a.code = ?', [$code])['owed'] ?? null;
 
         expect(app(Settings::class)->moneyOrNull('fees.deposit.amount')?->format())->toBe('Nu. 12,500.00')
+            // The deposit is paid back only against no dues (the accountant's answer 10): the family settled first.
+            ->and(app(Settings::class)->bool(DepositNumbers::REFUND_NEEDS_NO_DUES_SETTING))->toBeTrue()
+            ->and((Outstanding::perStudent()[$release->student_id] ?? Money::zero())->format())->toBe('Nu. 0.00')
             ->and($received->pluck('receipt_no')->values()->all())->toBe(['DEP-2026-000001', 'DEP-2026-000002', 'DEP-2026-000003', 'DEP-2026-000004'])
             ->and($deposits->where('kind', DepositKind::Opening)->count())->toBe(2)
             ->and($deposits->map(fn (FeeDeposit $deposit): string => $deposit->amount->format())->unique()->values()->all())->toBe(['Nu. 12,500.00'])
@@ -304,9 +314,10 @@ function demoDeposits(School $pilot): void
 }
 
 /**
- * "Issues the pilot's quarterly instalments on 1 March, 1 April, 1 July and 1 October 2026, each due on the 10th, and
- * the second half-yearly instalment on 1 July" (pilot plan F1.2; spec R7, R42): the school's own dates, moved on the
- * calendar before any charge used its rows. The other rows keep the default's dates.
+ * The pilot's four instalments are charged on 3 March, 1 April, 1 July and 1 October 2026 and due on 9 March, 7 April,
+ * 7 July and 7 October (the accountant's answer 17 of 21 December 2026), and the second half-yearly instalment on
+ * 1 July (pilot plan F1.2): the school's own dates, moved on the calendar before any charge used its rows. The other
+ * rows keep the default's dates.
  */
 function demoPilotDates(School $pilot): void
 {
@@ -316,10 +327,10 @@ function demoPilotDates(School $pilot): void
             ->map(fn (FeePlanInstalment $row): array => [$row->covers_from->toDateString(), $row->issue_on->toDateString(), $row->due_on->toDateString()])->all();
 
         expect($rows(FeePlan::Quarterly))->toBe([
-            ['2026-03-01', '2026-03-01', '2026-03-10'],
-            ['2026-06-01', '2026-04-01', '2026-04-10'],
-            ['2026-09-01', '2026-07-01', '2026-07-10'],
-            ['2026-12-01', '2026-10-01', '2026-10-10'],
+            ['2026-03-01', '2026-03-03', '2026-03-09'],
+            ['2026-06-01', '2026-04-01', '2026-04-07'],
+            ['2026-09-01', '2026-07-01', '2026-07-07'],
+            ['2026-12-01', '2026-10-01', '2026-10-07'],
         ])
             ->and($rows(FeePlan::HalfYearly))->toBe([
                 ['2026-03-01', '2026-03-01', '2026-03-10'],
@@ -337,7 +348,8 @@ function demoPilotDates(School $pilot): void
 function demoQuarterlyPayer(School $pilot): void
 {
     inSchool($pilot, function (): void {
-        $feeEnrolment = FeeEnrolmentPlan::query()->where('plan', FeePlan::Quarterly)->sole()->feeEnrolment;
+        // Thinley, one of the thirteen on the four instalments (the school's default plan).
+        $feeEnrolment = FeeEnrolment::query()->whereIn('enrolment_id', Enrolment::query()->whereIn('student_id', Student::query()->where('first_name', 'Thinley')->select('id'))->select('id'))->sole();
         $tuition = FeeCharge::query()->where('enrolment_id', $feeEnrolment->enrolment_id)->where('fee_head_id', FeeHead::query()->where('code', 'TUI')->sole()->id)
             ->orderBy('covers_from')->get()->map(fn (FeeCharge $charge): array => [$charge->covers_from?->toDateString(), $charge->months, $charge->amount->format()])->all();
 
@@ -348,11 +360,11 @@ function demoQuarterlyPayer(School $pilot): void
             ['2026-12-01', 3, 'Nu. 37,500.00'],
         ]);
 
-        // Each issued on its own issue day and due on the 10th, as the nightly job would have (pilot browser test,
-        // Major 7), never all on the seed day.
+        // Each issued on its own issue day and due at the end of its payment window, as the nightly job would have
+        // (pilot browser test, Major 7), never all on the seed day.
         $dates = FeeCharge::query()->where('enrolment_id', $feeEnrolment->enrolment_id)->where('fee_head_id', FeeHead::query()->where('code', 'TUI')->sole()->id)
             ->orderBy('covers_from')->get()->map(fn (FeeCharge $charge): array => [$charge->issued_on->toDateString(), $charge->due_on->toDateString()])->all();
-        expect($dates)->toBe([['2026-03-01', '2026-03-10'], ['2026-04-01', '2026-04-10'], ['2026-07-01', '2026-07-10'], ['2026-10-01', '2026-10-10']])
+        expect($dates)->toBe([['2026-03-03', '2026-03-09'], ['2026-04-01', '2026-04-07'], ['2026-07-01', '2026-07-07'], ['2026-10-01', '2026-10-07']])
             // And no schedule charge of the pilot's is dated after its row's issue day but the mid-year joiner's three
             // (tuition, admission, learning resource), each issued on the day he joined (not-done list, item A).
             ->and(FeeCharge::query()->join('fee_plan_instalments as i', 'i.id', '=', 'fee_charges.fee_plan_instalment_id')
@@ -403,12 +415,14 @@ function demoPilotDiscounts(School $pilot): void
     inSchool($pilot, function (): void {
         $version = FeeScheduleVersion::query()->where('status', ScheduleStatus::Published)->with('terms')->sole();
         expect(array_map(fn (string $rate): string => DiscountRate::normalise($rate), $version->rates()))->toEqual(['monthly' => '0.000000', 'quarterly' => '0.000000', 'half_yearly' => '0.000000', 'annual' => '0.050000'])
-            ->and(array_filter($version->payBy(), fn (?int $days): bool => $days !== null))->toBe(['annual' => 30]);
+            ->and(array_filter($version->payBy(), fn (?int $days): bool => $days !== null))->toBe(['annual' => 30])
+            // One last day for everyone, 31 March (the accountant's answer 4), in place of the days.
+            ->and(PlanDiscountLastDay::stored())->toBe('03-31');
 
         expect(demoAnnualTuition())->toBe([
-            // The mid-year joiner (not-done list, item A): joined on 3 November, charged November to February at full
-            // price, the Nu. 2,500 to earn by 3 December; nothing paid yet.
-            'Dawa' => ['Nu. 50,000.00', 'Nu. 2,500.00', '2026-12-03', [], [], 'Nu. 50,000.00'],
+            // The mid-year joiner (not-done list, item A): joined on 3 November, after the school's last day of
+            // 31 March, so charged November to February at full price with no offer; nothing paid yet.
+            'Dawa' => ['Nu. 50,000.00', null, null, [], [], 'Nu. 50,000.00'],
             // The lump-sum payer.
             'Pelden' => ['Nu. 150,000.00', 'Nu. 7,500.00', '2026-03-31', ['plan_discount' => 'Nu. 7,500.00'], ['2026-03-20' => 'Nu. 142,500.00'], 'Nu. 0.00'],
             // Paid on 1 April: too late, Nu. 7,500 still owed.
@@ -574,41 +588,40 @@ function demoPilotRules(School $pilot, School $second): void
 
 /**
  * The pilot's 21st student (not-done list, item A): Dawa Demo joins class I on 3 November, a fortnight before the seed
- * day, on the annual plan. His charges are issued that day and due ten days later, on 13 November, so on 18 November
- * they are overdue while the Nu. 2,500 plan discount can still be earned until 3 December: the one seeded charge both
- * overdue and with a live offer. The offer shows on his fees tab, the payment form, the defaulters list, the ageing by
- * class and, once reminders are switched on (off in the seed, owner decision D2), the reminders preview.
+ * day, on the yearly plan. His charges are issued that day and due ten days later, on 13 November, so on 18 November
+ * they are overdue. He joined after the school's last day for the yearly plan's discount, 31 March, so his year carries
+ * no offer (the accountant's answer 3 of 21 December 2026: paying in full later in the year earns nothing): none on his
+ * fees tab, the payment form, the defaulters list, the ageing by class or the reminders preview.
  */
 function demoJoinerOffer(School $pilot): void
 {
-    $offer = 'Nu. 2,500.00 less if paid by 3 Dec 2026';
     $accountant = DemoSeeder::userFor('accounts@demo-pilot-school.example');
     ActsInSchool::signedIn($pilot, $accountant);
     try {
         $joiner = Student::query()->where('first_name', 'Dawa')->sole();
         $enrolment = Enrolment::query()->where('student_id', $joiner->id)->sole();
         $charges = FeeCharge::query()->where('student_id', $joiner->id)->with('head')->orderBy('amount')->get()
-            ->map(fn (FeeCharge $charge): array => [$charge->head->code, $charge->amount->format(), $charge->issued_on->toDateString(), $charge->due_on->toDateString()])->all();
+            ->map(fn (FeeCharge $charge): array => [$charge->head->code, $charge->amount->format(), $charge->issued_on->toDateString(), $charge->due_on->toDateString(), $charge->plan_discount_by?->toDateString()])->all();
         expect([$joiner->admission_no, $enrolment->joined_on->toDateString(), $enrolment->status])->toBe(['D1-021', '2026-11-03', EnrolmentStatus::Active])
-            ->and($charges)->toBe([['ADM', 'Nu. 2,000.00', '2026-11-03', '2026-11-13'], ['DEV', 'Nu. 2,000.00', '2026-11-03', '2026-11-13'], ['TUI', 'Nu. 50,000.00', '2026-11-03', '2026-11-13']])
-            ->and(PlanDiscountOffers::byStudent([$joiner->id], CarbonImmutable::parse('2026-11-18')))->toBe([$joiner->id => $offer]);
+            ->and($charges)->toBe([['ADM', 'Nu. 2,000.00', '2026-11-03', '2026-11-13', null], ['DEV', 'Nu. 2,000.00', '2026-11-03', '2026-11-13', null], ['TUI', 'Nu. 50,000.00', '2026-11-03', '2026-11-13', null]])
+            ->and(PlanDiscountOffers::byStudent([$joiner->id], CarbonImmutable::parse('2026-11-18')))->toBe([]);
 
-        // The fees tab: the offer beside the charge and the hint to earn it (tuition is settled first, so its net price).
-        Livewire::test(StudentFees::class, ['student' => $joiner])->assertSee($offer)->assertSee('Pay Nu. 47,500.00 by 3 Dec 2026 to get the 5% discount.');
-        // The payment form: owed with the discount, and why.
+        // The fees tab: the charge in full, and nothing to earn.
+        Livewire::test(StudentFees::class, ['student' => $joiner])->assertSee('Nu. 50,000.00')->assertDontSee('less if paid by')->assertDontSee('to get the 5% discount');
+        // The payment form: owed in full, with no hint.
         $rows = Livewire::withQueryParams(['student' => $joiner->id])->test(Record::class)->viewData('students');
         expect(is_array($rows) ? array_map(fn (mixed $row): array => is_array($row) ? [$row['owed'] ?? null, $row['owedHint'] ?? null] : [], $rows) : null)
-            ->toBe([['Nu. 51,500.00', 'With the plan discount: '.$offer]]);
+            ->toBe([['Nu. 54,000.00', null]]);
         // The defaulters list and the ageing by class (class I).
         $defaulters = array_values(array_filter([...app(ReportRegistry::class)->get(FeeReports::DEFAULTERS)->rows([])], fn (array $row): bool => $row['name'] === 'Dawa Demo'));
         $ageing = array_values(array_filter([...app(ReportRegistry::class)->get(FeeReports::OUTSTANDING_BY_CLASS)->rows([])], fn (array $row): bool => $row['name'] === 'I'));
         expect(array_map(fn (array $row): array => [$row['overdue'] instanceof Money ? $row['overdue']->format() : null, $row['days'], $row['discount_offer']], $defaulters))
-            ->toBe([['Nu. 54,000.00', 5, $offer]])
-            ->and(array_column($ageing, 'discount_offer'))->toBe([$offer]);
+            ->toBe([['Nu. 54,000.00', 5, null]])
+            ->and(array_column($ageing, 'discount_offer'))->toBe([null]);
 
-        // The reminders preview, once switched on: he is due his first reminder (three days after 13 November), with the offer.
+        // The reminders preview, once switched on: he is due his first reminder (three days after 13 November), with no offer.
         app(SaveReminderSettings::class)->handle(true, '3, 10, 20', 30, '10:00', ReminderText::DEFAULT, ReminderSettings::CHANNEL_APP);
-        Livewire::test(Reminders::class)->assertSee('Dawa Demo')->assertSee('Nu. 54,000.00 · '.$offer);
+        Livewire::test(Reminders::class)->assertSee('Dawa Demo')->assertSee('Nu. 54,000.00')->assertDontSee('less if paid by');
         app(SaveReminderSettings::class)->handle(false, '3, 10, 20', 30, '10:00', ReminderText::DEFAULT, ReminderSettings::CHANNEL_APP);
     } finally {
         ActsInSchool::none();
@@ -691,7 +704,7 @@ it('the seeded demo: two usable schools, the pilot\'s money side tied and nothin
     demoDirectorInbox($pilot);
 });
 
-it('sets the pilot\'s fees.leaver.charged_through to half_year, and its seeded leaver is charged through the half-year they left in', function (): void {
+it('leaves the pilot on the rule that a leaver pays up to the month they leave in, and its seeded leaver and returner are charged by it', function (): void {
     [$pilot, $second] = DemoSeed::run();
 
     expect(Artisan::call('ledger:verify', ['--school' => DemoSeeder::PILOT]))->toBe(0, Artisan::output())
@@ -700,29 +713,32 @@ it('sets the pilot\'s fees.leaver.charged_through to half_year, and its seeded l
         $tuition = FeeHead::query()->where('code', 'TUI')->sole()->id;
         $enrolmentOf = fn (string $first): Enrolment => Enrolment::query()->whereIn('student_id', Student::query()->where('first_name', $first)->select('id'))->sole();
         $months = fn (Enrolment $enrolment): array => FeeCharge::query()->where('enrolment_id', $enrolment->id)->where('fee_head_id', $tuition)->orderBy('covers_from')->get()
-            ->map(fn (FeeCharge $charge): array => [(string) $charge->covers_from?->toDateString(), $charge->amount->format(), Outstanding::ofCharge($charge)->format()])->all();
+            ->map(fn (FeeCharge $charge): array => [(string) $charge->covers_from?->toDateString(), (string) $charge->covers_to?->toDateString(), $charge->amount->format()])->all();
         $leaver = $enrolmentOf('Wangchuk');
         $returner = $enrolmentOf('Lhamo');
 
-        // The leaver, a monthly payer who left on 14 April: billed March to August, Nu. 12,500 each, never after, and
-        // nothing to settle.
-        expect(app(Settings::class)->string(LeaverChargedThrough::SETTING))->toBe('half_year')
+        // The leaver, on the four instalments, left on 14 April: billed March and April, Nu. 25,000, never after, and
+        // nothing to settle (the accountant's answer 7 of 21 December 2026).
+        expect(app(Settings::class)->string(LeaverChargedThrough::SETTING))->toBe('month')
             ->and([$leaver->status, $leaver->left_on?->toDateString()])->toBe([EnrolmentStatus::Left, '2026-04-14'])
-            ->and(LeaverCharges::chargedThrough($leaver)?->toDateString())->toBe('2026-08-31')
-            ->and(array_map(fn (array $row): array => [$row[0], $row[1]], $months($leaver)))->toBe(array_map(fn (string $month): array => [$month, 'Nu. 12,500.00'],
-                ['2026-03-01', '2026-04-01', '2026-05-01', '2026-06-01', '2026-07-01', '2026-08-01']))
+            ->and(LeaverCharges::chargedThrough($leaver)?->toDateString())->toBe('2026-04-14')
+            ->and($months($leaver))->toBe([['2026-03-01', '2026-04-30', 'Nu. 25,000.00']])
             ->and(NeedsAttention::leavers())->toBe([]);
 
-        // The returner left the same day and came back on 5 October, never settled: September, the one month away, is
-        // cancelled whole (marked as a month away, the day she left kept); May to August stay charged.
-        $september = FeeCharge::query()->where('enrolment_id', $returner->id)->where('fee_head_id', $tuition)->where('covers_from', '2026-09-01')->sole();
-        $mark = FeeChargeAdjustment::query()->where('fee_charge_id', $september->id)->where('kind', AdjustmentKind::Cancellation)->sole();
+        // The returner left the same day and came back on 5 October, never settled: May to September, the months
+        // away, are cancelled (marked as months away, the day she left kept): May of the first instalment, the whole
+        // second, September of the third.
+        $marks = FeeChargeAdjustment::query()->where('kind', AdjustmentKind::Cancellation)
+            ->join('fee_charges', 'fee_charges.id', '=', 'fee_charge_adjustments.fee_charge_id')->where('fee_charges.enrolment_id', $returner->id)
+            ->orderBy('fee_charges.covers_from')->select('fee_charge_adjustments.*')->get()
+            ->map(fn (FeeChargeAdjustment $mark): array => [$mark->amount->format(), $mark->leaving_from?->toDateString(), $mark->leaving_to?->toDateString(), $mark->left_on?->toDateString()])->all();
         expect($returner->status)->toBe(EnrolmentStatus::Active)
-            ->and(count($months($returner)))->toBe(9)
-            ->and([$mark->amount->format(), $mark->leaving_from?->toDateString(), $mark->leaving_to?->toDateString(), $mark->left_on?->toDateString()])
-            ->toBe(['Nu. 12,500.00', '2026-09-01', '2026-09-01', '2026-04-14'])
-            ->and(Outstanding::ofCharge($september)->format())->toBe('Nu. 0.00')
-            ->and(FeeChargeAdjustment::query()->where('kind', AdjustmentKind::Cancellation)->whereIn('fee_charge_id', FeeCharge::query()->where('enrolment_id', $returner->id)->select('id'))->count())->toBe(1)
+            ->and(count($months($returner)))->toBe(4)
+            ->and($marks)->toBe([
+                ['Nu. 12,500.00', '2026-05-01', '2026-05-01', '2026-04-14'],
+                ['Nu. 37,500.00', '2026-06-01', '2026-08-01', '2026-04-14'],
+                ['Nu. 12,500.00', '2026-09-01', '2026-09-01', '2026-04-14'],
+            ])
             ->and(NeedsAttention::away())->toBe([])
             ->and(NeedsAttention::readmitted())->toBe([]);
 
@@ -782,9 +798,9 @@ it('seeds the pilot\'s leaver on any day from 14 April, and the returner only on
         $enrolmentOf = fn (string $first): Enrolment => Enrolment::query()->whereIn('student_id', Student::query()->where('first_name', $first)->select('id'))->sole();
         $leaver = $enrolmentOf('Wangchuk');
 
-        // In July the leaver has left and is charged through August; the returner has not left yet.
+        // In July the leaver has left and is charged through April, the month they left in; the returner has not left yet.
         expect([$leaver->status, $leaver->left_on?->toDateString()])->toBe([EnrolmentStatus::Left, '2026-04-14'])
-            ->and(LeaverCharges::chargedThrough($leaver)?->toDateString())->toBe('2026-08-31')
+            ->and(LeaverCharges::chargedThrough($leaver)?->toDateString())->toBe('2026-04-14')
             ->and($enrolmentOf('Lhamo')->left_on)->toBeNull();
         demoTies();
     });

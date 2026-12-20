@@ -32,7 +32,6 @@ use App\Modules\Fees\Actions\SwitchFeesOn;
 use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\ConcessionMethod;
 use App\Modules\Fees\FeePlan;
-use App\Modules\Fees\LeaverChargedThrough;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeConcession;
@@ -49,6 +48,8 @@ use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\DuesContext;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\RefundMethod;
+use App\Modules\Fees\Support\DepositNumbers;
+use App\Modules\Fees\Support\PlanDiscountLastDay;
 use App\Modules\Ledger\Actions\ArchiveAccount;
 use App\Modules\Ledger\Actions\CompleteBooksSetup;
 use App\Modules\Ledger\BudgetStatus;
@@ -109,30 +110,34 @@ use LogicException;
  *    section A of each in the current academic year (March to mid-December), a school admin, three facilitators as
  *    the sections' class facilitators, and twenty students enrolled, each with a guardian (two pairs of siblings
  *    share one). One pilot student may sign in (login_enabled). One guardian's phone is on a child in both schools.
- *    The pilot has a 21st student, who joined a fortnight before the seed day on the annual plan: his charges are
- *    overdue while their plan discount can still be earned (JOINER).
+ *    The pilot has a 21st student, who joined a fortnight before the seed day on the yearly plan: his charges are
+ *    overdue, and carry no discount offer, since he joined after the school's last day of 31 March (JOINER).
  *  - Each school also has an accountant and a principal. The pilot also has a "Director" role of its own (approves bills
  *    above the principal's limit and sees the bills; pilot plan B1.3) and one invented director holding it.
  *  - Demo Pilot School only (the fees side, end to end; task 21 carry 1): Books set up
  *    from 1 January (switched over on 1 March, two bank accounts); fees switched on from March; the default fee
- *    calendar; the schedule published at the pilot school's own prices (PILOT_FEES: tuition Nu. 12,500 a month, so
- *    Nu. 37,500 a quarter, Nu. 75,000 a half-year and Nu. 150,000 a year; admission Nu. 2,000 once; the additional
- *    learning resource fee Nu. 2,000 a year) with the annual plan 5% off if paid within 30 days (pilot plan F2.4,
- *    spec R4; quarterly and half-yearly no discount), its quarterly instalments issued on 1 March,
- *    1 April, 1 July and 1 October and its second half-yearly one on 1 July (each due on the 10th; pilot plan F1.2);
- *    one student quarterly, three half-yearly and four annual, the rest monthly; one 25% scholarship, a 5% Sibling
- *    concession for a second child and a 10% one for a third child, both on annual (each proposed by the accountant,
- *    approved by the principal);
- *    one opening arrears and one opening credit; the annual payers' year charged on 1 March, the rest of the dues
- *    generated to today; the year paid in time in March by a lump-sum payer (Nu. 1,42,500, the discount of Nu. 7,500
- *    earned), by the second child (Nu. 1,35,000) and by the third (Nu. 1,27,500), each entered on the day received, and late on 1 April by the
- *    third annual payer (Nu. 1,42,500, the Nu. 7,500 still owed); a leaver charged through the half-year they leave in
- *    (the school's rule, pilot plan F3.2): one monthly payer who left on 14 April, billed March to August, and one who
- *    left the same day and came back on 5 October, never settled, whose one month away (September) is settled;
- *    payments by mBoB, MPay and cash, one shared by a
- *    sibling pair and one that leaves money in advance; and two parents' payment proof waiting in the accountant's queue, each sent from the
- *    app (SendPaymentClaim) by the child's guardian, signed in, with a generated screenshot. They post nothing until
- *    confirmed. Second Demo School has no fees (Books set up the same way, fees off).
+ *    calendar; the schedule published at the pilot school's own prices (PILOT_FEES: the school fee, the standard
+ *    list's Tuition head renamed "School fee", Nu. 12,500 a month, so Nu. 37,500 an instalment, Nu. 75,000 a half-year
+ *    and Nu. 150,000 a year; admission Nu. 2,000 once; the additional learning resource fee Nu. 2,000 a year). The
+ *    rules are the pilot accountant's answers of 21 December 2026: nobody pays month by month, so the school's default
+ *    plan is the four instalments, charged on 3 March, 1 April, 1 July and 1 October and due on 9 March, 7 April,
+ *    7 July and 7 October; the yearly plan is 5% off when paid by 31 March, the one last day for everyone
+ *    (`fees.plan_discount.last_day`; half-yearly and the instalments have no discount); a leaver pays up to the
+ *    month they leave in (every school's default); a deposit is paid back only when no fees are owed
+ *    (`fees.deposit.refund_needs_no_dues`). Three students half-yearly (its second instalment on 1 July, due on the
+ *    10th; pilot plan F1.2) and four yearly, the rest on the four instalments, none monthly; one 25% scholarship, a
+ *    5% Sibling concession for a second child and a 10% one for a third child, both yearly (each proposed by the
+ *    accountant, approved by the principal);
+ *    one opening arrears and one opening credit; the yearly payers' year charged on 1 March, the rest of the dues
+ *    generated to today, each on its issue day; the year paid in time in March by a lump-sum payer (Nu. 1,42,500, the
+ *    discount of Nu. 7,500 earned), by the second child (Nu. 1,35,000) and by the third (Nu. 1,27,500), each entered
+ *    on the day received, and late on 1 April by the third yearly payer (Nu. 1,42,500, the Nu. 7,500 still owed); a
+ *    leaver who left on 14 April, billed March and April only, and one who left the same day and came back on
+ *    5 October, never settled, whose months away (May to September) are settled; payments by mBoB, MPay and cash, one
+ *    shared by a sibling pair and one that leaves money in advance; and two parents' payment proof waiting in the
+ *    accountant's queue, each sent from the app (SendPaymentClaim) by the child's guardian, signed in, with a
+ *    generated screenshot. They post nothing until confirmed. Second Demo School has no fees (Books set up the same
+ *    way, fees off).
  *  - Both schools (accounting plan G6, Demo\DemoBooks): Payables and Banking on, the opening figures and journal, a
  *    year of bills, payments, petty cash, transfers, bank charges and interest to today, a statement a month for
  *    each bank built from the books and matched, every month but the latest two reconciled and closed, and the
@@ -226,15 +231,23 @@ class DemoSeeder extends Seeder
      */
     private const int SIBLING_THIRD = 19;
 
-    /** The pilot's one quarterly payer (pilot plan F1.2), from the first fee month. */
-    private const int QUARTERLY = 18;
-
     /**
-     * The pilot's own issue days, as months after the fee year's first (pilot plan F1.2; spec R7, R42): the quarterly
-     * plan's four instalments on 1 March, 1 April, 1 July and 1 October, the half-yearly plan's second on 1 July,
-     * each due on the 10th. By plan, then seq; a row not listed keeps the default's dates.
+     * The pilot's own issue and due days (the accountant's answer 17 of 21 December 2026), each as [months after the
+     * fee year's first, the day charged, the day due]: the four instalments are charged on 3 March, 1 April, 1 July
+     * and 1 October and due on 9 March, 7 April, 7 July and 7 October (her payment windows: 3 to 9 March, then the
+     * 1st to the 7th); the half-yearly plan's second on 1 July, due on the 10th (pilot plan F1.2). By plan, then seq;
+     * a row not listed keeps the default's dates.
      */
-    private const array PILOT_ISSUE_MONTHS = ['quarterly' => [2 => 1, 3 => 4, 4 => 7], 'half_yearly' => [2 => 4]];
+    private const array PILOT_DATES = [
+        'quarterly' => [1 => [0, 3, 9], 2 => [1, 1, 7], 3 => [4, 1, 7], 4 => [7, 1, 7]],
+        'half_yearly' => [2 => [4, 1, 10]],
+    ];
+
+    /** The pilot's one last day to earn the yearly plan's discount, as the setting keeps it: 31 March. */
+    public const string PILOT_LAST_DAY = '03-31';
+
+    /** The pilot's name for its main fee head (the standard list's Tuition): the school has no "tuition", only the school fee. */
+    public const string SCHOOL_FEE = 'School fee';
 
     private const int SCHOLAR = 9;
 
@@ -243,9 +256,10 @@ class DemoSeeder extends Seeder
     private const int OPENING_CREDIT = 11;
 
     /**
-     * The pilot's leaver and returner (pilot plan F3.2), both monthly payers who left on 14 April, under the school's
-     * rule that a leaver is charged through the half-year they leave in: the leaver is billed March to August and never
-     * after; the returner, back on 5 October and never settled, has September as the one month away, settled.
+     * The pilot's leaver and returner, both on the four instalments, who left on 14 April, under the rule that a leaver
+     * pays up to the month they leave in (the accountant's answer 7 of 21 December 2026; every school's default): the
+     * leaver is billed March and April and never after; the returner, back on 5 October and never settled, has May to
+     * September as the months away, settled.
      */
     private const int LEAVER = 12;
 
@@ -259,8 +273,9 @@ class DemoSeeder extends Seeder
     /**
      * The pilot's 21st student (by index; not-done list, item A), who joins mid-year on the annual plan JOINER_DAYS_AGO
      * days before the seed day (never after the year's last day, and only from the year's second month): his charges
-     * are issued the day he joins and due ten days later, so on the seed day they are overdue while the plan discount
-     * (30 days from issue) can still be earned. The demo's one charge both overdue and with a live offer.
+     * are issued the day he joins and due ten days later, so on the seed day they are overdue. He joined after the
+     * school's last day for the yearly plan's discount (31 March), so his year carries no offer: paying in full later
+     * in the year earns nothing (the accountant's answer 3). A live offer shows only on a demo seeded in March.
      */
     private const int JOINER = 20;
 
@@ -272,7 +287,7 @@ class DemoSeeder extends Seeder
      * The pilot's waiting payment proof: [student index, method, journal number as typed], Nu. 12,500 each (a month's
      * tuition), paid today. Each is for a monthly payer who owes more than that (pilot browser test, minor 26).
      */
-    private const array CLAIMS = [[11, 'mbob', '7729 0415'], [17, 'mpay', '8831-0522']];
+    private const array CLAIMS = [[11, 'mbob', '7729 0415'], [10, 'mpay', '8831-0522']];
 
     /** @var list<string> invented names */
     private const array FIRST_NAMES = [
@@ -547,12 +562,16 @@ class DemoSeeder extends Seeder
         PilotChart::apply();
         app(CreateFeeCalendar::class)->handle($year, null);
         $this->pilotDates($year, $start);
-        // A leaver is charged through the half-year they leave in (pilot plan F3.1, F3.2; spec 7), set before any dues.
-        app(SaveSetting::class)->handle(LeaverChargedThrough::SETTING, LeaverChargedThrough::HalfYear->value);
+        // The accountant's answers of 21 December 2026, set before any dues: nobody pays month by month, so a student
+        // is on the four instalments until the office sets another plan; and the yearly plan's discount is earned by
+        // 31 March, by everyone. A leaver pays up to the month they leave in, which is every school's default.
+        app(SaveSetting::class)->handle('fees.default_plan', FeePlan::Quarterly->value);
+        app(SaveSetting::class)->handle(PlanDiscountLastDay::SETTING, self::PILOT_LAST_DAY);
         $draft = FeeScheduleVersion::query()->where('academic_year_id', $year->id)->with(['lines', 'terms'])->sole();
         // The school's own prices, for every class, in place of the draft's default (tuition Nu. 14,000 a month).
         $heads = FeeHead::query()->whereIn('code', array_keys(self::PILOT_FEES))->get()->keyBy('code');
         app(SaveFeeHead::class)->handle(['name' => self::LEARNING_RESOURCE_FEE], $heads['DEV'] ?? throw new LogicException('no once-a-year fee head'));
+        app(SaveFeeHead::class)->handle(['name' => self::SCHOOL_FEE], $heads['TUI'] ?? throw new LogicException('no main fee head'));
         $lines = [];
         foreach (self::PILOT_FEES as $code => $ngultrum) {
             $lines[] = ['head_id' => ($heads[$code] ?? throw new LogicException("no fee head {$code}"))->id, 'class_id' => null, 'amount' => Money::ngultrum($ngultrum)];
@@ -583,7 +602,6 @@ class DemoSeeder extends Seeder
             app(PublishSchedule::class)->handle($draft, $start, $lines, [...$draft->rates(), FeePlan::Annual->value => '0.05'], [FeePlan::Annual->value => 30]);
 
             app(SetPlanForMany::class)->handle($ids(self::HALF_YEARLY), FeePlan::HalfYearly, $start);
-            app(SetPlanForMany::class)->handle($ids([self::QUARTERLY]), FeePlan::Quarterly, $start);
 
             // A quarter off tuition for one student, the accountant's proposal and the principal's approval.
             $concession = app(ProposeConcession::class)->handle($enrolments[self::SCHOLAR], FeeConcessionType::query()->where('name', 'Scholarship')->firstOrFail(),
@@ -598,12 +616,11 @@ class DemoSeeder extends Seeder
         app(RecordOpeningCredit::class)->handle($enrolments[self::OPENING_CREDIT]->student_id, Money::ngultrum(3_000), $enrolments[self::OPENING_CREDIT]->id);
 
         $this->duesOnTheirDays($year, $enrolments, $start, $today);
-        // The returner's month away (September: May to August are charged by the rule), settled by the accountant. Its
-        // charge was issued on 1 September, so cancelling it in a later month waits for the principal (design 6.3),
-        // who approves it.
+        // The returner's months away (May to September), settled by the accountant. Their charges were issued in
+        // earlier months, so cancelling them waits for the principal (design 6.3), who approves each.
         $returner = FeeEnrolment::query()->where('enrolment_id', $enrolments[self::RETURNER]->id)->first();
         if ($returner !== null && $enrolments[self::RETURNER]->placements()->count() > 1) {
-            app(SettleAwayMonths::class)->handle($returner, 'Away in September; back on 5 October');
+            app(SettleAwayMonths::class)->handle($returner, 'Away from May to September; back on 5 October');
             $waiting = FeeAdjustmentRequest::query()->where('status', AdjustmentRequestStatus::Submitted)
                 ->whereIn('fee_charge_id', FeeCharge::query()->where('enrolment_id', $returner->enrolment_id)->select('id'))->get();
             foreach ($waiting as $request) {
@@ -629,7 +646,7 @@ class DemoSeeder extends Seeder
         [$sibling] = self::SIBLING_FIRSTS;
         $pay(PaymentMethod::Mbob, $bank, 'MB-DEMO-1002', [[$sibling, Money::ngultrum(12_500)], [$sibling + 1, Money::ngultrum(12_500)]]);
         $this->enrichment($enrolments[self::ENRICHMENT_JOINER], $owed, $today, $bank, $enrichment, $pay);
-        $this->deposits($school, $enrolments, $today, $bank, $accountant, $principal);
+        $this->deposits($school, $enrolments, $today, $bank, $accountant, $principal, $pay);
         // Everything owed and Nu. 4,000 more: held in advance. Written last: it marks the seed finished (seeded()).
         $pay(PaymentMethod::Mpay, $bank, self::LAST_PAYMENT_REF, [[15, ($owed[$enrolments[15]->student_id] ?? Money::zero())->plus(Money::ngultrum(4_000))]]);
     }
@@ -711,16 +728,16 @@ class DemoSeeder extends Seeder
     }
 
     /**
-     * The pilot's issue days (PILOT_ISSUE_MONTHS) on the fee calendar just made, before any charge uses a row (a used
+     * The pilot's issue and due days (PILOT_DATES) on the fee calendar just made, before any charge uses a row (a used
      * row's dates are frozen): SaveInstalment, as the accountant moves them on the Calendar screen.
      */
     private function pilotDates(AcademicYear $year, CarbonImmutable $start): void
     {
-        foreach (self::PILOT_ISSUE_MONTHS as $plan => $rows) {
-            foreach ($rows as $seq => $months) {
-                $issueOn = $start->addMonths($months);
+        foreach (self::PILOT_DATES as $plan => $rows) {
+            foreach ($rows as $seq => [$months, $issueDay, $dueDay]) {
+                $issueOn = $start->addMonths($months)->setDay($issueDay);
                 $row = FeePlanInstalment::query()->where('academic_year_id', $year->id)->where('plan', FeePlan::from($plan))->where('seq', $seq)->sole();
-                app(SaveInstalment::class)->handle($row, $issueOn, $issueOn->setDay(10));
+                app(SaveInstalment::class)->handle($row, $issueOn, $issueOn->setDay($dueDay));
             }
         }
     }
@@ -730,12 +747,15 @@ class DemoSeeder extends Seeder
      * received today by mBoB into the school's account for some students, and brought from the old books for those
      * who held one before the switch-over; and one leaving student's deposit released, Nu. 10,000 back to the family
      * and Nu. 2,500 kept for damages, asked by the accountant, approved by the principal and paid by transfer today.
+     * The school pays a deposit back only when no fees are owed (`fees.deposit.refund_needs_no_dues`, the accountant's
+     * answer 10 of 21 December 2026), so that family settles its fees first.
      *
      * @param  array<int, Enrolment>  $enrolments  in admission order
+     * @param  Closure(PaymentMethod, string, ?string, list<array{int, Money}>): mixed  $pay
      */
-    private function deposits(School $school, array $enrolments, CarbonImmutable $today, string $bank, User $accountant, User $principal): void
+    private function deposits(School $school, array $enrolments, CarbonImmutable $today, string $bank, User $accountant, User $principal, Closure $pay): void
     {
-        $this->as($school, $principal, fn () => app(SaveSetting::class)->handle('fees.deposit.amount', self::DEPOSIT * 100));
+        $this->as($school, $principal, fn () => app(SaveSetting::class)->many(['fees.deposit.amount' => self::DEPOSIT * 100, DepositNumbers::REFUND_NEEDS_NO_DUES_SETTING => true]));
         $this->actAs($school, $accountant);
         $amount = Money::ngultrum(self::DEPOSIT);
         $receive = fn (int $index, string $ref): FeeDeposit => app(RecordDeposit::class)->handle(new RecordDepositInput(
@@ -748,6 +768,11 @@ class DemoSeeder extends Seeder
         }
 
         $receive(self::DEPOSIT_LEAVER, 'MB-DEMO-3099');
+        // The no-due certificate first: the family pays everything owed, and only then is the deposit asked back.
+        $due = Outstanding::perStudent()[$enrolments[self::DEPOSIT_LEAVER]->student_id] ?? Money::zero();
+        if ($due->isPositive()) {
+            $pay(PaymentMethod::Mbob, $bank, 'MB-DEMO-1008', [[self::DEPOSIT_LEAVER, $due]]);
+        }
         $release = app(RequestDepositRelease::class)->handle($enrolments[self::DEPOSIT_LEAVER]->student_id, Money::ngultrum(10_000), Money::ngultrum(2_500), Money::zero(),
             'Leaving at the end of the year; a broken desk kept from the deposit');
         $this->as($school, $principal, fn (): FeeDepositRelease => app(ApproveDepositRelease::class)->handle($release));
