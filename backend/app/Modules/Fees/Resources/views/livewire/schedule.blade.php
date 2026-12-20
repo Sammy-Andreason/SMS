@@ -97,7 +97,7 @@
                     @foreach ($planLabels as $plan => $planLabel)
                         <dt class="text-muted">{{ __('fees.schedule.discount_for', ['plan' => $planLabel]) }}</dt>
                         <dd class="m-0">
-                            @if (($publishedPayBy[$plan] ?? null) !== null && $lastDay !== null)
+                            @if ($lastDay !== null && in_array($plan, $discounted, true))
                                 {{ __('fees.schedule.discount_pay_by_day', ['rate' => $publishedRates[$plan] ?? '0', 'day' => $lastDay]) }}
                             @elseif (($publishedPayBy[$plan] ?? null) !== null)
                                 {{ __('fees.schedule.discount_pay_by', ['rate' => $publishedRates[$plan] ?? '0', 'days' => $publishedPayBy[$plan]]) }}

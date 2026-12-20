@@ -818,23 +818,54 @@ it('ends every offer on the school\'s fixed last day, whatever day the charge is
         ->and($offer('2026-03-31'))->toBe(['Nu. 150,000.00', 'Nu. 7,500.00', 0, '2026-03-31']);
 });
 
-it('issues a charge made after the fixed last day at the full price with no offer: paying in full later in the year earns nothing', function (): void {
-    $late = ecOnly('tuition', ecCharges('2026-04-01', plans: [['annual', '2026-03-01']], prices: new PriceBook([ecPilot(payBy: ['annual' => 30])]), offerLastDay: '2026-03-31'));
-    expect(ecAmounts($late))->toBe(['Nu. 150,000.00'])
-        ->and(ecOffers($late))->toBe([null])
-        ->and([$late[0]->months, $late[0]->coversFrom->toDateString(), $late[0]->coversTo->toDateString(), $late[0]->unitAmount->format()])->toBe([12, '2026-03-01', '2027-02-28', 'Nu. 12,500.00']);
+it('still writes the offer, ending on the fixed last day, on a charge made after it for a student billed from on or before it; a late joiner gets none (review I2)', function (): void {
+    // The year first charged on 1 April and on 10 October: the full price, the offer's last day already past.
+    foreach (['2026-04-01' => -1, '2026-10-10' => -193] as $asOf => $days) {
+        $late = ecOnly('tuition', ecCharges($asOf, plans: [['annual', '2026-03-01']], prices: new PriceBook([ecPilot(payBy: ['annual' => 30])]), offerLastDay: '2026-03-31'));
+        expect(ecAmounts($late))->toBe(['Nu. 150,000.00'])
+            ->and(ecOffers($late))->toBe([['Nu. 7,500.00', '0.050000', $days]])
+            ->and($late[0]->planDiscountBy()?->toDateString())->toBe('2026-03-31')
+            ->and([$late[0]->months, $late[0]->coversFrom->toDateString(), $late[0]->coversTo->toDateString(), $late[0]->unitAmount->format()])->toBe([12, '2026-03-01', '2027-02-28', 'Nu. 12,500.00']);
+    }
 
-    // A student who joins in July on the yearly plan: July to February, Nu. 1,00,000, no offer.
-    $joiner = ecOnly('tuition', ecCharges('2026-07-10', plans: [['annual', '2026-07-01']], joinedOn: '2026-07-10', billingFrom: '2026-07-01',
-        prices: new PriceBook([ecPilot(payBy: ['annual' => 30])]), offerLastDay: '2026-03-31'));
-    expect(ecAmounts($joiner))->toBe(['Nu. 100,000.00'])
-        ->and(ecOffers($joiner))->toBe([null]);
+    // A student billed from the month of the last day, charged after it: still the offer.
+    $march = ecOnly('tuition', ecCharges('2026-04-02', plans: [['annual', '2026-03-01']], joinedOn: '2026-03-31', prices: new PriceBook([ecPilot(payBy: ['annual' => 30])]), offerLastDay: '2026-03-31'));
+    expect(ecOffers($march))->toBe([['Nu. 7,500.00', '0.050000', -2]]);
+
+    // A student billed from April (the first month after the last day) or from July, on the yearly plan: the full
+    // price of their months and no offer, on the day they join or later.
+    foreach ([['2026-04-01', '2026-04-01', 'Nu. 137,500.00'], ['2026-07-01', '2026-07-10', 'Nu. 100,000.00'], ['2026-07-01', '2026-11-02', 'Nu. 100,000.00']] as [$from, $asOf, $amount]) {
+        $joiner = ecOnly('tuition', ecCharges($asOf, plans: [['annual', $from]], joinedOn: $from, billingFrom: $from,
+            prices: new PriceBook([ecPilot(payBy: ['annual' => 30])]), offerLastDay: '2026-03-31'));
+        expect(ecAmounts($joiner))->toBe([$amount])
+            ->and(ecOffers($joiner))->toBe([null]);
+    }
 });
 
-it('leaves a discount taken when the charge is issued alone, and the days alone at a school with no fixed last day', function (): void {
-    // No days on the term: 5% off at issue, before or after the school's last day.
+it('lets the fixed last day govern a discount with no days too: never taken at issue, never past the day (review I3)', function (): void {
+    // No days on the term, a last day set: the full price with the offer until the day, before it or after it.
+    foreach (['2026-03-01' => 30, '2026-03-31' => 0, '2026-04-01' => -1] as $asOf => $days) {
+        $earned = ecOnly('tuition', ecCharges($asOf, plans: [['annual', '2026-03-01']], prices: new PriceBook([ecPilot()]), offerLastDay: '2026-03-31'));
+        expect(ecAmounts($earned))->toBe(['Nu. 150,000.00'])
+            ->and(ecOffers($earned))->toBe([['Nu. 7,500.00', '0.050000', $days]])
+            ->and($earned[0]->planDiscountBy()?->toDateString())->toBe('2026-03-31');
+    }
+    // A student who joins in July: the full price of the months, nothing off at issue and no offer.
+    $joiner = ecOnly('tuition', ecCharges('2026-07-10', plans: [['annual', '2026-07-01']], joinedOn: '2026-07-10', billingFrom: '2026-07-01', prices: new PriceBook([ecPilot()]), offerLastDay: '2026-03-31'));
+    expect(ecAmounts($joiner))->toBe(['Nu. 100,000.00'])->and(ecOffers($joiner))->toBe([null]);
+    // A plan with no discount is not touched by the day.
+    $none = ecOnly('tuition', ecCharges('2026-03-03', plans: [['annual', '2026-03-01']], prices: new PriceBook([ecPilot(rates: [])]), offerLastDay: '2026-03-31'));
+    expect(ecAmounts($none))->toBe(['Nu. 150,000.00'])->and(ecOffers($none))->toBe([null]);
+
+    // With a last day, the days in force no longer end a run: one charge for the year where the days change in June.
+    $whole = ecOnly('tuition', ecCharges('2026-03-03', plans: [['annual', '2026-03-01']], prices: new PriceBook([ecPilot(payBy: ['annual' => 30]), ecPilot('2026-06-01', payBy: ['annual' => 10])]), offerLastDay: '2026-03-31'));
+    expect(ecAmounts($whole))->toBe(['Nu. 150,000.00'])->and(ecOffers($whole))->toBe([['Nu. 7,500.00', '0.050000', 28]]);
+});
+
+it('leaves a discount taken when the charge is issued, and the days, alone at a school with no fixed last day', function (): void {
+    // No days on the term: 5% off at issue.
     foreach (['2026-03-01', '2026-04-01'] as $asOf) {
-        $taken = ecOnly('tuition', ecCharges($asOf, plans: [['annual', '2026-03-01']], prices: new PriceBook([ecPilot()]), offerLastDay: '2026-03-31'));
+        $taken = ecOnly('tuition', ecCharges($asOf, plans: [['annual', '2026-03-01']], prices: new PriceBook([ecPilot()])));
         expect(ecAmounts($taken))->toBe(['Nu. 142,500.00'])->and(ecOffers($taken))->toBe([null]);
     }
     // No fixed day: thirty days from the day the charge is made, as before.

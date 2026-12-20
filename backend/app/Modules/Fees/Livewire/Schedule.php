@@ -181,6 +181,8 @@ class Schedule extends Component
             'publishedLines' => $shown !== null && ! $shown->isDraft() ? self::linesOf($shown, $heads, $classes) : [],
             'publishedRates' => $shown !== null && ! $shown->isDraft() ? self::ratesOf($shown) : [],
             'publishedPayBy' => $shown !== null && ! $shown->isDraft() ? $shown->payBy() : [],
+            // The plans of the version shown whose discount is above nothing: with a fixed last day, each is earned by it.
+            'discounted' => $shown === null ? [] : array_keys(array_filter($shown->rates(), fn (string $rate): bool => ! DiscountRate::isNone($rate))),
             // The school's fixed last day, "31 March", when it has one: it stands in place of each plan's days.
             'lastDay' => ($stored = PlanDiscountLastDay::stored()) === null ? null : PlanDiscountLastDay::label($stored),
             'planLabels' => Options::fromEnum(FeePlan::class, 'fees.plan.'),
@@ -444,6 +446,8 @@ class Schedule extends Component
         // [the prices from the month, the month, the year's fee months], when a version comes before it.
         $book = $effective === null || $year === null ? null : self::bookUpTo($effective, $shown, $versions, $amounts, $rates, $payBy);
         $splitting = $book === null ? null : [$book, $effective, FeeYear::months($year)];
+        // With a fixed last day every plan discount is one to earn, days or none (review I3).
+        $fixedDay = PlanDiscountLastDay::stored() !== null;
 
         $totals = [];
         foreach ($heads as $head) {
@@ -460,10 +464,10 @@ class Schedule extends Component
                     [$count, $months] = $plans[$plan->value];
                     $rate = $rates[$plan->value];
                     if ($rate !== null) {
-                        $earned = ($payBy[$plan->value] ?? null) !== null && ! DiscountRate::isNone($rate);
+                        $earned = ($fixedDay || ($payBy[$plan->value] ?? null) !== null) && ! DiscountRate::isNone($rate);
                         $each = InstalmentAmount::of($monthly, $months, $earned ? '0' : $rate, $rounding);
                         $less = $earned ? InstalmentAmount::discount($monthly, $months, $rate, $rounding)->times($count)->format() : null;
-                        $split = $splitting === null ? [] : self::split(...$splitting, months: $months, headId: $head->id, classKey: $classKey, plan: $plan, rounding: $rounding);
+                        $split = $splitting === null ? [] : self::split(...$splitting, months: $months, headId: $head->id, classKey: $classKey, plan: $plan, rounding: $rounding, fixedDay: $fixedDay);
                         $row['plans'][$plan->value] = ['count' => $count, 'each' => $each->format(), 'year' => $each->times($count)->format(), 'less' => $less, 'split' => $split];
                     }
                 }
@@ -516,7 +520,7 @@ class Schedule extends Component
      * @param  list<CarbonImmutable>  $yearMonths
      * @return list<array{month: string, amount: string}>
      */
-    private static function split(PriceBook $book, CarbonImmutable $effective, array $yearMonths, int $months, string $headId, string $classKey, FeePlan $plan, RoundingMode $rounding): array
+    private static function split(PriceBook $book, CarbonImmutable $effective, array $yearMonths, int $months, string $headId, string $classKey, FeePlan $plan, RoundingMode $rounding, bool $fixedDay): array
     {
         // The every-class row is priced by the every-class line: no class has the empty id.
         $classId = $classKey === self::EVERY_CLASS ? '' : $classKey;
@@ -532,8 +536,9 @@ class Schedule extends Component
                 foreach ($instalment as $month) {
                     $line = $book->unitPrice($headId, $classId, $month);
                     if ($line !== null) {
-                        // A discount to earn is charged in full (pilot plan F2.1), so the split shows the full price.
-                        $priced[] = [$month, $line->amount, $book->payByDays($plan, $month) === null ? $book->discountRate($plan, $month) : '0'];
+                        // A discount to earn (days on the term, or the school's fixed last day) is charged in full (pilot
+                        // plan F2.1), so the split shows the full price.
+                        $priced[] = [$month, $line->amount, ! $fixedDay && $book->payByDays($plan, $month) === null ? $book->discountRate($plan, $month) : '0'];
                     }
                 }
                 $split[] = ['month' => $instalment[0]->translatedFormat('F Y'), 'amount' => InstalmentAmount::over($priced, $rounding)->format()];

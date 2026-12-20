@@ -46,18 +46,18 @@ afterEach(function (): void {
 });
 
 /**
- * FeeDues' school with the pilot's schedule from March 2026, the yearly plan the default, and $lastDay the school's
- * fixed last day (null: none).
+ * FeeDues' school with the pilot's schedule from March 2026, the yearly plan the default (5%, within $days days;
+ * null: no days on the term), and $lastDay the school's fixed last day (null: none).
  *
  * @return array{school: School, section: Section}
  */
-function pldSchool(?string $lastDay = '03-31'): array
+function pldSchool(?string $lastDay = '03-31', ?int $days = 30): array
 {
     $fixture = FeeDues::school(publish: false);
     $draft = FeeScheduleVersion::query()->where('academic_year_id', $fixture['year']->id)->with('terms')->sole();
     app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse('2026-03-01'),
         [['head_id' => FeeDues::head('TUI')->id, 'class_id' => null, 'amount' => Money::ngultrum(12_500)]],
-        [...$draft->rates(), 'annual' => '0.05'], ['annual' => 30]);
+        [...$draft->rates(), 'annual' => '0.05'], $days === null ? [] : ['annual' => $days]);
     app(SaveSetting::class)->handle('fees.default_plan', 'annual');
     if ($lastDay !== null) {
         app(SaveSetting::class)->handle(PlanDiscountLastDay::SETTING, $lastDay);
@@ -126,7 +126,7 @@ it('gives nothing to a family that pays the same sum on 1 April: Nu. 7,500 is st
     expect(pldCharge($pema))->toBe(['Nu. 150,000.00', 'Nu. 7,500.00', '2026-03-31', 'Nu. 0.00', 'Nu. 7,500.00']);
 });
 
-it('makes no offer on a charge made after 31 March: a student who joins in July, and a year first charged in April, pay the full fee', function (): void {
+it('makes no offer to a student who joins after 31 March, and still writes it, already ended, on a year first charged in April (review I2)', function (): void {
     ['section' => $section] = pldSchool();
     $joiner = FeeEnrolments::enrol($section, 'Dawa', '2026-07-10');
     FeeDues::generate($joiner, '2026-07-10');
@@ -134,11 +134,56 @@ it('makes no offer on a charge made after 31 March: a student who joins in July,
     FeeDues::generate($late, '2026-04-01');
 
     expect(pldCharge($joiner))->toBe(['Nu. 100,000.00', null, null, 'Nu. 0.00', 'Nu. 100,000.00'])
-        ->and(pldCharge($late))->toBe(['Nu. 150,000.00', null, null, 'Nu. 0.00', 'Nu. 150,000.00']);
+        ->and(pldCharge($late))->toBe(['Nu. 150,000.00', 'Nu. 7,500.00', '2026-03-31', 'Nu. 0.00', 'Nu. 150,000.00']);
 
-    // Paid in full at once: still no discount.
+    // Paid in full at once: still no discount for the joiner. And money received after 31 March never earns it on
+    // the year charged late: Nu. 7,500 stays owed.
     FeePayments::record([new PaymentLineInput($joiner->student_id, Money::ngultrum(100_000))], on: '2026-07-10');
-    expect(pldCharge($joiner))->toBe(['Nu. 100,000.00', null, null, 'Nu. 0.00', 'Nu. 0.00']);
+    FeePayments::record([new PaymentLineInput($late->student_id, Money::ngultrum(142_500))], on: '2026-04-01', ref: 'MB-1002');
+    expect(pldCharge($joiner))->toBe(['Nu. 100,000.00', null, null, 'Nu. 0.00', 'Nu. 0.00'])
+        ->and(pldCharge($late))->toBe(['Nu. 150,000.00', 'Nu. 7,500.00', '2026-03-31', 'Nu. 0.00', 'Nu. 7,500.00']);
+});
+
+it('gives the Nu. 7,500 to a family whose money was received by 31 March though the year was charged on 2 April (review I2)', function (): void {
+    ['section' => $section] = pldSchool();
+    // Paid on 20 March, before the year is charged: held as advance.
+    $pema = FeeEnrolments::enrol($section, 'Pema');
+    FeePayments::record([new PaymentLineInput($pema->student_id, Money::ngultrum(142_500))], on: '2026-03-20');
+    expect(FeeCharge::query()->where('enrolment_id', $pema->id)->count())->toBe(0);
+    FeeDues::generate($pema, '2026-04-02');
+    expect(pldCharge($pema))->toBe(['Nu. 150,000.00', 'Nu. 7,500.00', '2026-03-31', 'Nu. 7,500.00', 'Nu. 0.00']);
+
+    // The year charged on 2 April first, the transfer of 31 March entered afterwards with its received day: earned.
+    $karma = FeeEnrolments::enrol($section, 'Karma');
+    FeeDues::generate($karma, '2026-04-02');
+    FeePayments::record([new PaymentLineInput($karma->student_id, Money::ngultrum(142_500))], on: '2026-03-31', ref: 'MB-1003');
+    expect(pldCharge($karma))->toBe(['Nu. 150,000.00', 'Nu. 7,500.00', '2026-03-31', 'Nu. 7,500.00', 'Nu. 0.00']);
+});
+
+it('lets the last day govern a plan whose discount has no days: nothing off when charged, earned by 31 March only (review I3)', function (): void {
+    ['section' => $section] = pldSchool(days: null);
+    $intime = FeeEnrolments::enrol($section, 'Pema');
+    $late = FeeEnrolments::enrol($section, 'Karma');
+    $joiner = FeeEnrolments::enrol($section, 'Dawa', '2026-07-10');
+    FeeDues::generate($intime, '2026-03-03');
+    FeeDues::generate($late, '2026-03-03');
+    FeeDues::generate($joiner, '2026-07-10');
+    expect(pldCharge($intime))->toBe(['Nu. 150,000.00', 'Nu. 7,500.00', '2026-03-31', 'Nu. 0.00', 'Nu. 150,000.00'])
+        ->and(pldCharge($joiner))->toBe(['Nu. 100,000.00', null, null, 'Nu. 0.00', 'Nu. 100,000.00']);
+
+    FeePayments::record([new PaymentLineInput($intime->student_id, Money::ngultrum(142_500))], on: '2026-03-31');
+    FeePayments::record([new PaymentLineInput($late->student_id, Money::ngultrum(142_500))], on: '2026-11-01', ref: 'MB-1004');
+    expect(pldCharge($intime))->toBe(['Nu. 150,000.00', 'Nu. 7,500.00', '2026-03-31', 'Nu. 7,500.00', 'Nu. 0.00'])
+        ->and(pldCharge($late))->toBe(['Nu. 150,000.00', 'Nu. 7,500.00', '2026-03-31', 'Nu. 0.00', 'Nu. 7,500.00']);
+});
+
+it('says "if paid by 31 March" on the Schedule screen for a discount with no days too, shows the year in full with what paying in time takes off, and "5%" alone with no last day', function (): void {
+    pldSchool(days: null);
+    Livewire::test(Schedule::class)->assertSee('5%, if paid by 31 March')
+        ->assertSee('Nu. 150,000.00')->assertDontSee('Nu. 142,500.00')->assertSee('Nu. 7,500.00');
+
+    app(SaveSetting::class)->handle(PlanDiscountLastDay::SETTING, '');
+    Livewire::test(Schedule::class)->assertDontSee('if paid by')->assertSee('Nu. 142,500.00');
 });
 
 it('keeps thirty days from the day the charge is made at a school with no fixed last day', function (): void {
@@ -162,6 +207,7 @@ it('sets and clears the last day on the Calendar screen, and the Schedule screen
     $screen->assertHasNoErrors();
     expect(PlanDiscountLastDay::stored())->toBe('03-31');
     Livewire::test(Schedule::class)->assertSee('5%, if paid by 31 March')->assertDontSee('if paid within 30 days');
+    Livewire::test(Calendar::class)->assertSee('This day applies to all plans that have a discount.');
 
     // A day the month does not have, or no day, is refused under the day; a single digit is taken.
     foreach (['31' => '04', '' => '04', 'x' => '04'] as $day => $month) {

@@ -61,7 +61,7 @@ final readonly class ExpectedCharge
     /** The offer's rate, as numeric(9,6) gives it, or null. */
     public ?string $planDiscountRate;
 
-    /** The offer's days to pay within, from the issue day, or null. */
+    /** The offer's days to pay within, from the issue day, or null. Below nothing: its last day is before the issue day (a school's fixed last day, on a charge made after it). */
     public ?int $payByDays;
 
     /**
