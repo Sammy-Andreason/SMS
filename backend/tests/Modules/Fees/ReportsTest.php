@@ -956,3 +956,34 @@ it('counts a late-entered discount taken back since as late no more, and names e
     expect(array_column($given, 1))->toBe([$voided($first), $voided($second)])
         ->and(array_column($given, 2))->toBe(['', '']);
 });
+
+it('lists the security deposits received on the day sheet in a block of their own, apart from the fee collections total (the accountant\'s answer 14)', function (): void {
+    ['pema' => $pema, 'dawa' => $dawa] = rpSchool();
+    $deposit = fn (string $studentId, PaymentMethod $method, string $account, ?string $ref): FeeDeposit => app(RecordDeposit::class)->handle(
+        new RecordDepositInput((string) Str::uuid7(), $studentId, Money::ngultrum(12_500), rpDay('2026-11-12'), $method, FeePayments::account($account), $ref));
+    $kept = $deposit($pema->student_id, PaymentMethod::BankTransfer, '1100', 'BT-9001');
+    $voided = $deposit($dawa->student_id, PaymentMethod::Cash, '1010', null);
+    app(VoidDeposit::class)->handle($voided, 'Entered against the wrong student');
+    $bank = LedgerChart::account('1100');
+    $cash = LedgerChart::account('1010');
+
+    $rows = rpRows(FeeReports::DAILY_COLLECTION, ['day' => '2026-11-12']);
+    $names = array_column($rows, 'name');
+    $heading = array_search(__('fees.reports.daily_collection.deposits'), $names, true);
+
+    // The fee collections are as they were: the deposits are in no method's figure and not in their total.
+    expect(rpCell(rpRow($rows, __('fees.reports.total'))['amount']))->toBe('Nu. 137,000.00')
+        ->and(rpCell(rpRow($rows, __('fees.payment.method.cash'))['amount']))->toBe('Nu. 5,000.00')
+        // Then, last, their own block: the heading, each DEP receipt in the order recorded, and their total.
+        ->and($heading)->toBe(count($rows) - 4)
+        ->and(array_slice($names, (int) $heading + 1))->toBe([$kept->receipt_no, $voided->receipt_no, __('fees.reports.daily_collection.deposits_total')])
+        ->and(array_map(rpCell(...), array_intersect_key(rpRow($rows, $kept->receipt_no), array_flip(['student', 'method', 'account', 'amount', 'voided']))))
+        ->toBe(['student' => 'Pema Dorji', 'method' => __('fees.payment.method.bank_transfer'), 'account' => $bank->code.' '.$bank->name, 'amount' => 'Nu. 12,500.00', 'voided' => ''])
+        ->and(array_map(rpCell(...), array_intersect_key(rpRow($rows, $voided->receipt_no), array_flip(['student', 'method', 'account', 'amount', 'voided']))))
+        ->toBe(['student' => 'Dawa Dorji', 'method' => __('fees.payment.method.cash'), 'account' => $cash->code.' '.$cash->name, 'amount' => 'Nu. 12,500.00', 'voided' => 'Nu. 12,500.00'])
+        ->and(rpCell(rpRow($rows, __('fees.reports.daily_collection.deposits_total'))['amount']))->toBe('Nu. 25,000.00')
+        ->and(rpCell(rpRow($rows, __('fees.reports.daily_collection.deposits_total'))['voided']))->toBe('Nu. 12,500.00');
+
+    // A day with no deposit has no such block; an opening deposit, brought from the old books, is no money received.
+    expect(array_column(rpRows(FeeReports::DAILY_COLLECTION, ['day' => '2026-11-13']), 'name'))->not->toContain(__('fees.reports.daily_collection.deposits'));
+});

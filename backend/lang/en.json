@@ -2602,6 +2602,8 @@
     "fees.reports.by.class": "By class",
     "fees.reports.by.method": "By method",
     "fees.reports.daily_collection.title": "Daily collection",
+    "fees.reports.daily_collection.deposits": "Security deposits received (not fees)",
+    "fees.reports.daily_collection.deposits_total": "Total security deposits",
     "fees.reports.collections.title": "Collections by period",
     "fees.reports.outstanding_by_class.title": "Outstanding by class",
     "fees.reports.outstanding_as_of.title": "Fees outstanding as of a day",
