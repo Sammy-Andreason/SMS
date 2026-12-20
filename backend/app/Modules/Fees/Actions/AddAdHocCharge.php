@@ -19,6 +19,7 @@ use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Posting\ConcessionApplied;
 use App\Modules\Fees\Queries\FeeEnrolmentLocks;
+use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\People\EnrolmentStatus;
@@ -218,7 +219,8 @@ final readonly class AddAdHocCharge
      * each as generation reckons it on a charge of those months (ExpectedCharge::withConcessions(): on the charge's
      * head, in force for its first month; a percentage of the charge, a fixed amount for each month covered; capped at
      * what those before it left). Read under the fee enrolment's lock (step 4), which ApproveConcession takes too. A
-     * charge with no months takes none: a concession runs from a month to a month.
+     * charge with no months takes none: a concession runs from a month to a month. A fixed amount a month is given
+     * once a month: it counts no month another charge already carries it for (given(); full test fix review I1).
      *
      * @return list<array{FeeConcession, Money}>
      */
@@ -234,11 +236,57 @@ final readonly class AddAdHocCharge
         $priced = new ExpectedCharge($charge->fee_head_id, FeeBasis::AdHoc, $from, $to, $months, null, null, $charge->amount, $charge->amount, $charge->issued_on, $charge->due_on);
 
         $written = [];
-        foreach ($priced->withConcessions($facts, RoundingMode::from($this->settings->string('fees.rounding')))->concessions as $concession) {
+        foreach ($priced->withConcessions($facts, RoundingMode::from($this->settings->string('fees.rounding')), self::given($charge, $from, $to))->concessions as $concession) {
             $written[] = [$approved->get($concession->concessionId) ?? throw new LogicException('A concession written is one of those read.'), $concession->amount];
         }
 
         return $written;
+    }
+
+    /**
+     * By concession id, the months (firsts, Y-m-d) of $from to $to that another charge of the enrolment and head
+     * carries that concession for now: a charge covering the month with an adjustment of the concession in force (a
+     * charge cancelled whole carries none: CancellationPlan takes its concessions back), less the months a
+     * cancellation by month took of it (`months_from` to `leaving_to` or the charge's last). It reads charges, not
+     * months (ruling R259): a charge that carries the concession counts for every month it still covers, whichever of
+     * them its amount was reckoned on, and a part cancellation by amount frees no month, so the concession is never
+     * given twice for a month and may, after overlapping charges, be given for none until they are cancelled.
+     *
+     * @return array<string, list<string>>
+     */
+    private static function given(FeeCharge $charge, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        $others = FeeCharge::query()->where('enrolment_id', $charge->enrolment_id)->where('fee_head_id', $charge->fee_head_id)->whereKeyNot($charge->id)
+            ->where('covers_from', '<=', $to->toDateString())->where('covers_to', '>=', $from->toDateString())->get()->keyBy('id');
+        $carried = [];
+        $taken = [];
+        foreach ($others->isEmpty() ? [] : Outstanding::inForce()->whereIn('fee_charge_adjustments.fee_charge_id', $others->modelKeys())->get() as $adjustment) {
+            $other = $others->get($adjustment->fee_charge_id);
+            if ($other === null || $other->covers_from === null || $other->covers_to === null) {
+                continue;
+            }
+            if ($adjustment->kind === AdjustmentKind::Concession && $adjustment->fee_concession_id !== null) {
+                $carried[$other->id][$adjustment->fee_concession_id] = true;
+            } elseif ($adjustment->kind === AdjustmentKind::Cancellation && $adjustment->months_from !== null) {
+                foreach (MonthRange::taken(MonthRange::monthsBetween($other->covers_from, $other->covers_to), $adjustment->months_from, $adjustment->leaving_to) as $month) {
+                    $taken[$other->id][$month->toDateString()] = true;
+                }
+            }
+        }
+
+        $given = [];
+        foreach ($carried as $chargeId => $concessions) {
+            $other = $others->get($chargeId);
+            foreach ($other === null || $other->covers_from === null || $other->covers_to === null ? [] : MonthRange::monthsBetween($other->covers_from, $other->covers_to) as $month) {
+                if (! isset($taken[$chargeId][$month->toDateString()])) {
+                    foreach (array_keys($concessions) as $concessionId) {
+                        $given[(string) $concessionId][] = $month->toDateString();
+                    }
+                }
+            }
+        }
+
+        return $given;
     }
 
     /**

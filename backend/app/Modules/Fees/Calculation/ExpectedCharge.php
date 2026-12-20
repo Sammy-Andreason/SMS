@@ -146,13 +146,15 @@ final readonly class ExpectedCharge
      * before it left of the charge; one with nothing left to take is not written. Its offer is kept only while it still stands with them (R43).
      *
      * @param  list<FeeConcessionFacts>  $concessions
+     * @param  array<string, list<string>>  $given  by concession id, the months (firsts, Y-m-d) another charge already
+     *                                              carries it for: a fixed concession counts none of them
      */
-    public function withConcessions(array $concessions, RoundingMode $mode): self
+    public function withConcessions(array $concessions, RoundingMode $mode, array $given = []): self
     {
         $left = $this->amount;
         $written = [];
         foreach ($concessions as $concession) {
-            $amount = ConcessionAmount::for($concession, $this, $mode)?->min($left);
+            $amount = ConcessionAmount::for($concession, $this, $mode, $given[$concession->id] ?? [])?->min($left);
             if ($amount !== null && $amount->isPositive()) {
                 $written[] = new ExpectedConcession($concession->id, $amount);
                 $left = $left->minus($amount);

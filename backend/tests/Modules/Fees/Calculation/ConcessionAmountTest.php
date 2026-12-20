@@ -109,3 +109,24 @@ it('still takes it on the reduced Nu. 1,42,500 when the discount is at issue: Nu
         ->and($atIssue->amount->minus($written->concessions[0]->amount)->format())->toBe('Nu. 135,375.00')
         ->and($written->planDiscount)->toBeNull();
 });
+
+it('counts no month of a fixed concession that already carries it, and takes a percentage whatever was given (review I1)', function (): void {
+    $fixed = caFixed(2_000, to: '2026-07-01');
+    $charge = caCharge(months: 6);
+
+    // March to August, ended with July: five months; with April and June given already, three; a month given that the
+    // charge or the concession does not reach changes nothing.
+    expect(ConcessionAmount::for($fixed, $charge, RoundingMode::HalfUpNgultrum, ['2026-04-01', '2026-06-01'])?->format())->toBe('Nu. 6,000.00')
+        ->and(ConcessionAmount::for($fixed, $charge, RoundingMode::HalfUpNgultrum, ['2026-08-01', '2026-02-01'])?->format())->toBe('Nu. 10,000.00')
+        // The first month given: the later ones still count.
+        ->and(ConcessionAmount::for($fixed, $charge, RoundingMode::HalfUpNgultrum, ['2026-03-01'])?->format())->toBe('Nu. 8,000.00')
+        // Every month given: nothing is written.
+        ->and(ConcessionAmount::for($fixed, $charge, RoundingMode::HalfUpNgultrum, ['2026-03-01', '2026-04-01', '2026-05-01', '2026-06-01', '2026-07-01']))->toBeNull()
+        // A percentage is a share of this charge's own amount.
+        ->and(ConcessionAmount::for(caPercent('0.25'), $charge, RoundingMode::HalfUpNgultrum, ['2026-03-01', '2026-04-01'])?->format())->toBe('Nu. 21,000.00');
+
+    // Through the charge: each concession with its own months given, the others untouched.
+    $other = new FeeConcessionFacts('c-2', 'tuition', ConcessionMethod::FixedPerMonth, null, Money::ngultrum(500), CarbonImmutable::parse('2026-03-01'), null);
+    $written = $charge->withConcessions([$fixed, $other], RoundingMode::HalfUpNgultrum, ['c-1' => ['2026-03-01', '2026-04-01']]);
+    expect(array_map(fn ($one): array => [$one->concessionId, $one->amount->format()], $written->concessions))->toBe([['c-1', 'Nu. 6,000.00'], ['c-2', 'Nu. 3,000.00']]);
+});
