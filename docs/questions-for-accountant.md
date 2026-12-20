@@ -44,6 +44,26 @@ The system now keeps the books, with a starting answer to each question above. T
 16. **Deductions in reports.** Fee concessions and accumulated depreciation are shown as negative amounts inside their section. Is that how you want to read them, or should they be marked "less"?
 17. **Tax deducted at source.** When you deduct tax from a supplier payment, do you pay it to the government monthly, and do you need a report of what was deducted per supplier?
 
+**Answered on 21 December 2026**
+
+The accountant answered a list of twenty questions on fees, deposits and approvals. Her answers, and what the system now does with each, are recorded in `docs/HANDOFF.md` under "The accountant's second answers (2026-12-21)". In short: no scholarships; 5% off the year's fee of Nu. 1,50,000 when it is paid in one sum by 31 March, and no discount later in the year; fees paid are not refunded, only the security deposit, against a no-due certificate; a student who leaves pays up to the month they leave in; discounts and scholarships under one heading; deposits listed apart from fees on the daily sheet; a bill above Nu. 50,000 needs the director and the principal; the principal approves small bills; four instalments (3 to 9 March, 1 to 7 April, 1 to 7 July, 1 to 7 October); a family on the yearly plan cannot change to instalments; nobody pays monthly; the fee is Nu. 12,500 a month; 216 students hold a deposit of Nu. 12,500 each.
+
+**Still to ask**
+
+18. **Deposit used for fees.** If part of a deposit was used for unpaid fees and money is later owed back to the family, is it returned as a deposit refund or as a fee refund?
+19. **A transfer on the last day.** A family transfers the fee on 31 March and the office sees it in the bank some days later. They still get the discount, by the bank's date. Is that right?
+20. **Siblings who pay in full.** Does a second or third child whose year is paid in full by 31 March get both the sibling discount and the 5%, and is each worked out on the full fee?
+21. **Leaving date in advance.** Can the office record in May that a student will leave at the end of June?
+22. **A concession given late.** If a concession is approved after the fee was charged, does it also apply to months charged but not yet paid?
+23. **The new year.** Do a family's plan and extra fees carry into the new year, or are they set again each year?
+24. **A late bill.** A bill dated in a month that is already closed: do you record it in the old month or in the current one?
+25. **Two signatures.** For a bill above Nu. 50,000, who signs first, the principal or the director, and may either reject it alone?
+26. **Two weeks for the deposit.** Should the system hold a deposit refund for two weeks after the no-due check, or is that the office's own practice?
+27. **What comes out of a deposit.** What may be taken out of a deposit before it is paid back (damages, unpaid fees, anything else), and who decides?
+28. **The 216 deposits.** Could you send the list of the students who hold a deposit today, with each amount? We need it to load the deposits on the day we switch over.
+
+Not asked, by the owner's decision of 21 December 2026: a fee corrected after it was paid; whether "up to that month" covers every fee (it does, the enrichment program's included); a returning student whose payment bounces (it does not matter).
+
 Payroll will not replace your current method straight away. We plan to run both side by side for two to three months, and switch only once they agree every month.
 
 Thank you very much. Please reply whenever convenient, or let us know a time to go through it together.
