@@ -41,6 +41,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\FeeCalendars;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
+use Tests\Support\FeePayments;
 
 beforeEach(function (): void {
     Carbon::setTestNow('2026-11-15 10:00:00');
@@ -300,4 +301,22 @@ it('takes quarterly from January inside the December to February quarter: Decemb
     FeeDues::generate($sangay, '2027-01-01');
     FeeDues::generate($sangay, '2027-02-01');
     expect(count(array_filter(FeeDues::rows($sangay), fn (array $row): bool => $row[0] === 'TUI')))->toBe(11);
+});
+
+it('keeps a family on the yearly plan once the year is charged, paid or not: every month of the year is refused, in plain words (the accountant\'s answer 18)', function (): void {
+    ['section' => $section] = quarterlySchool();
+    $unpaid = FeeEnrolments::enrol($section);
+    $paid = FeeEnrolments::enrol($section, 'Karma');
+    foreach ([$unpaid, $paid] as $enrolment) {
+        app(SetFeePlan::class)->handle($enrolment, FeePlan::Annual, CarbonImmutable::parse('2026-03-01'));
+    }
+    FeePayments::record([[$paid->student_id, 150_000]]);
+
+    foreach ([$unpaid, $paid] as $enrolment) {
+        foreach (['2026-03-01', '2026-07-01', '2027-02-01'] as $month) {
+            expect(refusedWith(fn () => app(SetFeePlan::class)->handle($enrolment, FeePlan::Quarterly, CarbonImmutable::parse($month))))->toBe('from_month|fees.enrolment.month_charged');
+        }
+    }
+    expect(__('fees.enrolment.month_charged'))->toContain('A year charged in one sum on the yearly plan has no such month')
+        ->and(__('fees.setup.month_charged_for', ['name' => 'Karma']))->toContain('A year charged in one sum on the yearly plan has no such month');
 });
