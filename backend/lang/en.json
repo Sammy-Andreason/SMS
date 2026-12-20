@@ -2079,6 +2079,7 @@
     "fees.deposit.release.more_than_owed": "The part used for fees is more than the student owes now. Months not yet billed cannot take deposit money yet.",
     "fees.deposit.release.fees_owed": "The student still owes :owed in fees, so the deposit cannot be paid back yet. Put what is owed in the part used for fees, or record the family's payment first. As typed, :left would still be owed.",
     "fees.deposit.release.fees_owed_now": "The student now owes fees that this release does not cover: :left would still be owed. A deposit is paid back only when no fees are owed. Reject it, and the accountant asks again.",
+    "fees.deposit.release.fees_owed_at_payment": "The student now owes :owed in fees. A deposit is paid back only when no fees are owed. Record the family's payment first, then mark this paid.",
     "fees.deposit.release.more_than_owed_now": "The part used for fees is now more than the student owes: fees were paid or cancelled since it was asked. Reject it, and the accountant asks again.",
     "fees.deposit.release.changed": "This release was already saved with other details. Reload the page.",
     "fees.deposit.release.id_invalid": "This form has expired. Reload the page and try again.",

@@ -128,3 +128,28 @@ it('refuses the approval when fees came to be owed after the release was asked, 
     expect($approved->status)->toBe(DepositReleaseStatus::Approved);
     DepositReleases::assertTied($student);
 });
+
+it('refuses to mark the refund paid when fees came to be owed after the approval, says how much, and pays it once they are paid (review M2)', function (): void {
+    ['student' => $student, 'school' => $school, 'principal' => $principal, 'accountant' => $accountant] = nduSchool();
+    FeePayments::record([[$student, 12_500]], ref: 'MB-NDU-5');
+    $release = DepositReleases::approved($school, $student, $principal, $accountant, 12_500, 0, 0);
+    // April's tuition is charged between the approval and the day the money goes out.
+    expect(FeeDues::generate(Enrolment::query()->where('student_id', $student)->sole(), '2026-04-01')->charges)->toBe(1);
+
+    expect(nduRefusal(fn () => DepositReleases::markPaid($release)))
+        ->toBe('release|fees.deposit.release.fees_owed_at_payment|The student now owes Nu. 14,000.00 in fees. A deposit is paid back only when no fees are owed. Record the family\'s payment first, then mark this paid.')
+        ->and($release->refresh()->status)->toBe(DepositReleaseStatus::Approved);
+
+    FeePayments::record([[$student, 14_000]], ref: 'MB-NDU-6');
+    DepositReleases::markPaid($release);
+    expect($release->refresh()->status)->toBe(DepositReleaseStatus::Paid);
+    DepositReleases::assertTied($student);
+});
+
+it('marks a refund paid while fees are owed at a school without the no-due rule, as before', function (): void {
+    ['student' => $student, 'school' => $school, 'principal' => $principal, 'accountant' => $accountant] = nduSchool(on: false);
+    $release = DepositReleases::approved($school, $student, $principal, $accountant, 12_500, 0, 0);
+
+    DepositReleases::markPaid($release);
+    expect($release->refresh()->status)->toBe(DepositReleaseStatus::Paid);
+});

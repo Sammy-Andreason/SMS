@@ -20,6 +20,7 @@ use App\Platform\Database\FormId;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
+use App\Platform\Money\Money;
 use App\Platform\Numbering\Numbering;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
@@ -36,7 +37,9 @@ use LogicException;
  * Auditable writes `fees.deposit_release.paid`.
  *
  * Refused: a release not approved (`release`, `fees.deposit.release.not_approved`), or one with no refund part, which
- * ends at approved (`release`, `fees.deposit.release.nothing_to_pay`); a day in the future (`paid_on`,
+ * ends at approved (`release`, `fees.deposit.release.nothing_to_pay`); at a school that pays a deposit back only
+ * against no dues, one whose student owes fees today (`release`, `fees.deposit.release.fees_owed_at_payment`, saying
+ * how much); a day in the future (`paid_on`,
  * `fees.deposit.release.paid_on_future`), before the school day it was approved (`paid_on`,
  * `fees.deposit.release.paid_before_approval`), or in a closed month or none (`paid_on`,
  * `fees.deposit.release.period_closed`, asked of Periods::isOpen() first and said again when the month closes in
@@ -95,6 +98,12 @@ final readonly class MarkDepositReleasePaid
         }
         if (! $locked->refund_amount->isPositive()) {
             throw new FieldError('release', 'fees.deposit.release.nothing_to_pay');
+        }
+        // The school's no-due rule a third time (accountant round 2 review, M2): fees may have come to be owed since
+        // the approval. The release's own fees part was used at the approval, so nothing of it is left to count.
+        $left = self::duesLeft($locked->refund_amount, Money::zero(), self::owedNow($locked->student_id, $this->clock->today()));
+        if ($left !== null) {
+            throw new FieldError('release', 'fees.deposit.release.fees_owed_at_payment', ['owed' => $left['owed']]);
         }
         if ($paidOn->greaterThan(CalendarDay::of($this->clock->today()))) {
             throw new FieldError('paid_on', 'fees.deposit.release.paid_on_future');
