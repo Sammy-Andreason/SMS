@@ -60,4 +60,19 @@ interface MoneyAccounts
      * @throws FieldError
      */
     public function assertHolds(string $accountId, CarbonImmutable $from, Money $amount, FieldError $refused): void;
+
+    /**
+     * The cash guard's lock (full test walk 2, Major 1; the owner's ruling, which widens the ruling over plan note M7
+     * from the petty cash floats to cash on hand): lockBalance() on $accountId when it is a live cash on hand or petty
+     * cash account, the accounts money may not leave beyond what they hold; whether it is one. A bank account takes no
+     * lock and is never checked (an overdraft is real).
+     */
+    public function lockCash(string $accountId): bool;
+
+    /**
+     * What can leave $accountId on $from without any day from $from onward ending below nothing: the lowest end-of-day
+     * balance from $from on (assertHolds()'s figure), and nothing when that is below nothing already. Asked under
+     * lockCash(), by a writer that names the figure in its refusal.
+     */
+    public function canLeave(string $accountId, CarbonImmutable $from): Money;
 }

@@ -12,8 +12,10 @@ use App\Modules\Fees\Queries\DepositsHeld;
 use App\Modules\Fees\RefundMethod;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
+use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
@@ -27,6 +29,7 @@ use Tests\Support\LedgerChart;
 use Tests\Support\LockOrder;
 use Tests\Support\Money\FeeDocumentChecks;
 use Tests\Support\Periods;
+use Tests\Support\Postings;
 
 /*
  * The refund part of a release of a security deposit paid back to the family (pilot plan B2.5; spec 4.1, 4.2): marked
@@ -118,6 +121,8 @@ it('refuses a release not approved, one with no refund part, a day in the future
     ActsInSchool::signedIn($school, $accountant);
 
     // Cash carries no reference: one typed is dropped.
+    // The cash is in the box before it is paid out (the cash guard).
+    Postings::cashReceived(8_000, '2026-11-14');
     DepositReleases::markPaid($release, RefundMethod::Cash, reference: 'ignored');
     expect([$release->refresh()->status, $release->method, $release->paid_from_account_id, $release->reference])->toBe([DepositReleaseStatus::Paid, RefundMethod::Cash, FeePayments::account('1010'), null]);
     DepositReleases::assertTied($student);
@@ -153,4 +158,28 @@ it('takes its locks in the plan\'s order, and no bank journal number lock (R126)
     // Design 5.5: the student, the fee enrolments, the release, then the month of the day it was paid.
     expect(array_slice($locks, 0, 4))->toBe(['students key share', 'fee_enrolments update', 'fee_deposit_releases update', 'fiscal_periods share'])
         ->and($locks)->not->toContain('bank reference');
+});
+
+it('a deposit refund paid in cash may not take cash on hand below nothing (full test walk 2, Major 1)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'student' => $student] = DepositReleases::school();
+    $release = DepositReleases::approved($school, $student, $principal, $accountant);
+    $refusal = function () use ($release): ?array {
+        try {
+            DepositReleases::markPaid($release, RefundMethod::Cash, reference: null);
+        } catch (FieldError $e) {
+            return [$e->field.'|'.$e->messageKey, $e->replace, str_contains((string) __($e->messageKey, $e->replace), 'Nu. ')];
+        }
+
+        return null;
+    };
+
+    // The refund is Nu. 8,000; the cash box holds Nu. 7,999.
+    Postings::post(Postings::request([Postings::line('1010', Side::Debit, 7_999_00), Postings::line('4290', Side::Credit, 7_999_00)], '2026-11-14'));
+    expect($refusal())->toBe(['paid_from_account_id|fees.deposit.release.cash_overdrawn', ['available' => 'Nu. 7,999.00'], true])
+        ->and($release->refresh()->status)->toBe(DepositReleaseStatus::Approved);
+
+    Postings::post(Postings::request([Postings::line('1010', Side::Debit, 1_00), Postings::line('4290', Side::Credit, 1_00)], '2026-11-15'));
+    expect($refusal())->toBeNull()
+        ->and($release->refresh()->status)->toBe(DepositReleaseStatus::Paid);
+    DepositReleases::assertTied($student);
 });

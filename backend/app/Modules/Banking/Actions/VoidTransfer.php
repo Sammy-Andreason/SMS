@@ -73,11 +73,19 @@ final readonly class VoidTransfer
                 throw new FieldError('transfer', 'banking.transfer.void.already_voided');
             }
 
-            $floats = self::lockFloats($this->accounts, [$locked->from_account_id, $locked->to_account_id]);
+            $guarded = self::lockCash($this->accounts, [$locked->from_account_id, $locked->to_account_id]);
             $day = null;
-            if (isset($floats[$locked->to_account_id])) {
+            if (isset($guarded[$locked->to_account_id])) {
                 $day = $this->periods->lockReversalDay($locked->entry_date);
-                $this->accounts->assertHolds($locked->to_account_id, $day, $locked->amount, new FieldError('transfer', 'banking.transfer.void.float_overdrawn'));
+                if ($guarded[$locked->to_account_id]) {
+                    $this->accounts->assertHolds($locked->to_account_id, $day, $locked->amount, new FieldError('transfer', 'banking.transfer.void.float_overdrawn'));
+                } else {
+                    // Cash on hand the transfer went into (the cash guard: full test walk 2, Major 1).
+                    $available = $this->accounts->canLeave($locked->to_account_id, $day);
+                    if ($locked->amount->compare($available) > 0) {
+                        throw new FieldError('transfer', 'banking.transfer.void.cash_overdrawn', ['available' => $available->format()]);
+                    }
+                }
             }
 
             $on = $this->poster->reverseSource(TransferRecorded::SOURCE_TYPE, $locked->id, TransferRecorded::EVENT, $reason, self::EVENT)->entryDate;

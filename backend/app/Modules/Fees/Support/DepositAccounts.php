@@ -12,6 +12,8 @@ use App\Modules\Ledger\Contracts\MoneyAccountOption;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
 use App\Platform\Http\FieldError;
+use App\Platform\Money\Money;
+use Carbon\CarbonImmutable;
 
 /**
  * The money accounts the fees screens offer, and the one rule the fee Actions check an account by (assertTakes()) (Ledger\Contracts\MoneyAccounts, which a screen may not reach itself): the
@@ -58,6 +60,17 @@ final readonly class DepositAccounts
     public function assertTakes(string $accountId, ?MoneyKind $kind, FieldError $invalid, FieldError $wrongKind): void
     {
         $this->accounts->assertTakes($accountId, $kind, $invalid, $wrongKind);
+    }
+
+    /**
+     * The cash guard for money a fee Action pays out (a refund, a deposit refund; full test walk 2, Major 1): what can
+     * leave $accountId on $paidOn when it is cash on hand (or a petty cash float), read under its balance lock, which is
+     * taken here and held until the transaction ends; null for a bank account, which is never checked. Asked once the
+     * month is locked, so the day is the one the entry lands on.
+     */
+    public function cashToGive(string $accountId, CarbonImmutable $paidOn): ?Money
+    {
+        return $this->accounts->lockCash($accountId) ? $this->accounts->canLeave($accountId, $paidOn) : null;
     }
 
     /** @return array<string, string> account id => name */

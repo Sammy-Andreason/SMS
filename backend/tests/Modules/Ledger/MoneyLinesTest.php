@@ -66,7 +66,8 @@ it('lists the lines on every kind of money account, with their journal, side and
     Banking::transfer('1100', '1020', 1_000, on: '2026-11-12', description: 'Petty cash top-up');
 
     expect(moneyLinesOn('1100'))->toBe(['banking.transfer recorded debit 5000.00 stands posted', 'banking.transfer recorded credit 1000.00 stands posted'])
-        ->and(moneyLinesOn('1010'))->toBe(['banking.transfer recorded credit 5000.00 stands posted'])
+        // The cash the helper brought into the box first (the cash guard), then the transfer out of it.
+        ->and(moneyLinesOn('1010'))->toBe(['tests.source recorded debit 5000.00 stands posted', 'banking.transfer recorded credit 5000.00 stands posted'])
         ->and(moneyLinesOn('1020'))->toBe(['banking.transfer recorded debit 1000.00 stands posted'])
         // From and to are the entry dates, both days counted.
         ->and(moneyLinesOn('1100', '2026-11-11'))->toBe(['banking.transfer recorded credit 1000.00 stands posted'])
@@ -141,7 +142,7 @@ it('cancels both lines of a voided transfer on both accounts', function (): void
     app(VoidTransfer::class)->handle($transfer, 'Wrong amount');
 
     expect(moneyLinesOn('1100'))->toBe(['banking.transfer recorded debit 5000.00 cancelled posted', 'banking.transfer voided credit 5000.00 cancelled posted'])
-        ->and(moneyLinesOn('1010'))->toBe(['banking.transfer recorded credit 5000.00 cancelled posted', 'banking.transfer voided debit 5000.00 cancelled posted']);
+        ->and(moneyLinesOn('1010'))->toBe(['tests.source recorded debit 5000.00 stands posted', 'banking.transfer recorded credit 5000.00 cancelled posted', 'banking.transfer voided debit 5000.00 cancelled posted']);
 });
 
 it('cancels both lines of a reversed manual journal', function (): void {

@@ -22,6 +22,7 @@ use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Ui\SourceLinks;
+use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
@@ -151,6 +152,8 @@ it('the accounts screen lists the banks with their endings and links the chart t
 
 it('records a transfer from its form, then once only, and offers post on today after a closed month', function (): void {
     [$a] = Banking::books();
+    // The cash the two transfers bank is in the box first (the cash guard).
+    Banking::cashIn(Money::ngultrum(40_005), CarbonImmutable::parse('2026-11-15'));
 
     $form = Livewire::test(TransferForm::class)
         ->set('from', LedgerChart::account('1010')->id)

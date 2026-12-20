@@ -762,7 +762,7 @@ final class Operations
             app(MarkDepositReleasePaid::class)->handle($release, $cash ? RefundMethod::Cash : RefundMethod::BankTransfer, $cash ? $run->cashAccountId : $run->bankAccountId,
                 $cash ? null : 'TR-'.strtoupper(substr(str_replace('-', '', $releaseId), -10)), $today);
             $run->depositReleasePaid($release);
-        }, ['paid_on|fees.deposit.release.period_closed', 'release|fees.deposit.release.not_approved'], $run->monthOf($today));
+        }, ['paid_on|fees.deposit.release.period_closed', 'release|fees.deposit.release.not_approved', 'paid_from_account_id|fees.deposit.release.cash_overdrawn'], $run->monthOf($today));
     }
 
     /**
@@ -1125,7 +1125,7 @@ final class Operations
             app(MarkRefundPaid::class)->handle($refund, $cash ? RefundMethod::Cash : RefundMethod::BankTransfer, $cash ? $run->cashAccountId : $run->bankAccountId,
                 $cash ? null : 'TR-'.strtoupper(substr(str_replace('-', '', $refundId), -10)), $today);
             $run->refundPaid($refundId);
-        }, ['paid_on|fees.refund.period_closed', 'refund|fees.refund.not_approved'], $run->monthOf($today));
+        }, ['paid_on|fees.refund.period_closed', 'refund|fees.refund.not_approved', 'paid_from_account_id|fees.refund.cash_overdrawn'], $run->monthOf($today));
     }
 
     /**
@@ -1872,7 +1872,8 @@ final class Operations
             // The paid day's month closed (without the ask); with it, today's month closed too (the books' own refusal).
             // Posted on today's date, the step touches today's month, not the paid day's: the whole school is checked.
             // An opening bill above the limit not yet confirmed (review I1) is refused until the principal confirms it.
-            [self::PERIOD_CLOSED, 'paid_on|'.PayBills::PERIOD_CLOSED, 'bills|payables.payment.opening_unconfirmed'],
+            // Paid in cash beyond what cash on hand holds (the cash guard: full test walk 2, Major 1).
+            [self::PERIOD_CLOSED, 'paid_on|'.PayBills::PERIOD_CLOSED, 'bills|payables.payment.opening_unconfirmed', 'paid_from_account_id|payables.payment.cash_overdrawn'],
             $postToday ? null : $run->monthOf($on));
     }
 
@@ -2014,7 +2015,7 @@ final class Operations
                 $run->counts['petty cash top-ups'] += $to === $run->pettyCashAccountId ? 1 : 0;
                 $run->counts['transfers out of petty cash'] += $from === $run->pettyCashAccountId ? 1 : 0;
             },
-            [self::PERIOD_CLOSED, 'transferred_on|'.RecordTransfer::PERIOD_CLOSED, 'amount|banking.transfer.float_overdrawn'],
+            [self::PERIOD_CLOSED, 'transferred_on|'.RecordTransfer::PERIOD_CLOSED, 'amount|banking.transfer.float_overdrawn', 'amount|banking.transfer.cash_overdrawn'],
             $postToday ? null : $run->monthOf($on));
     }
 
@@ -2040,7 +2041,7 @@ final class Operations
                 throw new LogicException("Transfer {$transferId}'s void was reversed on {$on}, not {$expected}.");
             }
             $run->expectedJournals[TransferRecorded::SOURCE_TYPE." {$transferId} ".VoidTransfer::EVENT] = 1;
-        }, [self::PERIOD_CLOSED, 'transfer|banking.transfer.void.already_voided', 'transfer|banking.transfer.void.float_overdrawn'], null);
+        }, [self::PERIOD_CLOSED, 'transfer|banking.transfer.void.already_voided', 'transfer|banking.transfer.void.float_overdrawn', 'transfer|banking.transfer.void.cash_overdrawn'], null);
     }
 
     /**

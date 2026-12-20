@@ -95,6 +95,15 @@ final class Postings
         return DB::transaction(fn (): JournalRef => app(Poster::class)->post($request));
     }
 
+    /**
+     * Nu. $ngultrum of cash received into cash on hand (1010, against 4290) on $date: the cash a test then pays out or
+     * banks, which the cash guard refuses beyond what the box holds.
+     */
+    public static function cashReceived(int $ngultrum, string $date): JournalRef
+    {
+        return self::post(self::request([self::line('1010', Side::Debit, $ngultrum * 100), self::line('4290', Side::Credit, $ngultrum * 100)], $date, description: 'Cash received'));
+    }
+
     /** Reverses $journal in a transaction of its own. */
     public static function reverse(JournalRef $journal, ?string $date = null, string $event = 'voided', string $reason = 'Entered twice'): JournalRef
     {

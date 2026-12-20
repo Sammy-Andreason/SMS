@@ -99,6 +99,9 @@ final class MoneyProperty
     /** The petty cash float the run starts with, in ngultrum (E4): a few vouchers' worth, so some are refused as overdrawn. */
     private const int FLOAT = 4_000;
 
+    /** The cash on hand the run starts with, in ngultrum (the cash guard): more than its cash steps pay out between them. */
+    private const int CASH = 1_000_000;
+
     public readonly Randomizer $rng;
 
     public string $cashAccountId = '';
@@ -427,6 +430,15 @@ final class MoneyProperty
         ], null);
         app(PostManualJournal::class)->handle($draft);
         $this->expectedJournals[PostManualJournal::SOURCE_TYPE." {$draft->id} ".PostManualJournal::EVENT] = 1;
+        // Cash in the safe from the first day (the cash guard, full test fix round: money does not leave cash on hand
+        // beyond what it holds), enough that the run's cash refunds, cash bill payments and cash banked mostly go
+        // through as they did before the guard; one refused for want of cash is a valid refusal of its step.
+        $cash = app(SaveJournalDraft::class)->handle(null, CarbonImmutable::parse('2027-01-01'), 'Cash drawn for the safe', [
+            ['account_id' => $this->cashAccountId, 'side' => Side::Debit, 'amount' => Money::ngultrum(self::CASH), 'party' => null, 'memo' => null],
+            ['account_id' => $this->bankAccountId, 'side' => Side::Credit, 'amount' => Money::ngultrum(self::CASH), 'party' => null, 'memo' => null],
+        ], null);
+        app(PostManualJournal::class)->handle($cash);
+        $this->expectedJournals[PostManualJournal::SOURCE_TYPE." {$cash->id} ".PostManualJournal::EVENT] = 1;
     }
 
     /** Banking switched on (F1) by the accountant, in February as the rest, with the bank's details row. */

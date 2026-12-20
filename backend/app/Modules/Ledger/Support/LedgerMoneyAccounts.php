@@ -58,6 +58,23 @@ final readonly class LedgerMoneyAccounts implements MoneyAccounts
         }
     }
 
+    public function lockCash(string $accountId): bool
+    {
+        if (! $this->isMoneyAccount($accountId, [MoneyKind::PettyCash, MoneyKind::Cash])) {
+            return false;
+        }
+        $this->lockBalance($accountId);
+
+        return true;
+    }
+
+    public function canLeave(string $accountId, CarbonImmutable $from): Money
+    {
+        $lowest = $this->totals->dailyMovements($accountId, $from)->lowest();
+
+        return $lowest->isPositive() ? $lowest : Money::zero();
+    }
+
     /**
      * @param  MoneyKind|list<MoneyKind>|null  $kind  one kind, any of several, or any; an empty list is refused
      * @return Builder<LedgerAccount>
