@@ -239,7 +239,12 @@ class StudentFees extends Component
 
         if ($charge !== null) {
             $this->adding = false;
-            session()->flash('status', __('fees.adhoc.added', ['description' => $charge->description, 'amount' => $charge->amount->format()]));
+            // What the student's concessions took off it, said with the charge (full test walk 2, Major 2).
+            $conceded = Money::sum(FeeChargeAdjustment::query()->where('fee_charge_id', $charge->id)->where('kind', AdjustmentKind::Concession)->get()
+                ->map(fn (FeeChargeAdjustment $row): Money => $row->amount));
+            session()->flash('status', $conceded->isPositive()
+                ? __('fees.adhoc.added_conceded', ['description' => $charge->description, 'amount' => $charge->amount->format(), 'concession' => $conceded->format()])
+                : __('fees.adhoc.added', ['description' => $charge->description, 'amount' => $charge->amount->format()]));
         }
     }
 

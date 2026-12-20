@@ -6,11 +6,15 @@ namespace App\Modules\Fees\Actions;
 
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\Calculation\CalendarDay;
+use App\Modules\Fees\Calculation\ExpectedCharge;
+use App\Modules\Fees\Calculation\Input\FeeConcessionFacts;
+use App\Modules\Fees\Calculation\MonthRange;
 use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
+use App\Modules\Fees\Models\FeeConcession;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Posting\ConcessionApplied;
@@ -19,12 +23,15 @@ use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
+use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Audit\AuditWriter;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\FormId;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
+use App\Platform\Money\RoundingMode;
+use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
@@ -42,7 +49,10 @@ use LogicException;
  * fees.charge.adjust.
  *
  * It covers no months (`covers_from`, `covers_to` null) unless both ends are given, from the first of the first's
- * month to the last of the second's. Any charge of a once head (Admission, Development) stands for it (ruling C5a M3):
+ * month to the last of the second's. One added on the screen for months takes the enrolment's approved concessions
+ * on its head in force for its first month, written with it and posted (P3) before any advance is applied
+ * (ownConcessions(); full test walk 2, Major 2); the offer for paying a plan charge in time is generation's alone,
+ * so a charge added by hand never carries one. Any charge of a once head (Admission, Development) stands for it (ruling C5a M3):
  * generation never adds the head's own after one, which the screen says (`fees.adhoc.once_head_note`); and a plan
  * head's charge covering months keeps those months from being generated again.
  *
@@ -74,6 +84,7 @@ final readonly class AddAdHocCharge
         private Poster $poster,
         private ApplyAdvance $advance,
         private AuditWriter $audit,
+        private Settings $settings,
     ) {}
 
     /**
@@ -88,7 +99,7 @@ final readonly class AddAdHocCharge
         AccessContext::require(FeesPermission::CHARGE_ADJUST);
         $id = FormId::newOrValid($id, new FieldError('form', 'fees.adhoc.id_invalid'));
         $head = Str::isUuid($feeHeadId) ? FeeHead::query()->whereKey($feeHeadId) : FeeHead::query()->whereRaw('false');
-        $write = fn (): FeeCharge => $this->write($studentId, $enrolmentId, $head, $amount, $dueOn, $description, $coversFrom, $coversTo, $id);
+        $write = fn (): FeeCharge => $this->write($studentId, $enrolmentId, $head, $amount, $dueOn, $description, $coversFrom, $coversTo, $id, ownConcessions: true);
 
         try {
             return Transactions::run($write);
@@ -108,8 +119,11 @@ final readonly class AddAdHocCharge
      * @param  array{type: string, id: string}|null  $origin
      * @param  array<array-key, Money>  $concessions  concessions written on it with it, by concession id (P3; before any
      *                                                advance is applied: CorrectClassPrice's dearer difference, re-review N4)
+     * @param  bool  $ownConcessions  the screen's charge (handle()): when it covers months, the enrolment's approved
+     *                                concessions on its head in force for its first month are written with it, as
+     *                                generation writes them with a charge it issues (ownConcessions())
      */
-    public function write(string $studentId, string $enrolmentId, Builder $head, Money $amount, CarbonImmutable $dueOn, string $description, ?CarbonImmutable $coversFrom = null, ?CarbonImmutable $coversTo = null, ?string $id = null, ?array $origin = null, array $concessions = []): FeeCharge
+    public function write(string $studentId, string $enrolmentId, Builder $head, Money $amount, CarbonImmutable $dueOn, string $description, ?CarbonImmutable $coversFrom = null, ?CarbonImmutable $coversTo = null, ?string $id = null, ?array $origin = null, array $concessions = [], bool $ownConcessions = false): FeeCharge
     {
         Transactions::requireTransaction('AddAdHocCharge::write()');
         $today = CalendarDay::of($this->clock->today());
@@ -173,6 +187,13 @@ final readonly class AddAdHocCharge
         $charge->id = $id;
         $charge->save();
         $this->poster->post(ChargeIssued::request($charge->id, $studentId, $headRow->income_account_id, $amount, $today, $description));
+        foreach ($ownConcessions && $from !== null && $to !== null ? $this->ownConcessions($charge, $from, $to) : [] as [$concession, $conceded]) {
+            // As GenerateDues writes one: the concession's own reason, made by the principal who approved it.
+            $adjustment = FeeChargeAdjustment::record($charge->id, AdjustmentKind::Concession, $conceded, $today, $concession->reason,
+                $concession->decided_by_user_id ?? throw new LogicException('An approved concession has its approver.'), concessionId: $concession->id);
+            $this->poster->post(ConcessionApplied::request($adjustment->id, $studentId, $headRow->concession_account_id, $conceded, $today,
+                (string) __('fees.concession.journal', ['type' => $concession->loadMissing('type')->type->name, 'charge' => $description])));
+        }
         foreach ($concessions as $concessionId => $conceded) {
             $userId = AccessContext::current()->userId ?? throw new LogicException('A concession is written by a signed-in user.');
             $adjustment = FeeChargeAdjustment::record($charge->id, AdjustmentKind::Concession, $conceded, $today, $description, $userId, concessionId: (string) $concessionId);
@@ -188,6 +209,36 @@ final readonly class AddAdHocCharge
         ]);
 
         return $charge;
+    }
+
+    /**
+     * What each approved concession takes off $charge, a charge added on the screen for the months $from to $to (full
+     * test walk 2, Major 2: a concession approved after a charge was issued never reaches it, D13, so the office cancels
+     * that charge and adds it again here): the enrolment's approved concessions, in generation's order (DuesInputs),
+     * each as generation reckons it on a charge of those months (ExpectedCharge::withConcessions(): on the charge's
+     * head, in force for its first month; a percentage of the charge, a fixed amount for each month covered; capped at
+     * what those before it left). Read under the fee enrolment's lock (step 4), which ApproveConcession takes too. A
+     * charge with no months takes none: a concession runs from a month to a month.
+     *
+     * @return list<array{FeeConcession, Money}>
+     */
+    private function ownConcessions(FeeCharge $charge, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        $approved = FeeConcession::query()->where('decision', ApprovalDecision::Approved)
+            ->whereHas('feeEnrolment', fn (Builder $fees) => $fees->where('enrolment_id', $charge->enrolment_id))
+            ->orderBy('from_month')->orderBy('id')->get()->keyBy('id');
+        $facts = array_values($approved->map(fn (FeeConcession $row): FeeConcessionFacts => new FeeConcessionFacts(
+            $row->id, $row->fee_head_id, $row->method, $row->rate, $row->amount, $row->from_month, $row->to_month,
+        ))->all());
+        $months = count(MonthRange::monthsBetween($from, $to));
+        $priced = new ExpectedCharge($charge->fee_head_id, FeeBasis::AdHoc, $from, $to, $months, null, null, $charge->amount, $charge->amount, $charge->issued_on, $charge->due_on);
+
+        $written = [];
+        foreach ($priced->withConcessions($facts, RoundingMode::from($this->settings->string('fees.rounding')))->concessions as $concession) {
+            $written[] = [$approved->get($concession->concessionId) ?? throw new LogicException('A concession written is one of those read.'), $concession->amount];
+        }
+
+        return $written;
     }
 
     /**

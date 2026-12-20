@@ -3,11 +3,16 @@
 declare(strict_types=1);
 
 use App\Modules\Fees\Actions\AddAdHocCharge;
+use App\Modules\Fees\Actions\CancelCharge;
+use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeHead;
+use App\Modules\Fees\Posting\ChargeIssued;
+use App\Modules\Fees\Posting\ConcessionApplied;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
@@ -25,6 +30,9 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
+use Tests\Support\DepositReleases;
+use Tests\Support\FeeCancellations;
+use Tests\Support\FeeConcessions;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
@@ -225,4 +233,82 @@ it('refuses a form id another school\'s charge holds, after the rollback', funct
     expect(refusedWith(fn () => app(AddAdHocCharge::class)->handle($pema->student_id, $pema->id, FeeDues::head('MIS')->id, Money::ngultrum(500), CarbonImmutable::parse('2026-11-30'), 'Lost library book', id: $other->id)))
         ->toBe('form|fees.adhoc.id_invalid')
         ->and(FeeCharge::query()->where('student_id', $pema->student_id)->count())->toBe(0);
+});
+
+/**
+ * The concession adjustments on $charge as [amount, concession id, made by, reason], in the order written.
+ *
+ * @return list<array{string, string|null, string, string}>
+ */
+function ahConcessions(FeeCharge $charge): array
+{
+    return array_values(FeeChargeAdjustment::query()->where('fee_charge_id', $charge->id)->where('kind', AdjustmentKind::Concession)->orderBy('id')->get()
+        ->map(fn (FeeChargeAdjustment $row): array => [$row->amount->format(), $row->fee_concession_id, $row->by_user_id, $row->reason])->all());
+}
+
+it('a charge added by hand for months takes the approved concessions on its head in force for its first month (full test walk 2, Major 2)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
+    FeeDues::generate($pema, '2026-11-01');
+    $issued = FeeDues::total($pema)->format();
+
+    // The sibling is noticed after billing: a quarter off tuition from March, approved once the charges are made.
+    // They stay as they are (D13).
+    $quarter = FeeConcessions::approve($school, FeeConcessions::propose($pema), $principal, $accountant);
+    expect(FeeDues::total($pema)->format())->toBe($issued)
+        ->and(FeeChargeAdjustment::query()->where('kind', AdjustmentKind::Concession)->count())->toBe(0);
+
+    // The way through: cancel November's charge and add it again by hand for its month.
+    app(CancelCharge::class)->handle(FeeCancellations::chargeFor($pema, '2026-11-01'), null, null, 'Billed before the concession');
+    $id = (string) Str::uuid7();
+    $charge = ahAdd($pema, 'TUI', 14_000, description: 'Tuition, November 2026', from: '2026-11-01', to: '2026-11-01', id: $id);
+
+    $adjustment = FeeChargeAdjustment::query()->where('fee_charge_id', $charge->id)->sole();
+    $student = $pema->student_id;
+    expect(ahConcessions($charge))->toBe([['Nu. 3,500.00', $quarter->id, $principal->id, 'Merit scholarship']])
+        ->and($adjustment->effective_on->toDateString())->toBe('2026-11-15')
+        ->and(Outstanding::of([$charge])[$charge->id]->format())->toBe('Nu. 10,500.00')
+        // P1 in full, then P3 for the concession: the receivable is left with what is owed.
+        ->and(DepositReleases::journal(ChargeIssued::SOURCE_TYPE, $charge->id, ChargeIssued::EVENT))->toBe([
+            ['1200', 'Nu. 14,000.00', 'Nu. 0.00', $student],
+            ['4010', 'Nu. 0.00', 'Nu. 14,000.00', null],
+        ])
+        ->and(DepositReleases::journal(ConcessionApplied::SOURCE_TYPE, $adjustment->id, ConcessionApplied::EVENT))->toBe([
+            ['4100', 'Nu. 3,500.00', 'Nu. 0.00', null],
+            ['1200', 'Nu. 0.00', 'Nu. 3,500.00', $student],
+        ]);
+
+    // A resent save is the same charge: no second concession, no journal more.
+    $journals = Journal::query()->count();
+    expect(ahAdd($pema, 'TUI', 14_000, description: 'Tuition, November 2026', from: '2026-11-01', to: '2026-11-01', id: $id)->id)->toBe($charge->id)
+        ->and(ahConcessions($charge))->toHaveCount(1)
+        ->and(Journal::query()->count())->toBe($journals);
+});
+
+it('takes a fixed concession for each month covered, after a percentage one, and none where no concession is in force', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
+    $quarter = FeeConcessions::approve($school, FeeConcessions::propose($pema), $principal, $accountant);
+    // Nu. 1,000 a month in December and January only; one from February; one never approved.
+    $fixed = FeeConcessions::approve($school, FeeConcessions::propose($pema, null, 1_000, '2026-12-01', '2027-01-01', type: 'Sibling'), $principal, $accountant);
+    FeeConcessions::approve($school, FeeConcessions::propose($pema, '0.5', from: '2027-02-01', type: 'Staff child'), $principal, $accountant);
+    FeeConcessions::propose($pema, '0.1', type: 'Hardship');
+
+    // December to February, Nu. 42,000: a quarter of it, then Nu. 1,000 for each of December and January.
+    $three = ahAdd($pema, 'TUI', 42_000, description: 'Tuition, December 2026 to February 2027', from: '2026-12-01', to: '2027-02-01');
+    expect(ahConcessions($three))->toBe([
+        ['Nu. 10,500.00', $quarter->id, $principal->id, 'Merit scholarship'],
+        ['Nu. 2,000.00', $fixed->id, $principal->id, 'Merit scholarship'],
+    ])->and(Outstanding::of([$three])[$three->id]->format())->toBe('Nu. 29,500.00');
+
+    // None: a charge with no months (a concession runs from a month to a month), another head's charge, and the
+    // amounts never come to more than the charge.
+    $noMonths = ahAdd($pema, 'TUI', 14_000, description: 'Tuition owed from last year');
+    $other = ahAdd($pema, 'MIS', 500, from: '2026-12-01', to: '2026-12-01');
+    $small = ahAdd($pema, 'TUI', 1_200, description: 'Tuition, the rest of December', from: '2026-12-01', to: '2026-12-01');
+    expect(ahConcessions($noMonths))->toBe([])
+        ->and(ahConcessions($other))->toBe([])
+        ->and(ahConcessions($small))->toBe([
+            ['Nu. 300.00', $quarter->id, $principal->id, 'Merit scholarship'],
+            ['Nu. 900.00', $fixed->id, $principal->id, 'Merit scholarship'],
+        ])
+        ->and(Outstanding::of([$small])[$small->id]->isZero())->toBeTrue();
 });
