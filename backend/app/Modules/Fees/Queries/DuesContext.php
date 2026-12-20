@@ -14,6 +14,7 @@ use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\ScheduleStatus;
 use App\Modules\Fees\Support\FeesStartState;
+use App\Modules\Fees\Support\PlanDiscountLastDay;
 use App\Modules\Fees\Support\SchedulePrices;
 use App\Modules\School\Models\AcademicYear;
 use App\Platform\Money\RoundingMode;
@@ -117,6 +118,15 @@ final class DuesContext
     public function leaverRule(): LeaverChargedThrough
     {
         return $this->leaverRule ??= LeaverChargedThrough::current();
+    }
+
+    /**
+     * The school's fixed last day to earn a discount in the year that starts on $yearStartsOn (PlanDiscountLastDay), or
+     * null where it has none.
+     */
+    public function offerLastDay(CarbonImmutable $yearStartsOn): ?CarbonImmutable
+    {
+        return PlanDiscountLastDay::inYear($yearStartsOn, PlanDiscountLastDay::stored());
     }
 
     public function defaultPlan(): FeePlan

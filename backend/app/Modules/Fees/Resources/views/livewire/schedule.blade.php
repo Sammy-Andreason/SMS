@@ -53,6 +53,9 @@
 
                 <fieldset class="m-0 flex flex-col gap-3 border-0 p-0 md:col-span-2">
                     <legend class="mb-1 text-[16px] font-semibold">{{ __('fees.schedule.discounts') }}</legend>
+                    @if ($lastDay !== null)
+                        <p class="ui-note m-0" role="note">{{ __('fees.schedule.last_day_note', ['day' => $lastDay]) }}</p>
+                    @endif
                     <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                         @foreach ($planLabels as $plan => $planLabel)
                             <div class="flex flex-col gap-2">
@@ -94,7 +97,9 @@
                     @foreach ($planLabels as $plan => $planLabel)
                         <dt class="text-muted">{{ __('fees.schedule.discount_for', ['plan' => $planLabel]) }}</dt>
                         <dd class="m-0">
-                            @if (($publishedPayBy[$plan] ?? null) !== null)
+                            @if (($publishedPayBy[$plan] ?? null) !== null && $lastDay !== null)
+                                {{ __('fees.schedule.discount_pay_by_day', ['rate' => $publishedRates[$plan] ?? '0', 'day' => $lastDay]) }}
+                            @elseif (($publishedPayBy[$plan] ?? null) !== null)
                                 {{ __('fees.schedule.discount_pay_by', ['rate' => $publishedRates[$plan] ?? '0', 'days' => $publishedPayBy[$plan]]) }}
                             @else
                                 {{ $publishedRates[$plan] ?? '0' }}%

@@ -233,7 +233,8 @@ final readonly class DuesInputs
 
             $yearCalendar = $calendar ?? $context->calendar($enrolment->academic_year_id);
             $inputs[$enrolment->id] = new self(
-                self::facts($enrolment, $first[$enrolment->id] ?? true, $context->leaverRule(), $yearCalendar),
+                self::facts($enrolment, $first[$enrolment->id] ?? true, $context->leaverRule(), $yearCalendar,
+                    $context->offerLastDay(CarbonImmutable::parse($enrolment->academicYear->starts_on->toDateString()))),
                 $facts,
                 $planRows,
                 $heads,
@@ -306,11 +307,12 @@ final readonly class DuesInputs
     /**
      * The enrolment's facts, its leaving day given as the day it is charged through (pilot plan F3.1, N12, R34): under
      * the half-year rule generation keeps issuing a leaver's instalments, every plan head, through the half-year they
-     * left in, the half-years read from $calendar (the year's rows as this run reads them).
+     * left in, the half-years read from $calendar (the year's rows as this run reads them). $offerLastDay: the
+     * school's fixed last day to earn a discount in the enrolment's year, if it has one.
      *
      * @param  list<InstalmentFacts>  $calendar
      */
-    private static function facts(Enrolment $enrolment, bool $isFirst, LeaverChargedThrough $rule, array $calendar): EnrolmentFacts
+    private static function facts(Enrolment $enrolment, bool $isFirst, LeaverChargedThrough $rule, array $calendar, ?CarbonImmutable $offerLastDay): EnrolmentFacts
     {
         return new EnrolmentFacts(
             $enrolment->status,
@@ -318,6 +320,7 @@ final readonly class DuesInputs
             LeaverCharges::throughOf($enrolment->left_on, $rule, fn (): array => LeaverSettlement::halfYears($calendar)),
             $enrolment->class_id,
             $isFirst,
+            $offerLastDay,
         );
     }
 }

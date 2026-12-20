@@ -18,6 +18,7 @@ use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\Support\DiscountRate;
 use App\Modules\Fees\Support\FeesTemplate;
 use App\Modules\Fees\Support\FeeYear;
+use App\Modules\Fees\Support\PlanDiscountLastDay;
 use App\Modules\Fees\Support\SchedulePrices;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
@@ -180,6 +181,8 @@ class Schedule extends Component
             'publishedLines' => $shown !== null && ! $shown->isDraft() ? self::linesOf($shown, $heads, $classes) : [],
             'publishedRates' => $shown !== null && ! $shown->isDraft() ? self::ratesOf($shown) : [],
             'publishedPayBy' => $shown !== null && ! $shown->isDraft() ? $shown->payBy() : [],
+            // The school's fixed last day, "31 March", when it has one: it stands in place of each plan's days.
+            'lastDay' => ($stored = PlanDiscountLastDay::stored()) === null ? null : PlanDiscountLastDay::label($stored),
             'planLabels' => Options::fromEnum(FeePlan::class, 'fees.plan.'),
             'totals' => $shown === null ? [] : $this->totals($shown, $versions, $year, $heads, $classes),
             'effectiveLabel' => $shown === null ? '' : ($shown->isDraft()

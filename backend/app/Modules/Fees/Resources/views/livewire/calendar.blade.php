@@ -3,7 +3,8 @@
     as the default would bill them (those after the year ends marked), the choice for those, and "Create default
     calendar"; once made, a table per plan with each row's months and dates (an unused row editable in place), the
     choice again and "Recreate" while nothing is charged; a plan with no rows in the year offers to add them. Last, the
-    school's leaver rule (pilot plan F3.1): how far a student who leaves is charged.
+    school's leaver rule (pilot plan F3.1): how far a student who leaves is charged; and its one last day to earn a
+    discount by paying in time.
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('fees.setup.eyebrow')" :title="__('fees.calendar.title')" :subtitle="__('fees.calendar.subtitle')" />
@@ -127,6 +128,21 @@
         <form wire:submit="saveLeaverRule" class="flex flex-wrap items-end gap-2" novalidate>
             <div class="max-w-[360px]">
                 <x-ui::field.select name="leaverChargedThrough" :label="__('fees.calendar.leaver.label')" :options="$leaverChoices" :placeholder="false" />
+            </div>
+            <button type="submit" class="ui-btn ui-btn-primary">{{ __('ui.form.save') }}</button>
+        </form>
+    </section>
+
+    {{-- The school's one last day to earn a discount by paying in time (the pilot: 31 March), or none. --}}
+    <section class="ui-panel flex flex-col gap-3" aria-labelledby="calendar-last-day">
+        <h2 id="calendar-last-day" class="m-0 text-[18px]">{{ __('fees.calendar.last_day.title') }}</h2>
+        <p class="m-0 text-muted">{{ __('fees.calendar.last_day.hint') }}</p>
+        <form wire:submit="saveLastDay" class="flex flex-wrap items-end gap-2" novalidate>
+            <div class="max-w-[240px]">
+                <x-ui::field.select name="lastDayMonth" :label="__('fees.calendar.last_day.month')" :options="$lastDayMonths" :placeholder="__('fees.calendar.last_day.none')" />
+            </div>
+            <div class="max-w-[160px]">
+                <x-ui::field.text name="lastDayDay" :label="__('fees.calendar.last_day.day')" inputmode="numeric" />
             </div>
             <button type="submit" class="ui-btn ui-btn-primary">{{ __('ui.form.save') }}</button>
         </form>

@@ -49,6 +49,8 @@ use Carbon\CarbonImmutable;
  *   the run is charged at the full price (no rate) and carries the discount as an offer (InstalmentAmount::discount,
  *   the rate, the days), unless nothing would be left to pay net of it (ExpectedCharge::offerStands, R43). A run
  *   also ends where the pay-by days in force change, so each charge has one offer.
+ *   Where the school has a fixed last day (EnrolmentFacts::$offerLastDay), it stands in place of the days: a charge
+ *   made on or before it has until that day, and one made after it is the full price with no offer.
  * - Once heads, with the first instalment: the instalment, of the plan in force in the first billable month, that
  *   covers it, once it is due to be charged. `once_per_year` once per enrolment, `once_on_admission` once per student and on
  *   the first enrolment only (D10); both only for a student who joined on or after the fees start month (design
@@ -115,7 +117,7 @@ final class ExpectedCharges
 
             foreach ($heads as $head) {
                 if ($head->basis === FeeBasis::Plan) {
-                    $charges = [...$charges, ...self::planCharges($head, $months, $enrolment->classId, $assigned, $existingOf[$head->id] ?? [], $prices, $instalment, $dates, $rounding)];
+                    $charges = [...$charges, ...self::planCharges($head, $months, $enrolment->classId, $assigned, $existingOf[$head->id] ?? [], $prices, $instalment, $dates, $rounding, $enrolment->offerLastDay)];
                 }
             }
 
@@ -207,7 +209,7 @@ final class ExpectedCharges
      * @param  list<ExistingCharge>  $existing  this head's
      * @return list<ExpectedCharge>
      */
-    private static function planCharges(HeadFacts $head, array $months, string $classId, array $assigned, array $existing, PriceBook $prices, InstalmentFacts $instalment, ChargeDates $dates, RoundingMode $rounding): array
+    private static function planCharges(HeadFacts $head, array $months, string $classId, array $assigned, array $existing, PriceBook $prices, InstalmentFacts $instalment, ChargeDates $dates, RoundingMode $rounding, ?CarbonImmutable $offerLastDay): array
     {
         $chargeable = [];
         $priced = [];
@@ -238,6 +240,16 @@ final class ExpectedCharges
                 $charges[] = self::charge($head, $run, $run->months, $instalment, $price, $amount, $dates);
 
                 continue;
+            }
+            // The school's fixed last day stands in place of the days: a charge made after it is the full price with no
+            // offer, and one made on or before it has until that day.
+            if ($offerLastDay !== null) {
+                if ($dates->issuedOn->greaterThan($offerLastDay)) {
+                    $charges[] = self::charge($head, $run, $run->months, $instalment, $price, InstalmentAmount::of($price->amount, $run->months, '0', $rounding), $dates);
+
+                    continue;
+                }
+                $payBy = (int) $dates->issuedOn->diffInDays($offerLastDay);
             }
             // Issued in full, the discount to earn by paying within $payBy days (R29). A discount that rounds to
             // nothing is no offer (ExpectedCharge::offerStands), so the charge is the full price, as without days.
