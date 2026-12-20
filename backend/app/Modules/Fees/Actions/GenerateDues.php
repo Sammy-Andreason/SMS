@@ -92,36 +92,63 @@ final readonly class GenerateDues
             $locked = FeeEnrolmentLocks::feeEnrolmentsOf([$enrolment->student_id]);
             $feeEnrolment = $locked->firstWhere('id', $feeEnrolmentId) ?? throw new LogicException('The fee enrolment just ensured is the student\'s.');
 
-            $inputs = DuesInputs::read($enrolment, $feeEnrolment, $context);
-            $charges = $inputs->charges($asOf);
-            if ($charges === []) {
-                return GenerateResult::nothing();
-            }
-
-            // Step 6 before step 7: the payments whose lines hold the student's advance (design 5.5, C7a review I3).
-            $held = ApplyAdvance::lockHeld($enrolment->student_id, $asOf);
-            try {
-                $this->periods->lockOpen($asOf);
-            } catch (PostingRefused) {
-                return GenerateResult::noOpenMonth();
-            }
-
-            foreach ($charges as $expected) {
-                $this->issue($enrolment, $inputs->heads[$expected->headId], $expected, $inputs);
-            }
-            if ($held !== []) {
-                $this->advance->applyLocked($enrolment->student_id, $asOf, $held);
-            }
-
-            $conceded = [];
-            foreach ($charges as $expected) {
-                foreach ($expected->concessions as $written) {
-                    $conceded[] = $written->amount;
-                }
-            }
-
-            return GenerateResult::issued(count($charges), Money::sum(array_map(fn (ExpectedCharge $charge): Money => $charge->amount, $charges)), Money::sum($conceded));
+            return $this->generate($enrolment, $feeEnrolment, $asOf, $context, []);
         });
+    }
+
+    /**
+     * Charges $enrolment again, as of $asOf, for the months of $replaced: charges of it the caller has just cancelled
+     * in full, in this transaction (MoveToYearlyPlan, review I1). They are left out of the charges that exist, so
+     * their months are charged under the plan now in force, and every charge made is marked `replaces_cancelled`
+     * (the no-overlap rule lets such a charge cover a cancelled charge's months). Steps 3 to 5 of handle(), under
+     * the caller's locks: the student, the People enrolment ($enrolment, its academic year loaded) and every fee
+     * enrolment of the student, $feeEnrolment among them.
+     *
+     * @param  list<string>  $replaced
+     */
+    public function rechargeLocked(Enrolment $enrolment, FeeEnrolment $feeEnrolment, array $replaced, CarbonImmutable $asOf): GenerateResult
+    {
+        Transactions::requireTransaction('GenerateDues::rechargeLocked()');
+
+        return $this->generate($enrolment, $feeEnrolment, CalendarDay::of($asOf), new DuesContext, $replaced);
+    }
+
+    /**
+     * Steps 3 to 5, under the locks of steps 1 and 2.
+     *
+     * @param  list<string>  $replaced  charges cancelled in this transaction, to be charged again (rechargeLocked())
+     */
+    private function generate(Enrolment $enrolment, FeeEnrolment $feeEnrolment, CarbonImmutable $asOf, DuesContext $context, array $replaced): GenerateResult
+    {
+        $inputs = DuesInputs::read($enrolment, $feeEnrolment, $context, $replaced);
+        $charges = $inputs->charges($asOf);
+        if ($charges === []) {
+            return GenerateResult::nothing();
+        }
+
+        // Step 6 before step 7: the payments whose lines hold the student's advance (design 5.5, C7a review I3).
+        $held = ApplyAdvance::lockHeld($enrolment->student_id, $asOf);
+        try {
+            $this->periods->lockOpen($asOf);
+        } catch (PostingRefused) {
+            return GenerateResult::noOpenMonth();
+        }
+
+        foreach ($charges as $expected) {
+            $this->issue($enrolment, $inputs->heads[$expected->headId], $expected, $inputs, $replaced !== []);
+        }
+        if ($held !== []) {
+            $this->advance->applyLocked($enrolment->student_id, $asOf, $held);
+        }
+
+        $conceded = [];
+        foreach ($charges as $expected) {
+            foreach ($expected->concessions as $written) {
+                $conceded[] = $written->amount;
+            }
+        }
+
+        return GenerateResult::issued(count($charges), Money::sum(array_map(fn (ExpectedCharge $charge): Money => $charge->amount, $charges)), Money::sum($conceded));
     }
 
     /** handle(), with a refusal (a FieldError: no calendar, a posting the books refused) as a result. */
@@ -191,7 +218,7 @@ final readonly class GenerateDues
         return self::pendingAmong(new Collection([$enrolment]), $asOf, $context)['pending'] !== [];
     }
 
-    private function issue(Enrolment $enrolment, FeeHead $head, ExpectedCharge $expected, DuesInputs $inputs): void
+    private function issue(Enrolment $enrolment, FeeHead $head, ExpectedCharge $expected, DuesInputs $inputs, bool $replaces): void
     {
         $charge = FeeCharge::query()->create([
             'student_id' => $enrolment->student_id,
@@ -214,6 +241,8 @@ final readonly class GenerateDues
             'plan_discount_amount' => $expected->planDiscount,
             'plan_discount_rate' => $expected->planDiscountRate,
             'plan_discount_by' => $expected->planDiscountBy()?->toDateString(),
+            // Made in place of charges cancelled in this transaction (rechargeLocked()); only a plan charge is marked.
+            'replaces_cancelled' => $replaces && $expected->basis === FeeBasis::Plan,
         ]);
 
         $this->poster->post(ChargeIssued::request($charge->id, $enrolment->student_id, $head->income_account_id, $expected->amount, $expected->issuedOn, $charge->description));

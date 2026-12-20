@@ -40,6 +40,9 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  * cancellation or a write-off ends the offer: R31). All three null when there is none: the discount was taken at
  * issue, nothing is left to earn (R43), or the charge is no plan charge from the schedule.
  *
+ * `replaces_cancelled` (review I1): true on a plan charge made in place of instalments cancelled in the same step, when
+ * a family moves to the yearly plan (MoveToYearlyPlan). Such a charge may cover months a cancelled charge still names.
+ *
  * @property string $id
  * @property string $school_id
  * @property string $student_id
@@ -62,12 +65,13 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  * @property Money|null $plan_discount_amount
  * @property string|null $plan_discount_rate
  * @property CarbonImmutable|null $plan_discount_by
+ * @property bool $replaces_cancelled made in place of charges cancelled in the same step (MoveToYearlyPlan)
  * @property-read FeeHead $head
  * @property-read Enrolment $enrolment
  * @property-read Student $student
  * @property-read FeeScheduleLine|null $scheduleLine
  */
-#[Fillable(['student_id', 'enrolment_id', 'fee_head_id', 'source', 'basis', 'covers_from', 'covers_to', 'months', 'fee_plan_instalment_id', 'fee_schedule_line_id', 'unit_amount', 'amount', 'issued_on', 'due_on', 'description', 'origin_type', 'origin_id', 'plan_discount_amount', 'plan_discount_rate', 'plan_discount_by'])]
+#[Fillable(['student_id', 'enrolment_id', 'fee_head_id', 'source', 'basis', 'covers_from', 'covers_to', 'months', 'fee_plan_instalment_id', 'fee_schedule_line_id', 'unit_amount', 'amount', 'issued_on', 'due_on', 'description', 'origin_type', 'origin_id', 'plan_discount_amount', 'plan_discount_rate', 'plan_discount_by', 'replaces_cancelled'])]
 #[Classified(DataClass::Fact)]
 #[UseFactory(FeeChargeFactory::class)]
 class FeeCharge extends Model
@@ -161,6 +165,7 @@ class FeeCharge extends Model
             'plan_discount_amount' => MoneyCast::class,
             'plan_discount_rate' => 'decimal:6',
             'plan_discount_by' => 'immutable_date',
+            'replaces_cancelled' => 'boolean',
         ];
     }
 }

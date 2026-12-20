@@ -112,6 +112,10 @@
                         </div>
                         <button type="submit" class="ui-btn ui-btn-primary">{{ __('fees.setup.set_plan') }}</button>
                     </form>
+                    {{-- Review I1: how a family on instalments earns the yearly discount (MoveToYearlyPlan). --}}
+                    @if ($yearlyLastDay !== null)
+                        <p class="ui-note m-0" role="note">{{ __('fees.setup.yearly_hint', ['day' => $yearlyLastDay]) }}</p>
+                    @endif
                 @endif
             @endif
         </section>

@@ -8,6 +8,7 @@ use App\Modules\Fees\Actions\Concerns\ChangesFeeEnrolment;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeEnrolment;
+use App\Modules\Fees\Queries\FeeEnrolmentLocks;
 use App\Modules\Fees\Support\CalendarPlans;
 use App\Modules\People\Models\Enrolment;
 use App\Platform\Authorization\AccessContext;
@@ -32,12 +33,18 @@ use Illuminate\Support\Str;
  * (`plan`, `fees.setup.plan_not_in_calendar_for`, naming the first in student id order; pilot plan R41). Needs
  * fees.enrolment.manage. Once it commits, each enrolment's
  * dues are generated (GenerateDues, after commit).
+ *
+ * To the yearly plan at a school with a fixed last day for its pay-in-time discount (MoveToYearlyPlan::open(); review
+ * I1), a student whose month is already charged is moved by MoveToYearlyPlan (the unpaid instalments cancelled, the
+ * year charged whole), or the batch is refused naming them: `from_month`, `fees.setup.yearly_needs_unpaid_for` or
+ * `fees.setup.yearly_not_charged_for`. Such a batch takes the students' and the People enrolments' locks first, and
+ * every fee enrolment of the students, as a settlement does.
  */
 final readonly class SetPlanForMany
 {
     use ChangesFeeEnrolment;
 
-    public function __construct(private CurrentSchool $current, private EnsureFeeEnrolment $ensure) {}
+    public function __construct(private CurrentSchool $current, private EnsureFeeEnrolment $ensure, private MoveToYearlyPlan $yearly) {}
 
     /**
      * @param  list<string>  $enrolmentIds  People enrolments
@@ -63,8 +70,14 @@ final readonly class SetPlanForMany
                 throw new FieldError('form', 'fees.setup.not_found');
             }
 
+            $yearly = MoveToYearlyPlan::open($plan);
+            if ($yearly) {
+                MoveToYearlyPlan::lockFirst($enrolments);
+            }
             $feeEnrolmentIds = $enrolments->map(fn (Enrolment $enrolment): string => $this->ensureFor($enrolment))->values()->all();
-            $locked = FeeEnrolment::query()->whereIn('id', $feeEnrolmentIds)->orderBy('id')->lockForUpdate()->get();
+            $locked = $yearly
+                ? FeeEnrolmentLocks::feeEnrolmentsOf(array_values(array_unique($enrolments->map(fn (Enrolment $enrolment): string => $enrolment->student_id)->all())))->whereIn('id', $feeEnrolmentIds)->values()
+                : FeeEnrolment::query()->whereIn('id', $feeEnrolmentIds)->orderBy('id')->lockForUpdate()->get();
             // R41: the first student (in student id order) whose year's calendar has no rows of the plan.
             $billable = CalendarPlans::yearsWith($plan, array_values(array_unique($enrolments->map(fn (Enrolment $enrolment): string => $enrolment->academic_year_id)->values()->all())));
             $unbillable = $enrolments->first(fn (Enrolment $enrolment): bool => ! in_array($enrolment->academic_year_id, $billable, true));
@@ -74,6 +87,12 @@ final readonly class SetPlanForMany
             $covers = SetFeePlan::planCovers(array_values($locked->map(fn (FeeEnrolment $row): string => $row->enrolment_id)->all()));
             foreach ($locked as $row) {
                 try {
+                    $moved = $enrolments->get($row->enrolment_id);
+                    if ($yearly && $moved !== null && SetFeePlan::charged($row, $fromMonth, $covers[$row->enrolment_id] ?? [])) {
+                        $this->yearly->handle($moved, $row, $fromMonth, $userId);
+
+                        continue;
+                    }
                     SetFeePlan::applyLocked($row, $plan, $fromMonth, $userId, $covers[$row->enrolment_id] ?? []);
                 } catch (FieldError $e) {
                     $student = $enrolments->get($row->enrolment_id)->student ?? throw $e;
@@ -81,6 +100,8 @@ final readonly class SetPlanForMany
                     throw match ($e->messageKey) {
                         'fees.enrolment.month_after_period' => new FieldError('from_month', 'fees.setup.month_after_period_for', $name),
                         'fees.enrolment.month_charged' => new FieldError('from_month', 'fees.setup.month_charged_for', $name),
+                        'fees.enrolment.yearly_needs_unpaid' => new FieldError('from_month', 'fees.setup.yearly_needs_unpaid_for', $name),
+                        'fees.enrolment.yearly_not_charged' => new FieldError('from_month', 'fees.setup.yearly_not_charged_for', $name),
                         default => $e,
                     };
                 }

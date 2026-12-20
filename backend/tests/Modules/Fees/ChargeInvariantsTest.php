@@ -77,6 +77,27 @@ it('refuses two schedule charges of one head over the same month', function (): 
     expect(FeeCharge::query()->count())->toBe(5);
 });
 
+it('lets a charge made in place of cancelled instalments overlap them, and no other charge of its kind (review I1)', function (): void {
+    $enrolment = chargeSchool();
+    $tuition = FeeHead::factory()->create(['basis' => FeeBasis::Plan]);
+    $first = scheduleCharge($enrolment, $tuition, '2027-03-01', '2027-05-31');
+    expect($first->refresh()->replaces_cancelled)->toBeFalse();
+
+    // The year in place of the first instalment: over the same months, marked.
+    $year = scheduleCharge($enrolment, $tuition, '2027-03-01', '2028-02-29', ['replaces_cancelled' => true]);
+    expect($year->refresh()->replaces_cancelled)->toBeTrue();
+    // A second replacing charge over any of its months is refused, and a charge that replaces nothing is still held
+    // to the charges that replace nothing.
+    expect(fn () => scheduleCharge($enrolment, $tuition, '2027-06-01', '2027-08-31', ['replaces_cancelled' => true]))->toThrow(QueryException::class, 'fee_charges_replacing_no_overlap');
+    expect(fn () => scheduleCharge($enrolment, $tuition, '2027-05-01', '2027-05-31'))->toThrow(QueryException::class, 'fee_charges_no_overlap');
+
+    // Only a plan charge from the schedule replaces anything.
+    $development = FeeHead::factory()->create(['basis' => FeeBasis::OncePerYear]);
+    expect(fn () => scheduleCharge($enrolment, $development, '2027-03-01', '2028-02-29', ['replaces_cancelled' => true]))->toThrow(QueryException::class, 'replaces_cancelled_on_plan_charge');
+    expect(fn () => scheduleCharge($enrolment, $tuition, '2028-03-01', '2028-03-31', ['source' => ChargeSource::AdHoc, 'replaces_cancelled' => true]))->toThrow(QueryException::class, 'replaces_cancelled_on_plan_charge');
+    expect(FeeCharge::query()->count())->toBe(2);
+});
+
 it('refuses a second admission charge for a student', function (): void {
     $first = chargeSchool();
     $admission = FeeHead::factory()->create(['basis' => FeeBasis::OnceOnAdmission]);

@@ -202,7 +202,7 @@ final class BlueprintMacros
             $where = $command->get('where');
             $partial = is_string($where) ? " where ({$where})" : '';
 
-            return ["alter table {$this->wrapTable($blueprint)} add constraint {$this->wrap($blueprint->getTable().'_no_overlap')} exclude using gist (school_id with ={$keys}, {$range} with &&){$partial}"];
+            return ["alter table {$this->wrapTable($blueprint)} add constraint {$this->wrap($blueprint->getTable().'_'.$command->string('constraint')->toString())} exclude using gist (school_id with ={$keys}, {$range} with &&){$partial}"];
         });
 
         // A row points at two parents that must agree on $columns (an enrolment placement's enrolment and section
@@ -635,10 +635,10 @@ final class BlueprintMacros
         });
 
         // Rows of one school (and of the same $keys, when given; of those meeting $where, when given) may not have
-        // overlapping [start, end] dates.
-        Blueprint::macro('noOverlappingDates', function (string $start, string $end, array $keys = [], ?string $where = null): void {
+        // overlapping [start, end] dates. The constraint is {table}_{$name}: a table's second such rule names its own.
+        Blueprint::macro('noOverlappingDates', function (string $start, string $end, array $keys = [], ?string $where = null, string $name = 'no_overlap'): void {
             /** @var Blueprint $this */
-            $this->addCommand('noOverlappingDates', ['start' => $start, 'end' => $end, 'keys' => $keys, 'where' => $where]);
+            $this->addCommand('noOverlappingDates', ['start' => $start, 'end' => $end, 'keys' => $keys, 'where' => $where, 'constraint' => $name]);
         });
 
         // Each row's $first parent (in $firstTable) and $second parent (in $secondTable) must have equal $columns,

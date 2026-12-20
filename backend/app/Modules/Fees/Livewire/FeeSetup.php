@@ -26,6 +26,7 @@ use App\Modules\Fees\Support\FeeEnrolmentView;
 use App\Modules\Fees\Support\FeesStartState;
 use App\Modules\Fees\Support\GenerateTally;
 use App\Modules\Fees\Support\MonthLabels;
+use App\Modules\Fees\Support\PlanDiscountLastDay;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\School\Models\AcademicYear;
@@ -292,6 +293,8 @@ class FeeSetup extends Component
             'editing' => $editing,
             'months' => MonthLabels::options($this->offeredMonths()),
             'hasCalendar' => $year !== null && FeeMonths::forYear($year) !== [],
+            // The school's fixed last day for its pay-in-time discount, as "31 March", or null: the hint under the plan form.
+            'yearlyLastDay' => ($lastDay = PlanDiscountLastDay::stored()) === null ? null : PlanDiscountLastDay::label($lastDay),
             'hasPublished' => $year !== null && (new DuesContext)->hasPublished($year->id),
             'planOptions' => Options::fromEnum(FeePlan::class, 'fees.plan.'),
             'kindOptions' => Options::fromEnum(PeriodKind::class, 'fees.period_kind.'),
