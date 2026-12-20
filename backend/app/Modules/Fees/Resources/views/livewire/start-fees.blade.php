@@ -37,6 +37,25 @@
                 </dl>
             </section>
 
+            {{-- What is still to do before a student can be charged (full test walk 2, Major 7). --}}
+            @if ($todo !== null && $todo !== [])
+                <section class="ui-panel flex flex-col gap-2" aria-labelledby="fees-todo">
+                    <h2 id="fees-todo" class="m-0 text-[18px]">{{ __('fees.start.todo_title') }}</h2>
+                    <ol class="m-0 flex list-decimal flex-col gap-1.5 pl-5">
+                        @foreach ($todo as $step)
+                            <li>
+                                {{ $step['text'] }}
+                                @if ($step['url'] !== null)
+                                    <a href="{{ $step['url'] }}" class="underline">{{ __('fees.start.todo.open') }}</a>
+                                @endif
+                            </li>
+                        @endforeach
+                    </ol>
+                </section>
+            @elseif ($todo !== null)
+                <p class="ui-note ui-note-good m-0" role="status">{{ __('fees.start.todo_done') }}</p>
+            @endif
+
             {{-- The plan a student is billed on until one is set for them (pilot browser test, minor 21). --}}
             <div class="ui-panel">
                 <h2 class="mt-0 mb-1 text-[18px]">{{ __('fees.start.default_plan') }}</h2>

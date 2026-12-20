@@ -7,8 +7,12 @@ namespace App\Modules\Fees\Livewire;
 use App\Modules\Fees\Actions\SwitchFeesOn;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\FeesPermission;
+use App\Modules\Fees\Models\FeePlanInstalment;
+use App\Modules\Fees\Models\FeeScheduleVersion;
+use App\Modules\Fees\ScheduleStatus;
 use App\Modules\Fees\Support\DefaultPlanGuard;
 use App\Modules\Fees\Support\FeesStartState;
+use App\Modules\School\Models\AcademicYear;
 use App\Platform\Http\FieldInput;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\SchoolModules;
@@ -16,6 +20,7 @@ use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
+use App\Platform\Ui\RouteAccess;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Layout;
@@ -28,6 +33,9 @@ use Livewire\Component;
  * SwitchFeesOn seeds the template and switches fees on. Once started it shows what was set and lets the start month
  * be corrected until it is frozen (ruling C1), and the default plan a new student is billed on (D5; pilot browser test,
  * minor 21: no screen set it), saved through SaveSetting, whose guard refuses a plan a running year's calendar lacks.
+ * While fees are on it lists what is still to do before a student can be charged (full test walk 2, Major 7: it said
+ * "Fees are set up" with nothing configured): the current year's fee calendar, a published schedule, the students'
+ * fees; each with its page when the viewer may open it.
  * fees.setup.manage, re-checked on every write.
  */
 #[Layout('ui::layouts.school')]
@@ -96,10 +104,38 @@ class StartFees extends Component
             'started' => $startMonth?->translatedFormat('F Y'),
             'feesOn' => $modules->isOn('fees'),
             'ledgerOn' => $modules->isOn('ledger'),
-            'frozen' => $state->isFrozen(),
+            'frozen' => $frozen = $state->isFrozen(),
+            'todo' => $modules->isOn('fees') ? self::todo($frozen) : null,
             'months' => $switchOver === null ? [] : self::months($switchOver, $startMonth),
             'plans' => array_combine(array_column(FeePlan::cases(), 'value'), array_map(fn (FeePlan $plan): string => (string) __('fees.plan.'.$plan->value), FeePlan::cases())),
         ])->title(__('fees.start.title'));
+    }
+
+    /**
+     * What is still to do before a student can be charged, in the order it is done: the current year's fee calendar
+     * (none while no year is current), a published schedule, and the first student's fees ($frozen: a fee enrolment
+     * exists). Each step with its page for a viewer who may open it.
+     *
+     * @return list<array{text: string, url: string|null}>
+     */
+    private static function todo(bool $frozen): array
+    {
+        $year = AcademicYear::current();
+        $steps = [
+            'calendar' => ['fees.calendar', $year !== null && FeePlanInstalment::query()->where('academic_year_id', $year->id)->exists()],
+            'schedule' => ['fees.schedule', FeeScheduleVersion::query()->where('status', ScheduleStatus::Published)->exists()],
+            'students' => ['fees.setup', $frozen],
+        ];
+        $school = app(CurrentSchool::class)->require();
+        $access = app(RouteAccess::class);
+        $todo = [];
+        foreach ($steps as $step => [$route, $done]) {
+            if (! $done) {
+                $todo[] = ['text' => (string) __("fees.start.todo.{$step}"), 'url' => $access->mayOpen($route) ? route($route, ['school' => $school]) : null];
+            }
+        }
+
+        return $todo;
     }
 
     /**
