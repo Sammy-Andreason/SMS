@@ -92,7 +92,8 @@ final readonly class RecordTransfer
             // A float or cash on hand: the refusal states what it can give.
             $available = $this->accounts->canLeave($in->fromAccountId, $entryDate);
             if ($in->amount->compare($available) > 0) {
-                throw new FieldError('amount', $guarded[$in->fromAccountId] ? 'banking.transfer.float_overdrawn' : 'banking.transfer.cash_overdrawn', ['available' => $available->format()]);
+                $holds = ['available' => $available->format()];
+                throw $guarded[$in->fromAccountId] ? new FieldError('amount', 'banking.transfer.float_overdrawn', $holds) : new FieldError('amount', 'banking.transfer.cash_overdrawn', $holds);
             }
         }
 

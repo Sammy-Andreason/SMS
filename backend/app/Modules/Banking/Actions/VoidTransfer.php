@@ -81,7 +81,8 @@ final readonly class VoidTransfer
                 // refusal states what it can give back.
                 $available = $this->accounts->canLeave($locked->to_account_id, $day);
                 if ($locked->amount->compare($available) > 0) {
-                    throw new FieldError('transfer', $guarded[$locked->to_account_id] ? 'banking.transfer.void.float_overdrawn' : 'banking.transfer.void.cash_overdrawn', ['available' => $available->format()]);
+                    $holds = ['available' => $available->format()];
+                    throw $guarded[$locked->to_account_id] ? new FieldError('transfer', 'banking.transfer.void.float_overdrawn', $holds) : new FieldError('transfer', 'banking.transfer.void.cash_overdrawn', $holds);
                 }
             }
 
