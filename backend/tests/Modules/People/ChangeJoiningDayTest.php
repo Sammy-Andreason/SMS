@@ -175,7 +175,8 @@ it('changes the joining day on the student edit screen, under Office, and shows 
     // Corrected by someone else behind the open form: saving another Office field does not write the day the form
     // was opened with back, and the form then shows the stored day (review M2).
     inSchool($school, fn () => app(ChangeJoiningDay::class)->handle(Enrolment::query()->findOrFail($enrolment->id), CarbonImmutable::parse('2026-03-09')));
-    $form->set('details.officeRemarks', 'Came from the import')->call('save')->assertHasNoErrors()->assertSet('joinedOn', '2026-03-09');
+    $form->set('details.officeRemarks', 'Came from the import')->call('save')->assertHasNoErrors();
+    $form->assertSet('joinedOn', '2026-03-09');
     expect($stored())->toBe('2026-03-09');
     $form->set('joinedOn', '2026-03-02')->call('save')->assertHasNoErrors();
     expect($stored())->toBe('2026-03-02');
