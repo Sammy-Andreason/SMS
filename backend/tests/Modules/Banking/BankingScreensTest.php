@@ -298,7 +298,7 @@ it('renders Void as a button for the row, asks with the amount and date, and sho
     $list->call('askVoidOf', $topUp->id)->assertSee(__('banking.transfers.void_confirm', ['amount' => 'Nu. 1,000.00', 'date' => '15 Nov 2026']));
     $list->set('reason', 'Wrong amount')->call('void');
     $list->assertHasErrors(['formError']);
-    $list->assertSet('asking', '')->assertSee(__('banking.transfer.void.float_overdrawn'));
+    $list->assertSet('asking', '')->assertSee(__('banking.transfer.void.float_overdrawn', ['available' => 'Nu. 700.00']));
     expect($topUp->fresh()?->voided_at)->toBeNull();
 });
 

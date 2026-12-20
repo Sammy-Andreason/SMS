@@ -45,7 +45,7 @@ use Illuminate\Http\UploadedFile;
  * SHARE (ChartAccounts::lockPostable() with AccountFilter::purchase(), step 5a; `expense_account_id|payables.petty_cash.expense_invalid`); the spent date
  * not after today nor before the switch-over date; a closed month refused (`spent_on|payables.petty_cash.period_closed`)
  * unless the accountant asks to post on today's date instead (`$postToday`, design 5.4; Periods::lockOpenOrToday(), the
- * one rule, step 6). Then the float's balance, read under the lock (MoneyAccounts::assertHolds(), M7): the voucher
+ * one rule, step 6). Then the float's balance, read under the lock (MoneyAccounts::canLeave(), M7): the voucher
  * lowers the float's balance at the end of every day from its entry date on, so it may not take any of those days below
  * nothing (`amount|payables.petty_cash.overdrawn`), today's included; a voucher dated back across a later spend and a
  * later top-up is refused when the float did not hold it on a day between. Then the number (step 7) and the Poster
@@ -117,7 +117,10 @@ final readonly class RecordPettyCashVoucher
         [$entryDate, $year] = $this->periods->lockOpenOrToday($in->spentOn, $in->postToday, 'spent_on', self::PERIOD_CLOSED, self::PERIOD_MISSING);
         // The lowest the float stands at the end of any day from the entry date to today, before this voucher: the
         // voucher lowers every one of those days, so none may fall below nothing (E4 fix I1).
-        $this->accounts->assertHolds($in->accountId, $entryDate, $in->amount, new FieldError('amount', 'payables.petty_cash.overdrawn'));
+        $available = $this->accounts->canLeave($in->accountId, $entryDate);
+        if ($in->amount->compare($available) > 0) {
+            throw new FieldError('amount', 'payables.petty_cash.overdrawn', ['available' => $available->format()]);
+        }
         $voucherNo = $this->numbering->formatted(self::COUNTER, self::FORMAT, $year)->number;
 
         $voucher = new PettyCashVoucher([

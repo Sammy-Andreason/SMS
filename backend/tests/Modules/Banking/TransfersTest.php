@@ -172,6 +172,9 @@ it('a transfer out of petty cash may not take the float below nothing on any day
     // would leave the 12th below nothing.
     expect(refusedWith(fn () => Banking::transfer('1020', '1100', 500, '2026-11-10')))->toBe('amount|banking.transfer.float_overdrawn')
         ->and(refusedWith(fn () => Banking::transfer('1020', '1010', 5_401)))->toBe('amount|banking.transfer.float_overdrawn')
+        // Each states what the float can give from that day on.
+        ->and(refusalMessage(fn () => Banking::transfer('1020', '1100', 500, '2026-11-10')))->toBe(__('banking.transfer.float_overdrawn', ['available' => 'Nu. 400.00']))->toContain('Nu. 400.00')
+        ->and(refusalMessage(fn () => Banking::transfer('1020', '1010', 5_401)))->toContain('Nu. 5,400.00')
         ->and(MoneyTransfer::query()->count())->toBe(0);
 
     Banking::transfer('1020', '1100', 400, '2026-11-10');
@@ -190,6 +193,7 @@ it('the void of a top-up may not take the float below nothing, and a top-up void
 
     // The float spent Nu. 300 of the top-up: taking the top-up back would leave it at Nu. -300.
     expect(refusedWith(fn () => app(VoidTransfer::class)->handle($topUp, 'Wrong amount')))->toBe('transfer|banking.transfer.void.float_overdrawn')
+        ->and(refusalMessage(fn () => app(VoidTransfer::class)->handle($topUp, 'Wrong amount')))->toBe(__('banking.transfer.void.float_overdrawn', ['available' => 'Nu. 700.00']))->toContain('Nu. 700.00')
         ->and($topUp->fresh()?->voided_at)->toBeNull();
 
     // A second top-up, voided the same day before any of it was spent, goes through.

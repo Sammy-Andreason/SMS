@@ -347,6 +347,18 @@ function refusedWith(Closure $action): ?string
     return null;
 }
 
+/** The translated message $action is refused with (a FieldError's, with its figures filled in), or null. */
+function refusalMessage(Closure $action): ?string
+{
+    try {
+        $action();
+    } catch (FieldError $e) {
+        return $e->message();
+    }
+
+    return null;
+}
+
 // --- Shared helpers of the People and audit tests (here, so a focused run of one file finds them) ---
 
 /**

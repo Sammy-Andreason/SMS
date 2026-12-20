@@ -36,7 +36,7 @@ use Carbon\CarbonImmutable;
  * the day not after today nor before the switch-over date (BooksSetup::assertEntryDay()); a closed month refused
  * (`transferred_on|banking.transfer.period_closed`) unless the accountant asks to post on today's date instead
  * (`$postToday`, design 5.4; Periods::lockOpenOrToday(), step 6). Then a float it leaves, read under its lock
- * (MoneyAccounts::assertHolds()): the transfer lowers its balance at the end of every day from the entry date on, so
+ * (MoneyAccounts::canLeave()): the transfer lowers its balance at the end of every day from the entry date on, so
  * none of those days may fall below nothing (`amount|banking.transfer.float_overdrawn`; the ruling over plan note M7).
  * Cash on hand it leaves is held to the same rule (`amount|banking.transfer.cash_overdrawn`, naming what can leave:
  * the owner's ruling after full test walk 2, Major 1). A transfer into either, or out of a bank, is not checked. Then
@@ -88,13 +88,11 @@ final readonly class RecordTransfer
         $this->accounts->assertTakes($in->toAccountId, null, $to, $to);
         $this->books->assertEntryDay($in->transferredOn, new FieldError('transferred_on', 'banking.transfer.date_future'), new FieldError('transferred_on', 'banking.transfer.before_switch_over'));
         [$entryDate] = $this->periods->lockOpenOrToday($in->transferredOn, $in->postToday, 'transferred_on', self::PERIOD_CLOSED, self::PERIOD_MISSING);
-        if (($guarded[$in->fromAccountId] ?? null) === true) {
-            $this->accounts->assertHolds($in->fromAccountId, $entryDate, $in->amount, new FieldError('amount', 'banking.transfer.float_overdrawn'));
-        }
-        if (($guarded[$in->fromAccountId] ?? null) === false) {
+        if (isset($guarded[$in->fromAccountId])) {
+            // A float or cash on hand: the refusal states what it can give.
             $available = $this->accounts->canLeave($in->fromAccountId, $entryDate);
             if ($in->amount->compare($available) > 0) {
-                throw new FieldError('amount', 'banking.transfer.cash_overdrawn', ['available' => $available->format()]);
+                throw new FieldError('amount', $guarded[$in->fromAccountId] ? 'banking.transfer.float_overdrawn' : 'banking.transfer.cash_overdrawn', ['available' => $available->format()]);
             }
         }
 

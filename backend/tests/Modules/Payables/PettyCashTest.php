@@ -173,6 +173,8 @@ it('a voucher cannot overdraw the float', function (): void {
     // below nothing on any day a voucher is entered.
     PettyCash::fund(5_000, '2026-11-14');
     expect(refusedWith(fn () => PettyCash::spend(500, '2026-11-04')))->toBe('amount|payables.petty_cash.overdrawn')
+        // The refusal states what the float can give (full test fix round, the builder's "not done").
+        ->and(refusalMessage(fn () => PettyCash::spend(500, '2026-11-04')))->toBe(__('payables.petty_cash.overdrawn', ['available' => 'Nu. 200.00']))->toContain('Nu. 200.00')
         ->and(PettyCash::spend(200, '2026-11-04')->amount->format())->toBe('Nu. 200.00')
         ->and(PettyCash::spend(5_000 - 3_000, '2026-11-15')->amount->format())->toBe('Nu. 2,000.00')
         ->and(PettyCash::balance()->format())->toBe('Nu. 3,000.00')
