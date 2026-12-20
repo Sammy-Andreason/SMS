@@ -52,8 +52,9 @@ use LogicException;
  * refund's, it is the school's own outgoing transfer or cheque, which no receipt or deposit can share by mistake.
  *
  * Lock order (design 5.5): the student FOR KEY SHARE, their fee enrolments FOR UPDATE, the release FOR UPDATE
- * (Concerns\HandlesDepositReleases::lockRelease()), the month of $paidOn FOR SHARE (Periods::lockOpen), then the RF-
- * number before the journal's (counter order, as MarkRefundPaid).
+ * (Concerns\HandlesDepositReleases::lockRelease()), the balance lock of the account paid from when it is cash on
+ * hand (MoneyAccounts::lockCash(), before the month, as every other writer of that balance), the month of $paidOn FOR
+ * SHARE (Periods::lockOpen), then the RF- number before the journal's (counter order, as MarkRefundPaid).
  */
 final readonly class MarkDepositReleasePaid
 {
