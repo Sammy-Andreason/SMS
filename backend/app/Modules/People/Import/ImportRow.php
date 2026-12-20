@@ -60,6 +60,15 @@ final class ImportRow
     }
 
     /**
+     * The joining date cell as Y-m-d (DD/MM/YYYY turned round, as the other dates); '' when blank, and anything else
+     * as it is, for the validator to refuse.
+     */
+    public function joiningDate(): string
+    {
+        return self::date($this->get(ImportTemplate::JOINING_DATE));
+    }
+
+    /**
      * The values of SaveStudent's unique fields as compared: as stored, the CID by its blind index (null when blank
      * or not valid).
      *
@@ -165,6 +174,8 @@ final class ImportRow
         $column = match ($parts[0]) {
             'guardians' => ($parts[1] ?? '').'_'.($parts[2] ?? 'name'),
             'emergency_contacts' => 'emergency_'.($parts[2] ?? 'name'),
+            // The enrolment's joining day is the row's joining date (blank: the day of the import).
+            'joined_on' => ImportTemplate::JOINING_DATE,
             default => $field,
         };
 

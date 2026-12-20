@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Livewire\Students;
 
+use App\Modules\People\Actions\ChangeJoiningDay;
 use App\Modules\People\Actions\SaveEmergencyContacts;
 use App\Modules\People\Actions\SaveQuestionnaire;
 use App\Modules\People\Actions\SaveStudent;
@@ -19,11 +20,13 @@ use App\Modules\People\Questionnaires\Definition;
 use App\Modules\People\Questionnaires\QuestionnaireView;
 use App\Modules\People\Questionnaires\Sensitivity;
 use App\Modules\People\SlotChange;
+use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\RequiresPermission;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
@@ -75,6 +78,16 @@ class Edit extends Component
     #[Locked]
     public array $slotChanges = [];
 
+    /**
+     * The day the student joined this year's class, as typed (the Office tab; full test walk 1 M5). Empty, and not
+     * shown, while the student has no enrolment in the current year.
+     */
+    public string $joinedOn = '';
+
+    /** Whether the student had an enrolment in the current year when the form opened ($joinedOn is its day). */
+    #[Locked]
+    public bool $joinedOnEditable = false;
+
     /** This request's student row (not state: private). */
     private ?Student $loaded = null;
 
@@ -85,6 +98,9 @@ class Edit extends Component
         $this->recordId = $student->id;
         $this->loaded = $student;
         $this->fillRecord($student);
+        $current = $student->currentEnrolment;
+        $this->joinedOnEditable = $current !== null;
+        $this->joinedOn = $current?->joined_on->toDateString() ?? '';
         $this->tab = in_array($this->tab, self::TABS, true) ? $this->tab : 'student';
 
         if ($this->tab === 'questionnaire') {
@@ -313,6 +329,20 @@ class Edit extends Component
      * (STUDENT_FIELDS' sections) are one SaveStudent call, whichever of them is open, so an edit on one is never
      * dropped by a save from another. The saved part is read back (as stored: a phone normalised, a text trimmed).
      */
+    /** The Office tab's joining day, when the student has an enrolment this year: ChangeJoiningDay, which writes only a changed day. */
+    private function saveJoiningDay(): void
+    {
+        $enrolment = $this->joinedOnEditable ? $this->record()->currentEnrolment : null;
+        if ($enrolment === null) {
+            return;
+        }
+
+        NestedFieldError::within('enrolment', function () use ($enrolment): void {
+            $day = FieldInput::requiredDate($this->joinedOn, new FieldError('joined_on', 'people.admission.joined_on_invalid'), new FieldError('joined_on', 'people.admission.joined_on_required'));
+            app(ChangeJoiningDay::class)->handle($enrolment, CarbonImmutable::parse($day));
+        });
+    }
+
     private function saveTab(): void
     {
         $student = $this->record();
@@ -343,7 +373,14 @@ class Edit extends Component
                 app(SaveEmergencyContacts::class)->handle($student, $this->contactRows());
                 $this->fillContacts($student);
             } else {
-                $this->loaded = NestedFieldError::within('student', fn (): Student => app(SaveStudent::class)->handle($this->studentData(array_keys(self::STUDENT_FIELDS)), $student));
+                // One transaction: a refused joining day saves nothing of the tab, and the other way round.
+                $this->loaded = Transactions::run(function () use ($student, $tab): Student {
+                    if ($tab === 'office') {
+                        $this->saveJoiningDay();
+                    }
+
+                    return NestedFieldError::within('student', fn (): Student => app(SaveStudent::class)->handle($this->studentData(array_keys(self::STUDENT_FIELDS)), $student));
+                });
                 $this->fillDetails($this->loaded);
             }
 

@@ -7,6 +7,8 @@
     @if (($joinedOnMoved ?? null) !== null)
         <p class="ui-note ui-note-warn m-0 md:col-span-2" role="status">{{ $joinedOnMoved }}</p>
     @endif
+@elseif (($joinedOnEditable ?? false) === true)
+    <x-ui::field.date name="joinedOn" :label="__('people.students.field.joined_on')" :hint="__('people.students.joined_on_edit_hint')" required />
 @endif
 <x-ui::field.date name="details.applicationDate" :label="__('people.students.field.application_date')" />
 <x-ui::field.text name="details.applicationNo" :label="__('people.students.field.application_no')" />

@@ -20,8 +20,8 @@ use Illuminate\Support\Facades\DB;
  * Saves a confirmed student import (Task 16), in the school it was uploaded in, in one transaction under a lock on
  * the import: only an import ConfirmStudentImport marked committing, with no errors and its rows still held, so a
  * second run (or a second job) does nothing. Every row goes through StudentRowImporter (SaveStudent,
- * SaveStudentGuardians, EnrolStudent) into its section of the current year, joining on the school's today kept
- * within that year (AcademicYear::clamp). Then the stored rows are purged and the import is committed.
+ * SaveStudentGuardians, EnrolStudent) into its section of the current year, joining on the row's joining date, or
+ * with none on the school's today kept within that year (AcademicYear::clamp). Then the stored rows are purged and the import is committed.
  *
  * Refused (nothing saved, the import failed, rows purged): no current year any more, the school's today past its
  * last day, or another year current than the one the rows were validated against (each on the header row), or a row

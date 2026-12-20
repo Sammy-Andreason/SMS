@@ -20,7 +20,7 @@ use OpenSpout\Common\Entity\Row;
 final class StudentSheetReader
 {
     /** The columns that hold a date. */
-    public const array DATE_COLUMNS = ['date_of_birth', 'application_date'];
+    public const array DATE_COLUMNS = ['date_of_birth', 'application_date', ImportTemplate::JOINING_DATE];
 
     /**
      * The most data rows one file may hold. The commit saves every row in one transaction, and its time per row

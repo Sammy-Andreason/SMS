@@ -38,6 +38,8 @@ final class ImportContext
         private readonly array $sections,
         private readonly array $taken,
         public readonly GuardianLedger $guardians,
+        /** The school's today (Y-m-d): the last joining date a row may give. */
+        public readonly string $today,
     ) {}
 
     /**
@@ -84,7 +86,7 @@ final class ImportContext
             }
         }
 
-        return new self($year, $year === null ? [] : self::sectionsOf($year), $taken, $ledger);
+        return new self($year, $year === null ? [] : self::sectionsOf($year), $taken, $ledger, app(SchoolClock::class)->today()->toDateString());
     }
 
     /**

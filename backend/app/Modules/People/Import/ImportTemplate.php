@@ -35,20 +35,27 @@ final class ImportTemplate
     /** The columns every row fills in (last_name is SaveStudent's); a row also needs a reachable guardian. */
     public const array REQUIRED = ['admission_no', 'first_name', 'last_name', 'class', 'section'];
 
+    /**
+     * The day the student joined their class this year (full test walk 1 M5): optional, blank is the day of the import.
+     * The enrolment's, not SaveStudent's, so it is not one of STUDENT.
+     */
+    public const string JOINING_DATE = 'joining_date';
+
     public const string FILENAME = 'student-import-template.xlsx';
 
     /** @var list<string>|null */
     private static ?array $columns = null;
 
     /**
-     * The header row, in order: the student, class and section, the emergency contact, then each guardian slot.
+     * The header row, in order: the student, class and section, the joining date, the emergency contact, then each
+     * guardian slot.
      *
      * @return list<string>
      */
     public static function columns(): array
     {
         if (self::$columns === null) {
-            $columns = [...self::STUDENT, 'class', 'section'];
+            $columns = [...self::STUDENT, 'class', 'section', self::JOINING_DATE];
             foreach (self::EMERGENCY_FIELDS as $field) {
                 $columns[] = "emergency_{$field}";
             }

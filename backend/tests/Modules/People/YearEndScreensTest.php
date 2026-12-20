@@ -221,6 +221,11 @@ it('shows the leaving refusals under their fields, the fees refusal to void amon
         {
             return new FieldError('enrolment', 'fees.enrolment.has_money');
         }
+
+        public function refusalToMoveJoiningDay(Enrolment $enrolment, CarbonImmutable $to): ?FieldError
+        {
+            return null;
+        }
     });
     $screen->set('leftOn', '2026-10-31')->set('upcomingEnrolment', 'void')->call('askLeave')->call('save')
         ->assertSee(__('fees.enrolment.has_money'))
@@ -533,6 +538,11 @@ it('leaves the caller\'s student as it was when SaveStudent refuses after fillin
         public function refusalToVoid(Enrolment $enrolment): FieldError
         {
             return new FieldError('enrolment', 'fees.enrolment.has_money');
+        }
+
+        public function refusalToMoveJoiningDay(Enrolment $enrolment, CarbonImmutable $to): ?FieldError
+        {
+            return null;
         }
     });
 
