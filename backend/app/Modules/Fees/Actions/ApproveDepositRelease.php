@@ -34,7 +34,9 @@ use Illuminate\Support\Str;
  * fees.deposit.approve who is not its maker, even one holding both roles (D34, ApprovalGuard, asked first). Refused
  * unless it still waits (`decision`, `fees.deposit.release.not_requested`: a second click, or another approver
  * first); with a fees part above what the student owes now (`decision`, `fees.deposit.release.more_than_owed_now`:
- * charges were paid or cancelled since it was asked, so the accountant asks again; R119); and in a closed month
+ * charges were paid or cancelled since it was asked, so the accountant asks again; R119); with a refund part while the
+ * student would still owe fees after the fees part, where the school has its no-due rule on (`decision`,
+ * `fees.deposit.release.fees_owed_now`: fees came to be owed since it was asked); and in a closed month
  * (`entry_date`, `ledger.period_closed`). In one transaction, dated the school's today, in this order and no other
  * (review I7: RecordDeposit takes its `deposit` number before the journal's, and both are counter rows held to
  * commit, so the other order would deadlock against it):
@@ -78,10 +80,13 @@ final readonly class ApproveDepositRelease
             $held = [];
             if ($usesFees) {
                 $held = ApplyAdvance::lockHeld($locked->student_id, $today);
-                if ($locked->fees_amount->compare(self::owedNow($locked->student_id, $today, $held)) > 0) {
-                    throw new FieldError('decision', 'fees.deposit.release.more_than_owed_now');
-                }
             }
+            $owed = self::owedNow($locked->student_id, $today, $usesFees ? $held : null);
+            if ($locked->fees_amount->compare($owed) > 0) {
+                throw new FieldError('decision', 'fees.deposit.release.more_than_owed_now');
+            }
+            // The school's no-due rule again: fees may have come to be owed since it was asked.
+            self::assertNoDuesLeft($locked->refund_amount, $locked->fees_amount, $owed, 'decision', 'fees.deposit.release.fees_owed_now');
             $year = $this->periods->lockOpen($today);
             $payment = null;
             $line = null;

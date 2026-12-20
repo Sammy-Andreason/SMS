@@ -8,9 +8,11 @@ use App\Modules\Fees\Calculation\HeldAdvance;
 use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Fees\Support\DepositNumbers;
 use App\Platform\Approvals\ApprovalGuard;
 use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
+use App\Platform\Settings\Settings;
 use Carbon\CarbonImmutable;
 
 /**
@@ -24,6 +26,7 @@ use Carbon\CarbonImmutable;
  *   (`decision`, `fees.deposit.release.not_requested`: a second click, or another approver first).
  * - owedNow(): what a fees part may be (R27, R116): Outstanding::owedNow(), the one statement of it (N9), with the
  *   advance read under the locks when the caller has it.
+ * - assertNoDuesLeft(): the school's no-due rule for a part paid back, when it is asked and again when it is approved.
  */
 trait HandlesDepositReleases
 {
@@ -52,6 +55,20 @@ trait HandlesDepositReleases
     private static function syncFrom(FeeDepositRelease $release, FeeDepositRelease $locked): void
     {
         $release->setRawAttributes($locked->getAttributes(), true);
+    }
+
+    /**
+     * The school's no-due rule (`fees.deposit.refund_needs_no_dues`, off by default; the pilot accountant's answers 10
+     * and 12): a release that pays any of the deposit back ($refund above nothing) is refused under $field with
+     * $messageKey while the student would still owe fees once its own fees part is taken ($owed, as owedNow() gives
+     * it, less $fees). The message says what is owed now (`:owed`) and what the release would leave owed (`:left`).
+     * A release with no refund part (damages, fees) is never refused by it.
+     */
+    private static function assertNoDuesLeft(Money $refund, Money $fees, Money $owed, string $field, string $messageKey): void
+    {
+        if ($refund->isPositive() && $owed->compare($fees) > 0 && app(Settings::class)->bool(DepositNumbers::REFUND_NEEDS_NO_DUES_SETTING)) {
+            throw new FieldError($field, $messageKey, ['owed' => $owed->format(), 'left' => $owed->minus($fees)->format()]);
+        }
     }
 
     /**

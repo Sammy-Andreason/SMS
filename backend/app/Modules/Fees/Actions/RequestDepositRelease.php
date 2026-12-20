@@ -38,7 +38,9 @@ use Illuminate\Database\QueryException;
  * than the student holds now, counting every release that still holds (`form`, `fees.deposit.release.more_than_held`;
  * the trigger is the backstop, answered the same way); another release of the student still waiting (`form`,
  * `fees.deposit.release.open_request`: one at a time); a fees part above what the student owes now (`fees_amount`,
- * `fees.deposit.release.more_than_owed`; R27, R116).
+ * `fees.deposit.release.more_than_owed`; R27, R116); and, where the school has its no-due rule on
+ * (`fees.deposit.refund_needs_no_dues`), a refund part while the student would still owe fees after the fees part
+ * (`refund_amount`, `fees.deposit.release.fees_owed`, saying what is owed).
  *
  * Idempotent by the form's id (design 5.3, Platform\Database\FormId), as RequestRefund: a resent save returns the
  * release saved under it; another submission under the id is `form`, `fees.deposit.release.changed`; an id no UUID,
@@ -99,9 +101,11 @@ final readonly class RequestDepositRelease
         if (FeeDepositRelease::query()->where('student_id', $studentId)->where('status', DepositReleaseStatus::Requested)->exists()) {
             throw new FieldError('form', 'fees.deposit.release.open_request');
         }
-        if ($fees->compare(self::owedNow($studentId, $today)) > 0) {
+        $owed = self::owedNow($studentId, $today);
+        if ($fees->compare($owed) > 0) {
             throw new FieldError('fees_amount', 'fees.deposit.release.more_than_owed');
         }
+        self::assertNoDuesLeft($refund, $fees, $owed, 'refund_amount', 'fees.deposit.release.fees_owed');
 
         $release = (new FeeDepositRelease)->forceFill([
             'id' => $id,

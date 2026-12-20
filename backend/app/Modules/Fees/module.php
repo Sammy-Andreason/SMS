@@ -25,6 +25,7 @@ use App\Modules\Fees\Reports\VoidedReceipts;
 use App\Modules\Fees\Support\AttentionHomeCard;
 use App\Modules\Fees\Support\ClaimsHomeCard;
 use App\Modules\Fees\Support\DefaultPlanGuard;
+use App\Modules\Fees\Support\DepositNumbers;
 use App\Modules\Fees\Support\DepositReleasesNavShown;
 use App\Modules\Fees\Support\FeesReady;
 use App\Modules\Fees\Support\FeesSourceLink;
@@ -150,6 +151,10 @@ return [
         // The security deposit (pilot plan B2.2a, R39): the school's standard amount, which only pre-fills the form and
         // drives the "no deposit yet" list (never billed, R8; not set by default), and the DEP- receipts' own format.
         'fees.deposit.amount' => ['type' => 'money', 'default' => null, 'nullable' => true, 'permission' => PermissionRegistry::SETTINGS_MONEY],
+        // The pilot accountant's answers 10 and 12 of 21 December 2026 (the deposit is refunded against a no-due
+        // certificate): on, a release that pays any of the deposit back is refused while the student would still owe
+        // fees after its own fees part. Off, the default: as before, the principal decides. Settings, Money.
+        DepositNumbers::REFUND_NEEDS_NO_DUES_SETTING => ['type' => 'bool', 'default' => false, 'permission' => PermissionRegistry::SETTINGS_MONEY],
         'fees.deposit.format' => ['type' => 'string', 'default' => 'DEP-{FY}-{000000}', 'rules' => $numbered, 'permission' => PermissionRegistry::SETTINGS_MONEY],
         'fees.opening.format' => ['type' => 'string', 'default' => 'OPN-{FY}-{000000}', 'rules' => $numbered, 'permission' => 'fees.setup.manage'],
         // D53: opening arrears get no SMS reminder unless the school asks (set on the start page).

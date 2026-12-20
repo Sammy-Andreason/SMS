@@ -21,6 +21,12 @@ final class DepositNumbers
     public const string AMOUNT_SETTING = 'fees.deposit.amount';
 
     /**
+     * The bool setting (off by default) under which no part of a deposit is paid back while the student owes fees: the
+     * school's no-due rule (RequestDepositRelease, ApproveDepositRelease).
+     */
+    public const string REFUND_NEEDS_NO_DUES_SETTING = 'fees.deposit.refund_needs_no_dues';
+
+    /**
      * The next `DEP-` number of the financial year $year (its name, as the month lock answers it): taken after the
      * month's lock and before the journal's number (Counter order). RecordDeposit and ApproveDepositRelease.
      */
