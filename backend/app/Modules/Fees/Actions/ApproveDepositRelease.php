@@ -86,7 +86,10 @@ final readonly class ApproveDepositRelease
                 throw new FieldError('decision', 'fees.deposit.release.more_than_owed_now');
             }
             // The school's no-due rule again: fees may have come to be owed since it was asked.
-            self::assertNoDuesLeft($locked->refund_amount, $locked->fees_amount, $owed, 'decision', 'fees.deposit.release.fees_owed_now');
+            $left = self::duesLeft($locked->refund_amount, $locked->fees_amount, $owed);
+            if ($left !== null) {
+                throw new FieldError('decision', 'fees.deposit.release.fees_owed_now', $left);
+            }
             $year = $this->periods->lockOpen($today);
             $payment = null;
             $line = null;

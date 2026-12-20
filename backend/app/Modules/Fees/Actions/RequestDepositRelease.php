@@ -105,7 +105,10 @@ final readonly class RequestDepositRelease
         if ($fees->compare($owed) > 0) {
             throw new FieldError('fees_amount', 'fees.deposit.release.more_than_owed');
         }
-        self::assertNoDuesLeft($refund, $fees, $owed, 'refund_amount', 'fees.deposit.release.fees_owed');
+        $left = self::duesLeft($refund, $fees, $owed);
+        if ($left !== null) {
+            throw new FieldError('refund_amount', 'fees.deposit.release.fees_owed', $left);
+        }
 
         $release = (new FeeDepositRelease)->forceFill([
             'id' => $id,
