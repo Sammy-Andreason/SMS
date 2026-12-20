@@ -67,7 +67,7 @@ class Modules extends Component
      */
     private function setupHelpFor(string $module): ?array
     {
-        $switch = app(ModuleList::class)->manifest($module)->switch;
+        $switch = app(ModuleList::class)->manifest($module)?->switch;
         if ($switch === null || $switch->startRoute === null || $switch->setupPermission === null) {
             return null;
         }

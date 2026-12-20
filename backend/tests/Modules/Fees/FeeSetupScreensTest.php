@@ -260,7 +260,9 @@ it('tells the school admin who does a module\'s first setup, and links only a pa
     // A refusal that is not about setup says nothing of who; nor does a switch that works.
     Livewire::test(Modules::class)->call('switch', 'ledger', false)->assertDontSee($who);
     Livewire::test(Modules::class)->call('switch', 'fees', true)->assertSee(__('settings.module.requires'))->assertDontSee($who);
-    Livewire::test(Modules::class)->call('switch', 'ledger', true)->assertHasNoErrors()->assertDontSee($who);
+    $switched = Livewire::test(Modules::class)->call('switch', 'ledger', true);
+    $switched->assertHasNoErrors();
+    $switched->assertDontSee($who);
 
     // Someone who may also open the start page gets the link to it, and no "ask someone else".
     $both = FeeConcessions::userWith($a, Role::SchoolAdmin, Role::Accountant);
