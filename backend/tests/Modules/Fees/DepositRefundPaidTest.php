@@ -179,7 +179,13 @@ it('a deposit refund paid in cash may not take cash on hand below nothing (full 
         ->and($release->refresh()->status)->toBe(DepositReleaseStatus::Approved);
 
     Postings::post(Postings::request([Postings::line('1010', Side::Debit, 1_00), Postings::line('4290', Side::Credit, 1_00)], '2026-11-15'));
-    expect($refusal())->toBeNull()
+    // The cash balance lock is taken, after the release's row and before the month (review M5).
+    $refused = [];
+    $locks = LockOrder::record(function () use ($refusal, &$refused): void {
+        $refused = $refusal();
+    }, balances: true);
+    expect($refused)->toBeNull()
+        ->and(array_slice($locks, 0, 5))->toBe(['students key share', 'fee_enrolments update', 'fee_deposit_releases update', 'cash balance', 'fiscal_periods share'])
         ->and($release->refresh()->status)->toBe(DepositReleaseStatus::Paid);
     DepositReleases::assertTied($student);
 });

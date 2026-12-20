@@ -13,6 +13,7 @@ use Illuminate\Support\Carbon;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Banking;
 use Tests\Support\Bills;
+use Tests\Support\LockOrder;
 use Tests\Support\Postings;
 
 /*
@@ -112,8 +113,19 @@ it('a bill paid in cash may not take cash on hand below nothing', function (): v
         ->and($pay(1_000, '2026-11-11'))->toBe(['paid_from_account_id|payables.payment.cash_overdrawn', 'Nu. 0.00'])
         ->and(BillPayment::query()->count())->toBe(0);
 
-    // Only what leaves the cash box counts: tax deducted stays in the school.
-    expect($pay(5_200, withheld: 200))->toBeNull()
+    // Only what leaves the cash box counts: tax deducted stays in the school. The cash balance lock is taken, after
+    // the bills' rows and before the month (review M5).
+    $paid = [];
+    $locks = LockOrder::record(function () use ($pay, &$paid): void {
+        $paid = $pay(5_200, withheld: 200);
+    }, balances: true);
+    $balance = array_search('cash balance', $locks, true);
+    expect($paid)->toBeNull()
+        ->and($balance)->toBeInt()
+        ->and(in_array('bills update', array_slice($locks, 0, (int) $balance), true))->toBeTrue()
+        ->and(in_array('fiscal_periods share', array_slice($locks, 0, (int) $balance), true))->toBeFalse()
+        ->and(in_array('fiscal_periods share', array_slice($locks, (int) $balance + 1), true))->toBeTrue()
+        ->and(in_array('bills update', array_slice($locks, (int) $balance + 1), true))->toBeFalse()
         ->and(Banking::balance('1010')->isZero())->toBeTrue()
         // The same bill from the bank is never checked.
         ->and(cashRefusal(fn () => Bills::pay($supplier, [$bill->id => 3_800])))->toBeNull();

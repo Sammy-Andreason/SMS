@@ -410,7 +410,16 @@ it('a refund paid in cash may not take cash on hand below nothing, and the refus
         ->and(DB::table('document_counters')->where('counter_key', 'refund')->count())->toBe(0);
 
     Postings::post(Postings::request([Postings::line('1010', Side::Debit, 1_00), Postings::line('4290', Side::Credit, 1_00)], '2026-11-15'));
-    expect($refusal())->toBeNull()
+    // The cash balance lock is taken, after the refund's rows and before the month (review M5).
+    $refused = [];
+    $locks = LockOrder::record(function () use ($refusal, &$refused): void {
+        $refused = $refusal();
+    }, balances: true);
+    $balance = array_search('cash balance', $locks, true);
+    expect($refused)->toBeNull()
+        ->and($balance)->toBeInt()
+        ->and(array_slice($locks, 0, 2))->toBe(['students key share', 'fee_enrolments update'])
+        ->and(array_slice($locks, (int) $balance - 1, 3))->toBe(['fee_payments update', 'cash balance', 'fiscal_periods share'])
         ->and($refund->refresh()->status)->toBe(RefundStatus::Paid)
         ->and(FeeCancellations::net(FeePayments::account('1010')))->toBe('Nu. 0.00');
 });
