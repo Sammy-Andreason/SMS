@@ -780,7 +780,7 @@ it('seeds a tied pilot on another day of the year: in January, and on the first 
         expect(FeeCharge::query()->where('source', 'schedule')->count())->toBeGreaterThan(0)
             // The pay-in-time offer is live only up to the school's last day, 31 March (accountant round 2 review, M7):
             // a demo seeded in March shows it on the yearly payer who has not paid yet; one seeded later shows none.
-            ->and(array_values(PlanDiscountOffers::byStudent(Student::query()->pluck('id')->all(), app(SchoolClock::class)->today())))->toBe($offers);
+            ->and(array_values(PlanDiscountOffers::byStudent(array_values(Student::query()->get()->map(fn (Student $student): string => $student->id)->all()), app(SchoolClock::class)->today())))->toBe($offers);
         demoTies();
     });
 })->with([
