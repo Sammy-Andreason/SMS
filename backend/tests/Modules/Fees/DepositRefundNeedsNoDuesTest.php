@@ -76,7 +76,7 @@ it('refuses a release that pays the deposit back while the student owes fees, an
 
     // Nothing for fees: the whole Nu. 12,500 would still be owed.
     expect(nduRefusal(fn () => DepositReleases::ask($student, 12_500, 0, 0)))
-        ->toBe('refund_amount|fees.deposit.release.fees_owed|The student still owes Nu. 12,500.00 in fees, so the deposit cannot be paid back yet. Put what is owed in the part used for fees, or record the family\'s payment first. As typed, Nu. 12,500.00 would still be owed.')
+        ->toBe('refund_amount|fees.deposit.release.fees_owed|The student still owes Nu. 12,500.00 in fees, so the deposit cannot be paid back yet. Put what is owed in the part used for fees, or record the family\'s payment first. For a student who has left, settle their fees first. As typed, Nu. 12,500.00 would still be owed.')
         // Part of the fees from the deposit: Nu. 10,500 would still be owed.
         ->and(nduRefusal(fn () => DepositReleases::ask($student, 8_000, 2_500, 2_000)))->toContain('refund_amount|fees.deposit.release.fees_owed|The student still owes Nu. 12,500.00', 'As typed, Nu. 10,500.00 would still be owed.')
         // One ngultrum short.

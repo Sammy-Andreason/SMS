@@ -141,7 +141,7 @@ return [
         LeaverChargedThrough::SETTING => ['type' => 'string', 'default' => LeaverChargedThrough::Month->value, 'rules' => ['required', 'in:'.implode(',', array_column(LeaverChargedThrough::cases(), 'value'))], 'permission' => 'fees.setup.manage'],
         // The pilot accountant's answers of 21 December 2026: one fixed last day, a day and a month (MM-DD), to earn a
         // discount by paying in time; blank, the default, leaves each offer its plan's days. Saved on the Calendar screen.
-        PlanDiscountLastDay::SETTING => ['type' => 'string', 'default' => '', 'rules' => ['in:'.implode(',', PlanDiscountLastDay::values())], 'permission' => 'fees.setup.manage'],
+        PlanDiscountLastDay::SETTING => ['type' => 'string', 'default' => '', 'rules' => ['regex:'.PlanDiscountLastDay::PATTERN], 'permission' => 'fees.setup.manage'],
         // D2: calculated amounts round half-up to the ngultrum.
         'fees.rounding' => ['type' => 'string', 'default' => RoundingMode::HalfUpNgultrum->value, 'rules' => ['in:'.implode(',', array_column(RoundingMode::cases(), 'value'))], 'permission' => 'fees.setup.manage'],
         // D28: document numbers, gapless per financial year; the receipt and refund formats are the money settings'

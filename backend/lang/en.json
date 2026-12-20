@@ -2077,7 +2077,7 @@
     "fees.deposit.release.more_than_held": "The parts add up to more than the student's deposit still holds, counting the releases already asked for or approved.",
     "fees.deposit.release.open_request": "A release of this student's deposit is already waiting for a decision. Wait for it, or ask the principal to reject it.",
     "fees.deposit.release.more_than_owed": "The part used for fees is more than the student owes now. Months not yet billed cannot take deposit money yet.",
-    "fees.deposit.release.fees_owed": "The student still owes :owed in fees, so the deposit cannot be paid back yet. Put what is owed in the part used for fees, or record the family's payment first. As typed, :left would still be owed.",
+    "fees.deposit.release.fees_owed": "The student still owes :owed in fees, so the deposit cannot be paid back yet. Put what is owed in the part used for fees, or record the family's payment first. For a student who has left, settle their fees first. As typed, :left would still be owed.",
     "fees.deposit.release.fees_owed_now": "The student now owes fees that this release does not cover: :left would still be owed. A deposit is paid back only when no fees are owed. Reject it, and the accountant asks again.",
     "fees.deposit.release.fees_owed_at_payment": "The student now owes :owed in fees. A deposit is paid back only when no fees are owed. Record the family's payment first, then mark this paid.",
     "fees.deposit.release.more_than_owed_now": "The part used for fees is now more than the student owes: fees were paid or cancelled since it was asked. Reject it, and the accountant asks again.",

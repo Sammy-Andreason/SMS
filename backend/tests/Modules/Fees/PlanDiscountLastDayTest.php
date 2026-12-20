@@ -93,9 +93,13 @@ it('has no fixed last day until the school sets one, and takes a day and a month
     expect($saved())->toBe('03-31')
         ->and(PlanDiscountLastDay::label('03-31'))->toBe('31 March')
         ->and(PlanDiscountLastDay::inYear(CarbonImmutable::parse('2026-03-01'), $saved())?->toDateString())->toBe('2026-03-31')
-        ->and(PlanDiscountLastDay::inYear(CarbonImmutable::parse('2026-03-01'), null))->toBeNull()
-        ->and(count(PlanDiscountLastDay::values()))->toBe(365);
-    foreach (['02-30', '02-29', '3-31', '31-03', '13-01', '31 March'] as $wrong) {
+        ->and(PlanDiscountLastDay::inYear(CarbonImmutable::parse('2026-03-01'), null))->toBeNull();
+    // Every day of a year but 29 February, by a pattern (accountant round 2 review, M8): the ends of the months hold.
+    foreach (['01-01', '01-31', '02-28', '04-30', '09-30', '10-09', '11-30', '12-31', '03-31'] as $right) {
+        app(SaveSetting::class)->handle(PlanDiscountLastDay::SETTING, $right);
+        expect($saved())->toBe($right);
+    }
+    foreach (['02-30', '02-29', '3-31', '31-03', '13-01', '31 March', '04-31', '06-31', '09-31', '11-31', '00-10', '01-00', '01-32', '03-311', "03-31\n"] as $wrong) {
         expect(refusedWith(fn () => app(SaveSetting::class)->handle(PlanDiscountLastDay::SETTING, $wrong)))->toBe(PlanDiscountLastDay::SETTING.'|settings.invalid');
     }
     expect($saved())->toBe('03-31');
