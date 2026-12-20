@@ -761,7 +761,7 @@ final class Operations
             $release = FeeDepositRelease::query()->findOrFail($releaseId);
             app(MarkDepositReleasePaid::class)->handle($release, $cash ? RefundMethod::Cash : RefundMethod::BankTransfer, $cash ? $run->cashAccountId : $run->bankAccountId,
                 $cash ? null : 'TR-'.strtoupper(substr(str_replace('-', '', $releaseId), -10)), $today);
-            $run->depositReleasePaid($release);
+            $run->depositReleasePaid($release, $cash);
         }, ['paid_on|fees.deposit.release.period_closed', 'release|fees.deposit.release.not_approved', 'paid_from_account_id|fees.deposit.release.cash_overdrawn'], $run->monthOf($today));
     }
 
@@ -1124,7 +1124,7 @@ final class Operations
             $run->signInAccountant();
             app(MarkRefundPaid::class)->handle($refund, $cash ? RefundMethod::Cash : RefundMethod::BankTransfer, $cash ? $run->cashAccountId : $run->bankAccountId,
                 $cash ? null : 'TR-'.strtoupper(substr(str_replace('-', '', $refundId), -10)), $today);
-            $run->refundPaid($refundId);
+            $run->refundPaid($refundId, $cash);
         }, ['paid_on|fees.refund.period_closed', 'refund|fees.refund.not_approved', 'paid_from_account_id|fees.refund.cash_overdrawn'], $run->monthOf($today));
     }
 
@@ -2014,6 +2014,7 @@ final class Operations
                 $run->expectedJournals[TransferRecorded::SOURCE_TYPE." {$transfer->id} ".TransferRecorded::EVENT] = 1;
                 $run->counts['petty cash top-ups'] += $to === $run->pettyCashAccountId ? 1 : 0;
                 $run->counts['transfers out of petty cash'] += $from === $run->pettyCashAccountId ? 1 : 0;
+                $run->counts['transfers out of cash on hand'] += $from === $run->cashAccountId ? 1 : 0;
             },
             [self::PERIOD_CLOSED, 'transferred_on|'.RecordTransfer::PERIOD_CLOSED, 'amount|banking.transfer.float_overdrawn', 'amount|banking.transfer.cash_overdrawn'],
             $postToday ? null : $run->monthOf($on));

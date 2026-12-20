@@ -202,6 +202,7 @@ final class MoneyProperty
         'released money put back' => 0,
         'write-offs' => 0,
         'refunds paid' => 0,
+        'refunds paid in cash' => 0,
         'paid refunds voided' => 0,
         'opening arrears' => 0,
         'opening credits' => 0,
@@ -214,6 +215,7 @@ final class MoneyProperty
         'deposit releases with fees' => 0,
         'deposit releases rejected' => 0,
         'deposit releases paid' => 0,
+        'deposit releases paid in cash' => 0,
         'deposit releases voided' => 0,
         'paid deposit releases voided' => 0,
         'opening charges cancelled' => 0,
@@ -257,6 +259,7 @@ final class MoneyProperty
         'petty cash voids reversed on today' => 0,
         'petty cash top-ups' => 0,
         'transfers out of petty cash' => 0,
+        'transfers out of cash on hand' => 0,
         'bank charges' => 0,
         'bank interest' => 0,
         'bank adjustments posted on today' => 0,
@@ -789,8 +792,11 @@ final class MoneyProperty
         $this->recordApplied();
     }
 
-    /** Records a deposit release's refund paid (again, when replayed: then nothing is new): its P20, and what the student holds less it. */
-    public function depositReleasePaid(FeeDepositRelease $release): void
+    /**
+     * Records a deposit release's refund paid (again, when replayed: then nothing is new): its P20, and what the student
+     * holds less it; $cash when it left cash on hand, so the cash guard is seen to let a payout through (review M4).
+     */
+    public function depositReleasePaid(FeeDepositRelease $release, bool $cash = false): void
     {
         $key = DepositRefundPaid::SOURCE_TYPE." {$release->id} ".DepositRefundPaid::EVENT;
         if (isset($this->expectedJournals[$key])) {
@@ -799,6 +805,7 @@ final class MoneyProperty
         $this->expectedJournals[$key] = 1;
         $this->subledger->held[$release->student_id] -= $release->refund_amount->chhetrum;
         $this->counts['deposit releases paid']++;
+        $this->counts['deposit releases paid in cash'] += $cash ? 1 : 0;
     }
 
     /**
@@ -953,13 +960,14 @@ final class MoneyProperty
         $this->recordApplied();
     }
 
-    /** Records a refund paid (again, when replayed: then nothing is new): its P10. */
-    public function refundPaid(string $refundId): void
+    /** Records a refund paid (again, when replayed: then nothing is new): its P10; $cash when it left cash on hand (review M4). */
+    public function refundPaid(string $refundId, bool $cash = false): void
     {
         $key = RefundPaid::SOURCE_TYPE." {$refundId} ".RefundPaid::EVENT;
         if (! isset($this->expectedJournals[$key])) {
             $this->expectedJournals[$key] = 1;
             $this->counts['refunds paid']++;
+            $this->counts['refunds paid in cash'] += $cash ? 1 : 0;
         }
     }
 

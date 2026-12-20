@@ -110,6 +110,12 @@ const MONEY_REQUIRED_COUNTS = [
     // Money into the float and out of it, and a bank charge and bank interest (F1).
     'petty cash top-ups' => 'petty cash top-up',
     'transfers out of petty cash' => 'transfer out of petty cash',
+    // The cash guard lets a payout through, not only refuses (full test fix review M4): beside a bill paid in cash
+    // above, a transfer out of cash on hand and a refund paid in cash. A deposit refund paid in cash is counted
+    // ("deposit releases paid in cash") but not required: no fixed seed pays one in cash, and DepositRefundPaidTest
+    // holds both its success and its refusal.
+    'transfers out of cash on hand' => 'transfer out of cash on hand',
+    'refunds paid in cash' => 'refund paid in cash',
     'bank charges' => 'bank charge',
     'bank interest' => 'bank interest',
     // The opening check settled before the switch-over month was closed (G4).
