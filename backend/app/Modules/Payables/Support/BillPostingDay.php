@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Support;
 
+use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Payables\Models\Bill;
 use App\Platform\Http\FieldInput;
@@ -20,12 +21,13 @@ use Carbon\CarbonInterface;
  */
 final readonly class BillPostingDay
 {
-    public function __construct(private Periods $periods, private SchoolClock $clock) {}
+    public function __construct(private Periods $periods, private BooksSetup $books, private SchoolClock $clock) {}
 
     /**
      * For a bill not yet approved, dated $billDate (a date as typed, or a bill's): the notice that its month is closed
-     * and it will be posted on today's date; null while that month is open, for a date after today (refused at submit)
-     * and for a text that is no date.
+     * and it will be posted on today's date; null while that month is open, for a date after today or before the
+     * switch-over date (refused at submit), while today's month is closed too (the approval is refused) and for a text
+     * that is no date.
      */
     public function notice(string|CarbonInterface $billDate): ?string
     {
@@ -36,6 +38,12 @@ final readonly class BillPostingDay
         $today = $this->clock->today();
         // Compared as calendar days: the school's today carries the school's time zone.
         if ($day->toDateString() > $today->toDateString() || $this->periods->isOpen($day)) {
+            return null;
+        }
+        // Nothing is promised that would be refused (full test fix review M3): a date before the books begin is
+        // refused at submit, and with today's month closed too the approval is refused.
+        $switchOver = $this->books->switchOverDate();
+        if ($switchOver === null || $day->toDateString() < $switchOver->toDateString() || ! $this->periods->isOpen($today)) {
             return null;
         }
 

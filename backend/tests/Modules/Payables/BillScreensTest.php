@@ -267,7 +267,7 @@ it('refuses a tampered bill id and another school\'s bill', function (): void {
 
 it('says which day a bill dated in a closed month is posted on, before and after (full test walk 2, Major 5)', function (): void {
     [$a] = twoSchools();
-    Bills::books($a);
+    [, $accountant] = Bills::books($a);
     $druk = Bills::supplier();
     Carbon::setTestNow('2026-12-15 10:00:00');
     $notice = __('payables.bill.closed_month_notice', ['month' => 'November 2026', 'date' => '15 Dec 2026']);
@@ -315,4 +315,12 @@ it('says which day a bill dated in a closed month is posted on, before and after
     $inbox = Livewire::test(BillApprovalsScreen::class);
     $inbox->call('askRowAction', 'approve_bill', $waiting->id)->assertSee($notice);
     Livewire::test(BillApprovalsScreen::class)->call('askRowAction', 'approve_bill', $open->id)->assertDontSee($notice);
+
+    // It promises nothing that would be refused (review M3): a date before the books begin is refused at Submit, and
+    // with today's month closed too the approval is refused, so neither is told "posted on today's date".
+    ActsInSchool::signedIn($a, $accountant);
+    $typed()->set('billDate', '2025-12-20')->assertDontSee(__('payables.bill.closed_month_notice', ['month' => 'December 2025', 'date' => '15 Dec 2026']));
+    TestPeriods::close(FiscalPeriod::query()->where('starts_on', '2026-12-01')->sole());
+    $typed()->set('billDate', '2026-11-20')->assertDontSee($notice);
+    Livewire::test(BillShow::class, ['bill' => $waiting])->assertDontSee($notice);
 });
