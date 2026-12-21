@@ -6,10 +6,13 @@ use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\PublishSchedule;
 use App\Modules\Fees\Actions\ReissueCancelledMonths;
 use App\Modules\Fees\Actions\RejectAdjustmentRequest;
+use App\Modules\Fees\Actions\SettleAwayMonths;
 use App\Modules\Fees\Actions\SettleLeaver;
 use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\LeaverChargedThrough;
+use App\Modules\Fees\Ledger\FeesCloseChecks;
 use App\Modules\Fees\Livewire\NeedsAttention\Leavers;
+use App\Modules\Fees\Livewire\NeedsAttention\Readmitted;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
@@ -240,6 +243,8 @@ it('settles a yearly payer who paid nothing from the day it is recorded, then fo
     expect($journals())->toBe($before)
         ->and(alfOwed($pema))->toBe([$kept, $kept])
         ->and(alfListed($fe))->toBe([true, false]);
+    // The row says what happened and what to do.
+    Livewire::test(Leavers::class)->assertSee(__('fees.attention.leaving_on', ['day' => '20 Sep 2026']))->assertSee(__('fees.attention.day_changed'));
     // Settling again undoes the first settlement and settles for the day that stands: never both.
     alfSettle($fixture, $fe);
     expect(alfMarks($pema))->toBe($markLater === null ? [] : [$markLater])
@@ -252,6 +257,7 @@ it('settles a yearly payer who paid nothing from the day it is recorded, then fo
     expect(alfStatus($pema))->toBe('active|active|')
         ->and(alfListed($fe))->toBe([false, $markLater !== null]);
     if ($markLater !== null) {
+        Livewire::test(Readmitted::class)->assertSee('Pema Dorji')->assertSee(__('fees.attention.day_cancelled'));
         $back = NeedsAttention::readmitted()[$fe->id];
         expect([$back['back']->toDateString(), $back['away']])->toBe([$markLater[1], null])
             ->and(app(ReissueCancelledMonths::class)->handle($fe, $back['back'], 'Not leaving after all'))->toBe(1);
@@ -479,4 +485,92 @@ it('leaves the settling to accounts: the office that records the day cannot sett
         ->and(fn () => app(SettleLeaver::class)->handle($fe, 'Leaving'))->toThrow(AuthorizationException::class);
     ActsInSchool::signedIn($fixture['school'], $fixture['accountant']);
     expect(alfMarks($pema))->toBe([['Nu. 87,500.00', '2026-08-01', '2026-07-14']]);
+});
+
+it('charges no month twice when a settlement for a changed day is followed by the real leaving and a return', function (bool $settledAgain): void {
+    $fixture = alfSchool('annual');
+    $pema = FeeEnrolments::enrol($fixture['section'], 'Pema');
+    FeeDues::generate($pema, '2026-03-01');
+    // Settled for 14 July (August on cancelled), then the day is moved to 20 September.
+    $fe = alfLeaving($fixture, $pema, '2026-07-14');
+    alfSettle($fixture, $fe);
+    alfLeaving($fixture, $pema, '2026-09-20');
+    expect(alfMarks($pema))->toBe([['Nu. 87,500.00', '2026-08-01', '2026-07-14']]);
+    if ($settledAgain) {
+        alfSettle($fixture, $fe);
+        expect(alfMarks($pema))->toBe([['Nu. 62,500.00', '2026-10-01', '2026-09-20']]);
+    }
+
+    // 21 September: the student has left, on 20 September. The settlement for 14 July, if it still stands, is for a
+    // day they did not leave on: listed, and Settle puts it right.
+    Carbon::setTestNow('2026-09-21 10:00:00');
+    ActsInSchool::signedIn($fixture['school'], $fixture['accountant']);
+    expect(alfStatus($pema))->toBe('left|left|')
+        ->and(alfListed($fe))->toBe([! $settledAgain, false]);
+
+    // Back on 5 November, before accounts did anything more.
+    Carbon::setTestNow('2026-11-05 10:00:00');
+    ActsInSchool::signedIn($fixture['school'], $fixture['admin']);
+    app(ReadmitStudent::class)->handle(Student::query()->findOrFail($pema->student_id), $fixture['section'], CarbonImmutable::parse('2026-11-05'));
+    ActsInSchool::signedIn($fixture['school'], $fixture['accountant']);
+
+    // Accounts work the lists until they are empty, each offer once more than needed.
+    $clicks = 0;
+    for ($round = 0; $round < 6; $round++) {
+        $back = NeedsAttention::readmitted()[$fe->id] ?? null;
+        if ($back !== null) {
+            app(ReissueCancelledMonths::class)->handle($fe, $back['back'], 'Back in November');
+            $clicks++;
+        }
+        $gaps = NeedsAttention::away()[$fe->id] ?? [];
+        if (array_filter($gaps, fn (array $gap): bool => ! $gap['reissue_first']) !== []) {
+            app(SettleAwayMonths::class)->handle($fe, 'Away in October');
+            $clicks++;
+        }
+        // What needs the principal (a month past its issue month) is approved.
+        foreach (FeeAdjustmentRequest::query()->where('status', AdjustmentRequestStatus::Submitted)->orderBy('id')->get() as $request) {
+            FeeCancellations::approve($fixture['school'], $request, $fixture['principal'], $fixture['accountant']);
+        }
+        // Whatever the order, the student never owes more than the year, and the books say the same.
+        [$owed, $books] = alfOwed($pema);
+        expect($owed)->toBe($books)
+            ->and(Money::parse(str_replace(['Nu. ', ','], '', $owed))->compare(Money::parse('150000')) <= 0)->toBeTrue();
+    }
+
+    // The year less October, the one month away: Nu. 137,500. Nothing left on any list, and no click does more.
+    expect($clicks)->toBeGreaterThan(0)
+        ->and(alfOwed($pema))->toBe(['Nu. 137,500.00', 'Nu. 137,500.00'])
+        ->and(alfListed($fe))->toBe([false, false])
+        ->and(NeedsAttention::away())->toBe([])
+        ->and(LeaverCharges::stale(Enrolment::query()->findOrFail($pema->id)))->toHaveCount(0);
+})->with(['accounts settled again for the new day' => [true], 'accounts had not settled again' => [false]]);
+
+it('holds no month close for a leaving day still to come, nor for one changed or cancelled that waits for accounts', function (): void {
+    $fixture = alfSchool('annual');
+    $pema = FeeEnrolments::enrol($fixture['section'], 'Pema');
+    FeeDues::generate($pema, '2026-03-01');
+    /** @return array<string, bool> */
+    $checks = function (): array {
+        $passed = [];
+        foreach (['2026-06-01', '2026-07-01', '2026-10-01'] as $month) {
+            foreach (app(FeesCloseChecks::class)->forMonth(CarbonImmutable::parse($month)) as $check) {
+                $passed[$month.' '.$check->name] = $check->passed;
+            }
+        }
+
+        return $passed;
+    };
+    $before = $checks();
+    expect($before['2026-06-01 '.FeesCloseChecks::AWAY_WAITING])->toBeTrue();
+
+    // Recorded and not settled; settled; changed and waiting for accounts; cancelled and waiting for accounts: the
+    // close checks read as they did before any of it (a leaver holds no close; only months away do).
+    $fe = alfLeaving($fixture, $pema, '2026-07-14');
+    expect($checks())->toBe($before);
+    alfSettle($fixture, $fe);
+    expect($checks())->toBe($before);
+    alfLeaving($fixture, $pema, '2026-09-20');
+    expect(alfListed($fe))->toBe([true, false])->and($checks())->toBe($before);
+    alfCancelLeaving($fixture, $pema);
+    expect(alfListed($fe))->toBe([false, true])->and($checks())->toBe($before);
 });

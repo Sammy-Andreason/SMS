@@ -300,10 +300,19 @@ it('a leaver is not charged after the leaving month', function (): void {
     expect(ecRows(ecCharges('2026-12-01', plans: [['annual', '2026-03-01']], status: EnrolmentStatus::Left, leftOn: '2026-06-15')))
         ->toBe([['tuition', '2026-03-01..2026-06-30', 4, 'annual-1', 'Nu. 56,000.00']]);
 
-    // Leaving on the first of a month still charges that month; a left_on on an enrolment that is not "left"
-    // stops nothing.
-    expect(ecRows(ecCharges('2026-12-01', plans: [['annual', '2026-03-01']], status: EnrolmentStatus::Left, leftOn: '2026-06-01'))[0][1])->toBe('2026-03-01..2026-06-30')
-        ->and(ecRows(ecCharges('2026-12-01', plans: [['annual', '2026-03-01']], status: EnrolmentStatus::Active, leftOn: '2026-06-01'))[0][1])->toBe('2026-03-01..2027-02-28');
+    // Leaving on the first of a month still charges that month.
+    expect(ecRows(ecCharges('2026-12-01', plans: [['annual', '2026-03-01']], status: EnrolmentStatus::Left, leftOn: '2026-06-01'))[0][1])->toBe('2026-03-01..2026-06-30');
+});
+
+it('charges a student still attending, whose leaving day is recorded in advance, as the leaver they will be', function (): void {
+    // Still active, leaving on 15 June (the accountant, 2026-12-21): the day stops the months after June from the
+    // moment it is recorded, on either plan.
+    $monthly = ecCharges('2026-12-01', status: EnrolmentStatus::Active, leftOn: '2026-06-15');
+    expect(array_column(ecRows($monthly), 1))->toBe(['2026-03-01..2026-03-31', '2026-04-01..2026-04-30', '2026-05-01..2026-05-31', '2026-06-01..2026-06-30'])
+        ->and(ecRows(ecCharges('2026-12-01', plans: [['annual', '2026-03-01']], status: EnrolmentStatus::Active, leftOn: '2026-06-15')))
+        ->toBe([['tuition', '2026-03-01..2026-06-30', 4, 'annual-1', 'Nu. 56,000.00']])
+        // With no day recorded, an active student is charged the whole year.
+        ->and(ecRows(ecCharges('2026-12-01', plans: [['annual', '2026-03-01']], status: EnrolmentStatus::Active))[0][1])->toBe('2026-03-01..2027-02-28');
 });
 
 it('charges a completed enrolment its last fee months', function (): void {

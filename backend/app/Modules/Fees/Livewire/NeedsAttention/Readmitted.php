@@ -7,6 +7,7 @@ namespace App\Modules\Fees\Livewire\NeedsAttention;
 use App\Modules\Fees\Actions\ReissueCancelledMonths;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeEnrolment;
+use App\Modules\Fees\Queries\LeaverCharges;
 use App\Modules\Fees\Support\MonthLabels;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
@@ -42,7 +43,11 @@ class Readmitted extends Component
             self::studentColumn(fn (FeeEnrolment $row): string => $row->enrolment->student->fullName(), fn (FeeEnrolment $row): string => $row->enrolment->student_id),
             Column::make('class', 'fees.attention.class')->format(fn (FeeEnrolment $row): string => $row->enrolment->schoolClass->name ?? ''),
             Column::make('back', 'fees.attention.back_from')->format(fn (FeeEnrolment $row): string => isset($this->readmitted()[$row->id]) ? MonthLabels::month($this->readmitted()[$row->id]['back']) : ''),
-            Column::make('away', 'fees.attention.away_months')->format(fn (FeeEnrolment $row): string => self::away($this->readmitted()[$row->id] ?? null)),
+            // A student who never went (the leaving day was cancelled after the fees were settled for it) has no months
+            // away: the row says what happened and what Re-issue does.
+            Column::make('away', 'fees.attention.away_months')->format(fn (FeeEnrolment $row): string => LeaverCharges::stale($row->enrolment)->isEmpty()
+                ? self::away($this->readmitted()[$row->id] ?? null)
+                : (string) __('fees.attention.day_cancelled')),
         ];
     }
 

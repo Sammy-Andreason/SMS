@@ -41,10 +41,12 @@ class Leavers extends Component
         return [
             self::studentColumn(fn (FeeEnrolment $row): string => $row->enrolment->student->fullName(), fn (FeeEnrolment $row): string => $row->enrolment->student_id),
             Column::make('class', 'fees.attention.class')->format(fn (FeeEnrolment $row): string => $row->enrolment->schoolClass->name ?? ''),
-            // A day recorded in advance says so: the student still attends until then.
-            Column::make('left', 'fees.attention.left_on')->format(fn (FeeEnrolment $row): string => $row->enrolment->leaving_on !== null
+            // A day recorded in advance says so: the student still attends until then. A day changed after the fees
+            // were settled for it says what to do: Settle puts the old day's months back, then settles for this one.
+            Column::make('left', 'fees.attention.left_on')->format(fn (FeeEnrolment $row): string => trim(($row->enrolment->leaving_on !== null
                 ? (string) __('fees.attention.leaving_on', ['day' => $row->enrolment->leaving_on->translatedFormat(Column::DATE_FORMAT)])
-                : ($row->enrolment->left_on?->translatedFormat(Column::DATE_FORMAT) ?? '')),
+                : ($row->enrolment->left_on?->translatedFormat(Column::DATE_FORMAT) ?? ''))
+                .(LeaverCharges::stale($row->enrolment)->isEmpty() ? '' : '. '.__('fees.attention.day_changed')))),
             // The day the months kept end (pilot plan F3.1): the leaving day, or the end of its half-year.
             Column::make('through', 'fees.attention.charged_through')->format(fn (FeeEnrolment $row): string => ($through = LeaverCharges::chargedThrough($row->enrolment)) === null ? '' : MonthLabels::month($through)),
         ];

@@ -2478,6 +2478,8 @@
     "fees.attention.class": "Class",
     "fees.attention.left_on": "Left on",
     "fees.attention.leaving_on": "Leaving on :day",
+    "fees.attention.day_changed": "The leaving day was changed after the fees were settled. Settle again to put the months right",
+    "fees.attention.day_cancelled": "None: the leaving day was cancelled, the student stays. Re-issue to charge the cancelled months again",
     "fees.attention.charged_through": "Charged through",
     "fees.attention.charge": "Charge",
     "fees.attention.priced_for": "Priced for",

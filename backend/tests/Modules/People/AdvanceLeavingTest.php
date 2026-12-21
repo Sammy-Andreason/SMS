@@ -260,15 +260,23 @@ it('puts students already marked as left for a day still to come back among the 
     $old = function (string $day): array {
         $s = aheadStudent(['email' => 'pema@example.com', 'login_enabled' => true]);
         app(IdentityBinder::class)->onVerified(identifierOf('pema@example.com'));
+        $y27 = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-03-01', 'ends_on' => '2027-12-15']);
+        $six = SchoolClass::factory()->create(['name' => 'VI', 'position' => 8]);
+        $next = app(EnrolStudent::class)->handle($s['student'], Section::factory()->create(['academic_year_id' => $y27->id, 'class_id' => $six->id, 'name' => 'A']), CarbonImmutable::parse('2027-03-01'));
         Student::query()->findOrFail($s['student']->id)->fill(['status' => StudentStatus::Left])->save();
         EnrolmentPlacement::query()->where('enrolment_id', $s['enrolment']->id)->firstOrFail()->fill(['ends_on' => $day])->save();
         Enrolment::query()->findOrFail($s['enrolment']->id)->fill(['status' => EnrolmentStatus::Left, 'left_on' => $day])->save();
+        // Enrolled ahead in the coming year, which the old leaving closed: on its first day, or on the leaving day
+        // when that is later.
+        $closedOn = max($day, '2027-03-01');
+        EnrolmentPlacement::query()->where('enrolment_id', $next->id)->firstOrFail()->fill(['ends_on' => $closedOn])->save();
+        Enrolment::query()->findOrFail($next->id)->fill(['status' => EnrolmentStatus::Left, 'left_on' => $closedOn])->save();
         // One who really left, on a day that has come: not touched.
         $gone = app(SaveStudent::class)->handle(['first_name' => 'Dawa', 'last_name' => 'Dorji', 'admission_no' => 'A-002']);
         $was = app(EnrolStudent::class)->handle($gone, $s['a'], CarbonImmutable::parse('2026-03-01'));
         app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-09-01'], $gone);
 
-        return [...$s, 'gone' => $gone, 'was' => $was];
+        return [...$s, 'gone' => $gone, 'was' => $was, 'next' => $next];
     };
     $within = inSchool($school, fn (): array => $old('2026-11-30'));
     $after = inSchool($other, fn (): array => $old('2027-06-01'));
@@ -285,6 +293,9 @@ it('puts students already marked as left for a day still to come back among the 
     // A day within the year is kept in advance; one after the year's last day is no leaving day any more.
     expect(inSchool($school, fn (): array => aheadState($within['student'], $within['enrolment'])))->toBe(['active', 'active', null, '2026-11-30', [['2026-03-01', null]]])
         ->and(inSchool($other, fn (): array => aheadState($after['student'], $after['enrolment'])))->toBe(['active', 'active', null, '', [['2026-03-01', null]]])
+        // Their coming year: open again where the student goes on into it, still closed where they are leaving.
+        ->and(inSchool($other, fn (): array => aheadState($after['student'], $after['next'])))->toBe(['active', 'active', null, '', [['2027-03-01', null]]])
+        ->and(inSchool($school, fn (): array => aheadState($within['student'], $within['next'])))->toBe(['active', 'left', '2027-03-01', '', [['2027-03-01', '2027-03-01']]])
         ->and(inSchool($school, fn (): array => aheadState($within['gone'], $within['was'])))->toBe(['left', 'left', '2026-09-01', '', [['2026-03-01', '2026-09-01']]])
         // The sign-in is back.
         ->and(bindingsIn($school))->toHaveCount(1);
