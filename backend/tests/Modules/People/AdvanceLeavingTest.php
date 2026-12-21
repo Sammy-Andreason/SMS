@@ -18,9 +18,11 @@ use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\IdentityBinder;
+use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Exceptions;
 
 /*
  * A leaving day recorded in advance (the accountant, 2026-12-21): the student stays active and in their section until
@@ -287,16 +289,66 @@ it('puts students already marked as left for a day still to come back among the 
         throw new LogicException('Not a migration.');
     }
     $migration->up();
+    $leftAlone = get_object_vars($migration)['leftAlone'] ?? null;
     // Run again: nothing more to do.
     $migration->up();
 
-    // A day within the year is kept in advance; one after the year's last day is no leaving day any more.
+    // One student in one school had a day after the year's last day: counted, a number per school and no name.
+    expect(is_array($leftAlone) ? array_sum($leftAlone) : null)->toBe(1)
+        ->and(is_array($leftAlone) ? count($leftAlone) : null)->toBe(School::query()->count());
+
+    // A day within the year is kept in advance; one after the year's last day is left exactly as the office recorded it.
     expect(inSchool($school, fn (): array => aheadState($within['student'], $within['enrolment'])))->toBe(['active', 'active', null, '2026-11-30', [['2026-03-01', null]]])
-        ->and(inSchool($other, fn (): array => aheadState($after['student'], $after['enrolment'])))->toBe(['active', 'active', null, '', [['2026-03-01', null]]])
-        // Their coming year: open again where the student goes on into it, still closed where they are leaving.
-        ->and(inSchool($other, fn (): array => aheadState($after['student'], $after['next'])))->toBe(['active', 'active', null, '', [['2027-03-01', null]]])
+        ->and(inSchool($other, fn (): array => aheadState($after['student'], $after['enrolment'])))->toBe(['left', 'left', '2027-06-01', '', [['2026-03-01', '2027-06-01']]])
+        // Their coming year stays closed, in both.
+        ->and(inSchool($other, fn (): array => aheadState($after['student'], $after['next'])))->toBe(['left', 'left', '2027-06-01', '', [['2027-03-01', '2027-06-01']]])
         ->and(inSchool($school, fn (): array => aheadState($within['student'], $within['next'])))->toBe(['active', 'left', '2027-03-01', '', [['2027-03-01', '2027-03-01']]])
         ->and(inSchool($school, fn (): array => aheadState($within['gone'], $within['was'])))->toBe(['left', 'left', '2026-09-01', '', [['2026-03-01', '2026-09-01']]])
         // The sign-in is back.
         ->and(bindingsIn($school))->toHaveCount(1);
+});
+
+it('settles the others when one student cannot be settled, reports that one, and does not let their day be moved', function (): void {
+    [$school] = twoSchools();
+    Exceptions::fake();
+    // The first student's save as a leaver fails, for as long as $fails says so.
+    $fails = true;
+    $stuck = null;
+    Student::saving(function (Student $student) use (&$fails, &$stuck): void {
+        if ($fails && $student->id === $stuck && $student->status === StudentStatus::Left) {
+            throw new RuntimeException('This student cannot be saved.');
+        }
+    });
+
+    [$first, $second] = inSchool($school, function (): array {
+        $first = aheadStudent();
+        $other = app(SaveStudent::class)->handle(['first_name' => 'Dawa', 'last_name' => 'Dorji', 'admission_no' => 'A-002']);
+        $second = ['student' => $other, 'enrolment' => app(EnrolStudent::class)->handle($other, $first['a'], CarbonImmutable::parse('2026-03-01'))];
+        foreach ([$first, $second] as $one) {
+            app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-10-20'], $one['student']);
+        }
+
+        return [$first, $second];
+    });
+    $stuck = $first['student']->id;
+
+    // 25 October: the first cannot be settled and stays as they were; the second has left all the same.
+    Carbon::setTestNow(CarbonImmutable::parse('2026-10-25 09:00:00', 'Asia/Thimphu'));
+    expect(inSchool($school, fn (): array => [aheadState($first['student'], $first['enrolment']), aheadState($second['student'], $second['enrolment'])]))->toBe([
+        ['active', 'active', null, '2026-10-20', [['2026-03-01', null]]],
+        ['left', 'left', '2026-10-20', '', [['2026-03-01', '2026-10-20']]],
+    ]);
+    // Reported, each time it is tried.
+    Exceptions::assertReported(RuntimeException::class);
+
+    // The day has passed: it is not moved forward, whatever is asked; a day that has come still closes the student.
+    inSchool($school, function () use ($first): void {
+        expect(aheadRefusal(fn () => app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-11-30'], Student::query()->findOrFail($first['student']->id))))
+            ->toBe('left_on|people.student.leaving_day_passed')
+            ->and(aheadState($first['student'], $first['enrolment'])[3])->toBe('2026-10-20');
+    });
+
+    // Once whatever stopped it is gone, the next entry settles them on their day.
+    $fails = false;
+    expect(inSchool($school, fn (): array => aheadState($first['student'], $first['enrolment'])))->toBe(['left', 'left', '2026-10-20', '', [['2026-03-01', '2026-10-20']]]);
 });

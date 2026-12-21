@@ -95,14 +95,15 @@ class AuditWriter
             'actor_user_id' => $user instanceof User ? $user->id : (is_string($starter) ? $starter : null),
             'actor_role' => $inJob ? null : $this->actorRole($access),
             'via' => $via,
-            'request_id' => is_string($requestId) ? $requestId : null,
+            // The system's own act is not the request's that happened to set it off: no request id and no address.
+            'request_id' => is_string($requestId) && ! $system ? $requestId : null,
             'action' => $action,
             'subject_type' => $subject?->getMorphClass(),
             'subject_id' => $subject?->getKey(),
             'before' => $before,
             'after' => $after,
             'reason' => $reason,
-            'ip' => ! $inJob && is_string($channel) ? request()->ip() : null,
+            'ip' => ! $inJob && ! $system && is_string($channel) ? request()->ip() : null,
         ];
     }
 

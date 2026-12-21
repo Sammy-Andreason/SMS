@@ -26,7 +26,9 @@ use App\Platform\Tenancy\SchoolClock;
  * began), and an enrolment made since for a year that has not started is closed from its first day, as SaveStudent
  * closes one (O13's close). Each student in their own transaction, the student row locked first, then the
  * enrolments, then their placements (SaveStudent's order); the day is read again under the lock, so a day changed or
- * cancelled meanwhile is left alone and a second run does nothing. Returns how many students it settled.
+ * cancelled meanwhile is left alone and a second run does nothing. A student whose settling fails is left as they are
+ * (still active, the day kept; SaveStudent refuses to move such a day forward) and tried again at the next entry,
+ * while the others are settled. Returns how many students it settled.
  */
 final readonly class SettleLeavingDays
 {
@@ -39,7 +41,9 @@ final readonly class SettleLeavingDays
         $settled = 0;
 
         foreach (Enrolment::query()->leavingAhead()->where('leaving_on', '<', $today)->orderBy('id')->get(['id', 'student_id']) as $due) {
-            $settled += Transactions::run(fn (): int => $this->settle($due->id, $due->student_id, $today));
+            // One student who cannot be settled never holds back the others: the failure is caught and reported here,
+            // and that student is tried again at the next entry into the school.
+            $settled += rescue(fn (): int => Transactions::run(fn (): int => $this->settle($due->id, $due->student_id, $today)), 0);
         }
 
         return $settled;

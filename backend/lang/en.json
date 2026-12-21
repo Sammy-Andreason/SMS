@@ -76,6 +76,7 @@
     "people.student.status_invalid": "Choose active or left.",
     "people.student.left_on_invalid": "Enter the leaving date as a valid date.",
     "people.student.left_on_too_early": "The leaving date cannot be before the day the student joined their class or their current section.",
+    "people.student.leaving_day_passed": "The leaving day recorded for this student has already passed, so it cannot be moved to a later day. Re-admit the student if they are staying.",
     "people.student.left_on_after_year": "A leaving day given in advance must be on or before the last day of the academic year. A student who finishes the year has not left during it.",
     "people.student.left_on_ahead_no_class": "This student is in no class this year, so a leaving day after today cannot be kept. Give today or an earlier day.",
     "people.leaving.none_pending": "This student has no leaving day still to come.",

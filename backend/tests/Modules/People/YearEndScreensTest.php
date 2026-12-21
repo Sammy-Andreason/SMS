@@ -234,6 +234,9 @@ it('writes the settling of a leaving day that has passed as nobody\'s act, whoev
         expect($events)->not->toBeEmpty()
             ->and($events->pluck('actor_user_id')->unique()->all())->toBe([null])
             ->and($events->pluck('actor_role')->unique()->all())->toBe([null])
+            // Nor the address and request of whoever opened the page.
+            ->and($events->pluck('ip')->unique()->all())->toBe([null])
+            ->and($events->pluck('request_id')->unique()->all())->toBe([null])
             ->and(AuditEvent::query()->where('actor_user_id', $facilitator->id)->count())->toBe(0);
     });
 });

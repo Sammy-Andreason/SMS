@@ -333,6 +333,12 @@ final readonly class SaveStudent
             return $ahead ? throw new FieldError('left_on', 'people.student.left_on_ahead_no_class') : null;
         }
 
+        // A day recorded in advance that has passed is the day the student left, even while it waits to be completed
+        // (SettleLeavingDays, at the next entry into the school): it is not moved forward.
+        if ($ahead && $enrolment->leaving_on !== null && $enrolment->leaving_on->toDateString() < $this->clock->today()->toDateString()) {
+            throw new FieldError('left_on', 'people.student.leaving_day_passed');
+        }
+
         if ($ahead && $on > $enrolment->academicYear->ends_on->toDateString()) {
             throw new FieldError('left_on', 'people.student.left_on_after_year');
         }

@@ -1211,3 +1211,21 @@ it('catches an Action named in a nested Queries file, by import or by a fully qu
         'app/Modules/Fees/Queries/Clean.php' => "<?php\nuse App\\Modules\\Fees\\Support\\ReceiptNumbers;",
     ]))->toBe(['app/Modules/Fees/Queries/Schema/Imports.php', 'app/Modules/Fees/Reports/Inline.php']);
 });
+
+it('lets only the listed callers write to the history as the system (AuditContext::asSystem)', function (): void {
+    // asSystem drops the actor and the role from what is audited inside it: right only for a change that falls due by
+    // the calendar or a data migration, never for something a user asked for. A new caller is added here on purpose.
+    $allowed = [
+        'app/Modules/People/Database/Migrations/2027_01_28_000002_keep_leaving_days_still_to_come_in_advance.php',
+        'app/Modules/People/PeopleServiceProvider.php',
+    ];
+    $callers = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(base_path('app'), FilesystemIterator::SKIP_DOTS)) as $file) {
+        if ($file instanceof SplFileInfo && $file->getExtension() === 'php' && preg_match('/AuditContext::asSystem\\((?!\\))/', (string) file_get_contents($file->getPathname())) === 1) {
+            $callers[] = str_replace(base_path().'/', '', $file->getPathname());
+        }
+    }
+    sort($callers);
+
+    expect($callers)->toBe($allowed);
+});
