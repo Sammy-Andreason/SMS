@@ -61,3 +61,12 @@ A leaving date can be recorded in advance: the student stays enrolled until that
 22. **Two signatures.** For a bill above Nu. 50,000, who signs first, the principal or the director, and may either reject it alone?
 23. **Two weeks for the deposit.** Should the system hold a deposit refund for two weeks after the no-due check, or is that the office's own practice?
 24. **The 216 deposits.** Could you send the list of the students who hold a deposit today, with each amount? We need it to load the deposits on the day we switch over.
+
+Not asked, by the owner's decision of 21 December 2026: a fee corrected after it was paid; whether "up to that month" covers every fee (it does, the enrichment program's included); a returning student whose payment bounces (it does not matter).
+
+Payroll will not replace your current method straight away. We plan to run both side by side for two to three months, and switch only once they agree every month.
+
+Thank you very much. Please reply whenever convenient, or let us know a time to go through it together.
+
+Kind regards,
+Sam
