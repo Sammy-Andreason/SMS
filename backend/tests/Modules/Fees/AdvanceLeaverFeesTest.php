@@ -93,6 +93,7 @@ function alfSchool(string $plan, LeaverChargedThrough $rule = LeaverChargedThrou
  * The office's part, by the school admin (no fees permission): $act, then the accountant signed in again.
  *
  * @param  array{school: School, accountant: User, admin: User}  $fixture
+ * @param  Closure(): mixed  $act
  */
 function alfOffice(array $fixture, Closure $act): void
 {
@@ -441,8 +442,8 @@ it('treats a pending leaver whose day has passed as the leaver they are, and re-
     ActsInSchool::signedIn($fixture['school'], $fixture['admin']);
     app(ReadmitStudent::class)->handle(Student::query()->findOrFail($pema->student_id), $fixture['section'], CarbonImmutable::parse('2026-10-05'));
     ActsInSchool::signedIn($fixture['school'], $fixture['accountant']);
-    $back = NeedsAttention::readmitted()[$fe->id] ?? null;
-    expect([$back['back']->toDateString() ?? null, $back['away']?->toDateString() ?? null])->toBe(['2026-10-01', '2026-08-01'])
+    $back = NeedsAttention::readmitted()[$fe->id];
+    expect([$back['back']->toDateString(), $back['away']?->toDateString()])->toBe(['2026-10-01', '2026-08-01'])
         ->and(app(ReissueCancelledMonths::class)->handle($fe, CarbonImmutable::parse('2026-10-01'), 'Back in October'))->toBe(1)
         ->and(alfOwed($pema))->toBe(['Nu. 125,000.00', 'Nu. 125,000.00']);
 });

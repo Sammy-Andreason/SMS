@@ -7,7 +7,7 @@
                 <a href="{{ $link['url'] }}" class="ui-btn">{{ $link['label'] }}</a>
             @endforeach
             @if ($leaveUrl !== null)
-                <a href="{{ $leaveUrl }}" class="ui-btn">{{ __('people.students.leave_button') }}</a>
+                <a href="{{ $leaveUrl }}" class="ui-btn">{{ __($leavingOn === null ? 'people.students.leave_button' : 'people.students.leaving_button') }}</a>
             @endif
             @if ($enrolUrl !== null)
                 <a href="{{ $enrolUrl }}" class="ui-btn">{{ __('people.students.enrol_button') }}</a>
@@ -27,6 +27,9 @@
         <span @class(['ui-pill', 'ui-pill-good' => $student->status->value === 'active', 'ui-pill-mute' => $student->status->value !== 'active'])>{{ $statusLabel }}</span>
         @if ($leftOn !== null)
             <span class="ui-pill ui-pill-mute">{{ __('people.students.left_on', ['day' => $leftOn]) }}</span>
+        @endif
+        @if ($leavingOn !== null)
+            <span class="ui-pill ui-pill-warn">{{ __('people.students.leaving_on', ['day' => $leavingOn]) }}</span>
         @endif
         @if ($allergy)
             <span class="ui-pill ui-pill-warn">{{ __('people.students.allergy') }}</span>

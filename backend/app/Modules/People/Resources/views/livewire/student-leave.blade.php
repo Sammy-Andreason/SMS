@@ -1,4 +1,4 @@
-{{-- Mark a student as left: the leaving day, the coming year's enrolment when there is one, then a confirm step. --}}
+{{-- Mark a student as left: the leaving day (today, earlier, or in advance), the coming year's enrolment when there is one, then a confirm step. A day recorded in advance is shown, and can be changed here or cancelled. --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('people.students.title')" :title="__('people.leave.title_for', ['name' => $name])" :subtitle="__('people.leave.intro')">
         <x-slot:actions>
@@ -9,8 +9,14 @@
     @if ($hasLeft)
         <p class="ui-note ui-note-warn m-0">{{ __('people.leave.already_left') }}</p>
     @else
+        @if ($leavingOn !== null)
+            <div class="ui-note ui-note-warn m-0 flex flex-wrap items-center justify-between gap-3">
+                <span>{{ __('people.leave.pending', ['name' => $name, 'day' => $leavingOn]) }}</span>
+                <button type="button" class="ui-btn" wire:click="askCancel">{{ __('people.leave.cancel_button') }}</button>
+            </div>
+        @endif
         <div class="ui-panel">
-            <x-ui::form submit="askLeave" :submit-label="__('people.leave.submit')">
+            <x-ui::form submit="askLeave" :submit-label="__($leavingOn === null ? 'people.leave.submit' : 'people.leave.change_submit')">
                 <x-ui::field.date name="leftOn" :label="__('people.leave.left_on')" :hint="__('people.leave.left_on_hint')" required />
                 @if ($upcoming !== [])
                     <x-ui::field.select name="upcomingEnrolment" :label="__('people.leave.upcoming_choice')" :options="$choices" required
@@ -22,6 +28,10 @@
 
     @if ($asking === 'leave')
         <x-ui::confirm-dialog :message="$confirm" :warning="$warning" confirm="save" cancel="stopAsking"
-            :danger="true" :confirm-label="__('people.leave.submit')" />
+            :danger="true" :confirm-label="__($ahead ? 'people.leave.submit_ahead' : 'people.leave.submit')" />
+    @endif
+    @if ($asking === 'cancel')
+        <x-ui::confirm-dialog :message="$confirm" :warning="$warning" confirm="cancelLeaving" cancel="stopAsking"
+            :confirm-label="__('people.leave.cancel_button')" />
     @endif
 </div>

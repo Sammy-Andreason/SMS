@@ -238,6 +238,8 @@ class Show extends Component
             'enrolUrl' => $managers && $active && YearsToEnrol::hasFree($student->id) ? route('people.students.enrol', ['school' => $school, 'student' => $student]) : null,
             'readmitUrl' => ! $active && $this->may('people.student.readmit') ? route('people.students.readmit', ['school' => $school, 'student' => $student]) : null,
             'leftOn' => $active ? null : self::leavingDay($student->id),
+            // A leaving day recorded in advance: still here until then, and the leave screen changes or cancels it.
+            'leavingOn' => $active ? $student->leavingOn()?->translatedFormat(Column::DATE_FORMAT) : null,
             // A section change for a manager, when the student is in a section they may change (a closed year's: O18).
             'changeSectionUrl' => $managers && $enrolments !== null && ($changeable = ChangeableEnrolment::among($enrolments)) !== null && app(ChangeSection::class)->mayChangeIn($changeable)
                 ? route('people.students.change-section', ['school' => $school, 'student' => $student]) : null,

@@ -18,6 +18,9 @@
         @if ($current === 'done')
             <div class="flex flex-col gap-4">
                 <p class="ui-note ui-note-good m-0" role="status">{{ trans_choice('people.promotion.done', $outcome['count'] ?? 0) }}</p>
+                @if ($feesNote)
+                    <p class="ui-note m-0">{{ __('people.promotion.done_fees') }}</p>
+                @endif
                 @include('people::livewire.promotion-lists', ['skipped' => $outcome['skipped'] ?? [], 'kept' => $outcome['kept'] ?? []])
             </div>
         @else

@@ -137,6 +137,17 @@ class Student extends Model
         return $this->hasMany(StudentEmergencyContact::class);
     }
 
+    /**
+     * The student's leaving day recorded in advance (SaveStudent), while it has not passed: they still attend until
+     * then. Null when none is recorded. Read from the enrolments already loaded when they are.
+     */
+    public function leavingOn(): ?Carbon
+    {
+        $enrolments = $this->relationLoaded('enrolments') ? $this->enrolments : $this->enrolments()->leavingAhead()->get();
+
+        return $enrolments->first(fn (Enrolment $enrolment): bool => $enrolment->status === EnrolmentStatus::Active && $enrolment->leaving_on !== null)?->leaving_on;
+    }
+
     /** Whether the health answers hold an allergy (the badge every viewer of the student sees, O25). */
     public function hasAllergyNote(): bool
     {
