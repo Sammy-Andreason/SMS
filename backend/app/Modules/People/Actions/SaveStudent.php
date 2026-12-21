@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Actions;
 
-use App\Modules\People\Contracts\LeavingDayWatcher;
 use App\Modules\People\Dzongkhag;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Gender;
@@ -61,8 +60,7 @@ use LogicException;
  * narrows owner decision O15, which still holds for today and past days), and the student must be in a class this
  * year (there is nowhere else to keep the day). The coming-year choice is asked and applied at once, as for any
  * leaver. Saving it again with another day changes the day (today or earlier: they leave at once); CancelLeavingDay
- * takes it away. A day changed or taken away is told to the LeavingDayWatcher (Fees', which undoes a settlement made
- * for it), inside the transaction.
+ * takes it away.
  *
  * Every refusal is a FieldError naming the field, thrown before anything is written. None carries the CID. The
  * student given is changed only once the save has committed: a refused one leaves it as it was.
@@ -83,7 +81,6 @@ final readonly class SaveStudent
         private SchoolClock $clock,
         private VoidEnrolment $voidEnrolment,
         private SaveQuestionnaire $saveQuestionnaire,
-        private LeavingDayWatcher $watcher,
     ) {}
 
     /**
@@ -231,14 +228,10 @@ final readonly class SaveStudent
 
         if ($closing !== null) {
             [$enrolment, $placements, $on] = $closing;
-            $was = $enrolment->leaving_on?->toDateString();
             if ($ahead) {
                 $enrolment->fill(['leaving_on' => $on])->save();
             } else {
                 self::close($enrolment, $placements, $on);
-            }
-            if ($was !== null && $was !== $on) {
-                $this->watcher->moved($enrolment, CarbonImmutable::parse($was));
             }
         }
 

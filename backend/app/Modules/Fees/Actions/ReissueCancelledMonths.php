@@ -59,6 +59,9 @@ use Carbon\CarbonImmutable;
  * which is worked out from the marks a re-issue reverses: L3 fix round 3); $back not the month the student came back,
  * as worked out under the locks (LeaverCharges::returnMonth(), re-review N6: `from_month`, `fees.reissue.not_the_return`).
  *
+ * A settlement made for a leaving day recorded in advance and then cancelled (the student stays; no placement ever
+ * ended) is undone whole instead, whatever $back is: unsettle().
+ *
  * Lock order (design 5.5): CancelCharge::lockForSettlement() (the student FOR KEY SHARE, the People enrolment FOR
  * SHARE, every fee enrolment FOR UPDATE), today's month, then the journal numbers. Nothing paid is released, so no
  * payment row is locked.
@@ -66,6 +69,8 @@ use Carbon\CarbonImmutable;
 final readonly class ReissueCancelledMonths
 {
     public const string AUDIT = 'fees.leaver.reissued';
+
+    public const string UNSETTLED_AUDIT = 'fees.leaver.unsettled';
 
     public function __construct(
         private CurrentSchool $current,
@@ -76,6 +81,46 @@ final readonly class ReissueCancelledMonths
         private AuditWriter $audit,
         private SettlePlanDiscount $discounts,
     ) {}
+
+    /**
+     * Undoes the settlement made for a leaving day $enrolment's student neither left on nor is leaving on
+     * (LeaverCharges::stale(): a day recorded in advance, then changed or cancelled): each such cancellation in force
+     * is reversed, whole, today, so its months are owed again; each charge's concessions are written again as they
+     * were issued, by share of what is kept (as a re-issue with no months away), and its plan discount is made right
+     * today (SettlePlanDiscount). Nothing paid moves. `fees.leaver.unsettled` (subject the fee enrolment). Returns
+     * how many cancellations were reversed; none, and nothing written, when there is no such settlement.
+     *
+     * For handle() (a student who stays: the Re-admitted list) and SettleLeaver (one who is still leaving, on
+     * another day: undone, then settled for that day), inside their transaction, with $enrolment as
+     * CancelCharge::lockForSettlement() returned it and their permission checked.
+     */
+    public function unsettle(FeeEnrolment $fe, Enrolment $enrolment, string $reason, string $userId): int
+    {
+        Transactions::requireTransaction('ReissueCancelledMonths::unsettle()');
+        $marks = LeaverCharges::stale($enrolment);
+        if ($marks->isEmpty()) {
+            return 0;
+        }
+
+        $today = CalendarDay::of($this->clock->today());
+        $this->periods->lockOpen($today);
+        $this->reverse->all(array_values($marks->all()), $today, $reason, $userId);
+
+        $chargeIds = array_values(array_unique($marks->map(fn (FeeChargeAdjustment $mark): string => $mark->fee_charge_id)->all()));
+        foreach (FeeCharge::query()->whereIn('id', $chargeIds)->with('head')->orderBy('covers_from')->orderBy('id')->get() as $charge) {
+            $reversed = Money::sum($marks->where('fee_charge_id', $charge->id)->map(fn (FeeChargeAdjustment $mark): Money => $mark->amount)->values()->all());
+            $steps = LeaverSettlement::reissue(ChargeFactsReader::facts($charge), ChargeFactsReader::issuedConcessions($charge), null, $today->startOfMonth(), $reversed);
+            $this->cancel->rework($charge, $steps, $reason, $userId, null, $reversed);
+        }
+        $this->discounts->handle($chargeIds, $today, $userId);
+
+        $this->audit->record(self::UNSETTLED_AUDIT, $fe, after: [
+            'left_on' => array_values(array_unique($marks->map(fn (FeeChargeAdjustment $mark): string => (string) $mark->left_on?->toDateString())->all())),
+            'reversed' => $marks->count(),
+        ], reason: $reason);
+
+        return $marks->count();
+    }
 
     public function handle(FeeEnrolment $fe, CarbonImmutable $back, string $reason): int
     {
@@ -91,6 +136,12 @@ final readonly class ReissueCancelledMonths
             $enrolment = CancelCharge::lockForSettlement(Enrolment::query()->findOrFail($fe->enrolment_id));
             if ($enrolment->status !== EnrolmentStatus::Active) {
                 throw new FieldError('enrolment', 'fees.reissue.not_active');
+            }
+            // A settlement made for a leaving day that was cancelled or changed is undone first, whole, whatever month
+            // was asked: the student never left on that day, so there is no return month and there are no months away.
+            $undone = $this->unsettle($fe, $enrolment, $reason, $userId);
+            if ($undone > 0) {
+                return $undone;
             }
             // Nothing left to re-issue first: the return month below is worked out from the settlement's marks in force,
             // which a re-issue reverses, so a second click would otherwise be told the month is not the return (L3 fix

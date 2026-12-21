@@ -11,7 +11,6 @@ use App\Modules\People\Authorization\StaffNames;
 use App\Modules\People\Authorization\StaffRoles;
 use App\Modules\People\Console\ExpireStudentImportsCommand;
 use App\Modules\People\Contracts\EnrolmentChangeGate;
-use App\Modules\People\Contracts\LeavingDayWatcher;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Guardian;
@@ -31,10 +30,10 @@ use App\Modules\People\Support\Audiences;
 use App\Modules\People\Support\CidHasher;
 use App\Modules\People\Support\CountActiveStudents;
 use App\Modules\People\Support\FacilitatorsFromStaff;
-use App\Modules\People\Support\NoLeavingDayWatcher;
 use App\Modules\People\Support\PlacementsInSections;
 use App\Modules\School\Contracts\ClassFacilitators;
 use App\Modules\School\Contracts\SectionPlacements;
+use App\Platform\Audit\AuditContext;
 use App\Platform\Authorization\Contracts\ParentRoleSource;
 use App\Platform\Authorization\Contracts\RoleHolders as RoleHoldersContract;
 use App\Platform\Authorization\Contracts\StaffNames as StaffNamesContract;
@@ -70,8 +69,6 @@ class PeopleServiceProvider extends ServiceProvider
         // Voiding an enrolment is allowed unless a module that hangs records on it binds its own gate (Fees does).
         // bindIf: the modules register in directory order (ModuleRegistry), so Fees' binding comes first.
         $this->app->bindIf(EnrolmentChangeGate::class, AllowEnrolmentChange::class);
-        // A leaving day changed or cancelled is told to whoever acted on it (Fees does, and binds first).
-        $this->app->bindIf(LeavingDayWatcher::class, NoLeavingDayWatcher::class);
 
         $this->commands([ExpireStudentImportsCommand::class]);
     }
@@ -81,7 +78,7 @@ class PeopleServiceProvider extends ServiceProvider
         // A leaving day recorded in advance that has passed becomes a leaving the next time the school is entered, before
         // anything is read for it. A failure is reported and the request goes on: the student is settled at the next one.
         Event::listen(SchoolEntered::class, function (): void {
-            rescue(fn (): int => $this->app->make(SettleLeavingDays::class)->handle());
+            rescue(fn (): int => AuditContext::asSystem(fn (): int => $this->app->make(SettleLeavingDays::class)->handle()));
         });
 
         // The staff screens' views (`people::livewire.*`).

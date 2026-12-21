@@ -41,7 +41,10 @@ class Leavers extends Component
         return [
             self::studentColumn(fn (FeeEnrolment $row): string => $row->enrolment->student->fullName(), fn (FeeEnrolment $row): string => $row->enrolment->student_id),
             Column::make('class', 'fees.attention.class')->format(fn (FeeEnrolment $row): string => $row->enrolment->schoolClass->name ?? ''),
-            Column::make('left', 'fees.attention.left_on')->format(fn (FeeEnrolment $row): string => $row->enrolment->left_on?->translatedFormat(Column::DATE_FORMAT) ?? ''),
+            // A day recorded in advance says so: the student still attends until then.
+            Column::make('left', 'fees.attention.left_on')->format(fn (FeeEnrolment $row): string => $row->enrolment->leaving_on !== null
+                ? (string) __('fees.attention.leaving_on', ['day' => $row->enrolment->leaving_on->translatedFormat(Column::DATE_FORMAT)])
+                : ($row->enrolment->left_on?->translatedFormat(Column::DATE_FORMAT) ?? '')),
             // The day the months kept end (pilot plan F3.1): the leaving day, or the end of its half-year.
             Column::make('through', 'fees.attention.charged_through')->format(fn (FeeEnrolment $row): string => ($through = LeaverCharges::chargedThrough($row->enrolment)) === null ? '' : MonthLabels::month($through)),
         ];

@@ -58,6 +58,11 @@ use LogicException;
  *   are charged through as they left that day, D22 and pilot plan F3.2: the month they left in, or the end of the
  *   half-year that holds it, to the month before the return), and the charges a settlement
  *   reads (as toSettle()) covering any of them, but for one a re-issue dealt with for that return (owner decision D1).
+ * - leavingDay(), leaving(), leftOrLeavingOn(): a leaving day recorded in advance (People's `leaving_on`, the
+ *   accountant 2026-12-21) counts as the leaving day from the moment it is recorded: the student is billed, listed
+ *   and settled as a leaver while still attending; stale() is a settlement made for such a day that was changed or
+ *   cancelled since, which accounts undo (ReissueCancelledMonths::unsettle(), through SettleLeaver for a student who
+ *   is still leaving and through the re-issue for one who stays).
  */
 final class LeaverCharges
 {
@@ -69,7 +74,7 @@ final class LeaverCharges
      */
     public static function toSettle(Enrolment $enrolment, ?CarbonImmutable $through = null): Builder
     {
-        $through ??= self::chargedThrough($enrolment) ?? CarbonImmutable::parse((string) $enrolment->left_on?->toDateString());
+        $through ??= self::chargedThrough($enrolment) ?? CarbonImmutable::parse((string) self::leavingDay($enrolment)?->toDateString());
         $after = $through->startOfMonth()->addMonth();
 
         return self::settleable($enrolment)->where('covers_to', '>=', $after->toDateString());
@@ -95,7 +100,69 @@ final class LeaverCharges
      */
     public static function chargedThrough(Enrolment $enrolment, bool $lock = false): ?CarbonImmutable
     {
-        return self::throughOf($enrolment->left_on, self::rule(), fn (): array => self::halfYears($enrolment->academic_year_id, $lock));
+        return self::throughOf(self::leavingDay($enrolment), self::rule(), fn (): array => self::halfYears($enrolment->academic_year_id, $lock));
+    }
+
+    /**
+     * The day $enrolment's student left, or is leaving on: a left enrolment's leaving day, or an active one's leaving
+     * day recorded in advance; null for any other (still here with no day, completed, void).
+     */
+    public static function leavingDay(Enrolment $enrolment): ?CarbonInterface
+    {
+        return match ($enrolment->status) {
+            EnrolmentStatus::Left => $enrolment->left_on,
+            EnrolmentStatus::Active => $enrolment->leaving_on,
+            default => null,
+        };
+    }
+
+    /**
+     * Narrows $query (enrolments) to those leavingDay() answers for: left, or active with a leaving day in advance.
+     * `coalesce(enrolments.left_on, enrolments.leaving_on)` is then that day in SQL (an active one has no left_on).
+     *
+     * @param  Builder<Enrolment>  $query
+     * @return Builder<Enrolment>
+     */
+    public static function leaving(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $either) => $either->where('enrolments.status', EnrolmentStatus::Left)
+            ->orWhere(fn (Builder $ahead) => $ahead->where('enrolments.status', EnrolmentStatus::Active)->whereNotNull('enrolments.leaving_on')));
+    }
+
+    /**
+     * Whether $enrolment's student left on $day or is leaving on it: it is the enrolment's leaving day, or one of its
+     * placements ended on it (a leaver who came back). A settlement asked for any other day was for a leaving day in
+     * advance that was changed or cancelled since.
+     */
+    public static function leftOrLeavingOn(Enrolment $enrolment, CarbonInterface $day): bool
+    {
+        return self::leavingDay($enrolment)?->toDateString() === $day->toDateString()
+            || EnrolmentPlacement::query()->where('enrolment_id', $enrolment->id)->whereDate('ends_on', $day->toDateString())->exists();
+    }
+
+    /**
+     * The settlement's cancellations in force on $enrolment's charges that were made for a leaving day the student
+     * neither left on nor is leaving on (leftOrLeavingOn(): a day recorded in advance and changed or cancelled
+     * since), in the order written; not a returned student's months away, nor a mark that keeps no day. Their months
+     * were cancelled for a leaving that did not happen: ReissueCancelledMonths::unsettle() reverses them.
+     *
+     * @return Collection<int, FeeChargeAdjustment>
+     */
+    public static function stale(Enrolment $enrolment): Collection
+    {
+        $marks = self::marks()->join('fee_charges', 'fee_charges.id', '=', 'fee_charge_adjustments.fee_charge_id')
+            ->where('fee_charges.enrolment_id', $enrolment->id)
+            ->whereNotNull('fee_charge_adjustments.left_on')
+            ->whereNull('fee_charge_adjustments.leaving_to')
+            ->orderBy('fee_charge_adjustments.id')
+            ->select('fee_charge_adjustments.*')->get();
+        $real = [];
+
+        return $marks->reject(function (FeeChargeAdjustment $mark) use ($enrolment, &$real): bool {
+            $day = $mark->left_on ?? throw new LogicException('A mark read whereNotNull(left_on) keeps its day.');
+
+            return $real[$day->toDateString()] ??= self::leftOrLeavingOn($enrolment, $day);
+        })->values();
     }
 
     /**
@@ -116,8 +183,8 @@ final class LeaverCharges
             return [];
         }
         // The nightly run's own scope (DuesScope, DAYS_AFTER), so nothing is promised that the run would never bill.
-        $leavers = DuesScope::enrolments($today->subDays(GenerateDuesJob::DAYS_AFTER)->toDateString())
-            ->whereIn('student_id', $studentIds)->where('status', EnrolmentStatus::Left)->whereNotNull('left_on')
+        $leavers = self::leaving(DuesScope::enrolments($today->subDays(GenerateDuesJob::DAYS_AFTER)->toDateString()))
+            ->whereIn('student_id', $studentIds)
             ->with('academicYear')->orderBy('id')->get();
         if ($leavers->isEmpty()) {
             return [];
@@ -126,8 +193,8 @@ final class LeaverCharges
         $inputs = DuesInputs::forMany($leavers, $context);
         $still = [];
         foreach ($leavers as $enrolment) {
-            $through = self::throughOf($enrolment->left_on, $context->leaverRule(), fn (): array => LeaverSettlement::halfYears($context->calendar($enrolment->academic_year_id)))
-                ?? throw new LogicException('A leaver read whereNotNull(left_on) has a leaving day.');
+            $through = self::throughOf(self::leavingDay($enrolment), $context->leaverRule(), fn (): array => LeaverSettlement::halfYears($context->calendar($enrolment->academic_year_id)))
+                ?? throw new LogicException('A leaver read by leaving() has a leaving day.');
             $amount = Money::sum(array_map(fn (ExpectedCharge $charge): Money => $charge->amount->minus($charge->concessionTotal()),
                 ($inputs[$enrolment->id] ?? null)?->charges($through) ?? []));
             if ($amount->isPositive()) {
@@ -188,7 +255,7 @@ final class LeaverCharges
     /** @return list<LeaverCancellation> what a settlement of $enrolment would write, charged through $through (chargedThrough() when not given) */
     public static function plan(Enrolment $enrolment, ?CarbonImmutable $through = null): array
     {
-        if ($enrolment->left_on === null) {
+        if (self::leavingDay($enrolment) === null) {
             return [];
         }
         $through ??= self::chargedThrough($enrolment) ?? throw new LogicException('A leaving day gives a charged-through day.');

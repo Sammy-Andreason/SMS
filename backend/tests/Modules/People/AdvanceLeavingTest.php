@@ -8,7 +8,6 @@ use App\Modules\People\Actions\EnrolStudent;
 use App\Modules\People\Actions\ReadmitStudent;
 use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\Actions\SettleLeavingDays;
-use App\Modules\People\Contracts\LeavingDayWatcher;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
@@ -77,24 +76,6 @@ function aheadRefusal(Closure $act): ?string
     return null;
 }
 
-/** A watcher that keeps what it was told, bound in place of the module's. */
-function aheadWatcher(): object
-{
-    $watcher = new class implements LeavingDayWatcher
-    {
-        /** @var list<string> */
-        public array $moved = [];
-
-        public function moved(Enrolment $enrolment, CarbonImmutable $from): void
-        {
-            $this->moved[] = $enrolment->id.'|'.$from->toDateString();
-        }
-    };
-    app()->instance(LeavingDayWatcher::class, $watcher);
-
-    return $watcher;
-}
-
 it('keeps a student active and in their section when the leaving day has not come yet', function (): void {
     [$school] = twoSchools();
 
@@ -154,36 +135,27 @@ it('still takes a past day after the year has ended', function (): void {
     });
 });
 
-it('changes or cancels the day while it has not come, telling the watcher the day that went', function (): void {
+it('changes or cancels the day while it has not come', function (): void {
     [$school] = twoSchools();
 
     inSchool($school, function (): void {
-        $watcher = aheadWatcher();
         $s = aheadStudent();
-        $id = $s['enrolment']->id;
 
         // Nothing pending yet.
         expect(aheadRefusal(fn () => app(CancelLeavingDay::class)->handle($s['student'])))->toBe('left_on|people.leaving.none_pending');
 
         app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-10-20'], $s['student']);
-        expect($watcher->moved)->toBe([]);
-        // The same day again is no change.
-        app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-10-20'], $s['student']);
-        expect($watcher->moved)->toBe([]);
 
         app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-11-05'], $s['student']);
-        expect(aheadState($s['student'], $s['enrolment']))->toBe(['active', 'active', null, '2026-11-05', [['2026-03-01', null]]])
-            ->and($watcher->moved)->toBe(["{$id}|2026-10-20"]);
+        expect(aheadState($s['student'], $s['enrolment']))->toBe(['active', 'active', null, '2026-11-05', [['2026-03-01', null]]]);
 
         app(CancelLeavingDay::class)->handle($s['student']);
-        expect(aheadState($s['student'], $s['enrolment']))->toBe(['active', 'active', null, '', [['2026-03-01', null]]])
-            ->and($watcher->moved)->toBe(["{$id}|2026-10-20", "{$id}|2026-11-05"]);
+        expect(aheadState($s['student'], $s['enrolment']))->toBe(['active', 'active', null, '', [['2026-03-01', null]]]);
 
         // Moved to today: they leave at once, and the day in advance went.
         app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-11-05'], $s['student']);
         app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-09-10'], $s['student']);
-        expect(aheadState($s['student'], $s['enrolment']))->toBe(['left', 'left', '2026-09-10', '', [['2026-03-01', '2026-09-10']]])
-            ->and($watcher->moved)->toBe(["{$id}|2026-10-20", "{$id}|2026-11-05", "{$id}|2026-11-05"]);
+        expect(aheadState($s['student'], $s['enrolment']))->toBe(['left', 'left', '2026-09-10', '', [['2026-03-01', '2026-09-10']]]);
     });
 });
 
@@ -197,7 +169,6 @@ it('turns the student into a leaver once the day has passed, when the school is 
 
         return $s;
     });
-    $watcher = inSchool($school, fn (): object => aheadWatcher());
 
     // On the day itself they still attend.
     Carbon::setTestNow(CarbonImmutable::parse('2026-10-20 23:00:00', 'Asia/Thimphu'));
@@ -208,8 +179,6 @@ it('turns the student into a leaver once the day has passed, when the school is 
     inSchool($other, fn (): int => 0);
     expect(inSchool($school, fn (): array => aheadState($s['student'], $s['enrolment'])))->toBe(['left', 'left', '2026-10-20', '', [['2026-03-01', '2026-10-20']]])
         ->and(bindingsIn($school))->toBe([])
-        // The day did not change: nothing for the watcher.
-        ->and($watcher->moved)->toBe([])
         // Nothing left to settle.
         ->and(inSchool($school, fn (): int => app(SettleLeavingDays::class)->handle()))->toBe(0);
 

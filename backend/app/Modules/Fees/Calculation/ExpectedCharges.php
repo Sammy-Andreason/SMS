@@ -142,8 +142,9 @@ final class ExpectedCharges
     {
         $to = match ($enrolment->status) {
             EnrolmentStatus::Void => null,
-            EnrolmentStatus::Left => min($fees->billingTo, $enrolment->leftOn ?? $fees->billingTo),
-            EnrolmentStatus::Active, EnrolmentStatus::Completed => $fees->billingTo,
+            // An active enrolment has a leaving day only when one is recorded in advance: billed as a leaver from then.
+            EnrolmentStatus::Left, EnrolmentStatus::Active => min($fees->billingTo, $enrolment->leftOn ?? $fees->billingTo),
+            EnrolmentStatus::Completed => $fees->billingTo,
         };
         if ($to === null || $fees->kind === PeriodKind::NotBilled) {
             return [];

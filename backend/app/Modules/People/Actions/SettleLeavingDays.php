@@ -38,17 +38,16 @@ final readonly class SettleLeavingDays
         $today = $this->clock->today()->toDateString();
         $settled = 0;
 
-        foreach (Enrolment::query()->leavingAhead()->where('leaving_on', '<', $today)->orderBy('id')->pluck('id') as $id) {
-            $settled += Transactions::run(fn (): int => $this->settle((string) $id, $today));
+        foreach (Enrolment::query()->leavingAhead()->where('leaving_on', '<', $today)->orderBy('id')->get(['id', 'student_id']) as $due) {
+            $settled += Transactions::run(fn (): int => $this->settle($due->id, $due->student_id, $today));
         }
 
         return $settled;
     }
 
-    private function settle(string $enrolmentId, string $today): int
+    private function settle(string $enrolmentId, string $studentId, string $today): int
     {
-        $studentId = Enrolment::query()->whereKey($enrolmentId)->value('student_id');
-        Student::lockForRelatedWrite((string) $studentId);
+        Student::lockForRelatedWrite($studentId);
         $enrolment = Enrolment::query()->whereKey($enrolmentId)->leavingAhead()->where('leaving_on', '<', $today)->lockForUpdate()->first();
         $on = $enrolment?->leaving_on?->toDateString();
 
