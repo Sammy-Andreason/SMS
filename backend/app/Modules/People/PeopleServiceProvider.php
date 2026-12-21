@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace App\Modules\People;
 
+use App\Modules\People\Actions\SettleLeavingDays;
 use App\Modules\People\Authorization\ParentRoles;
 use App\Modules\People\Authorization\RoleHolders;
 use App\Modules\People\Authorization\StaffNames;
 use App\Modules\People\Authorization\StaffRoles;
 use App\Modules\People\Console\ExpireStudentImportsCommand;
 use App\Modules\People\Contracts\EnrolmentChangeGate;
+use App\Modules\People\Contracts\LeavingDayWatcher;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Guardian;
@@ -29,6 +31,7 @@ use App\Modules\People\Support\Audiences;
 use App\Modules\People\Support\CidHasher;
 use App\Modules\People\Support\CountActiveStudents;
 use App\Modules\People\Support\FacilitatorsFromStaff;
+use App\Modules\People\Support\NoLeavingDayWatcher;
 use App\Modules\People\Support\PlacementsInSections;
 use App\Modules\School\Contracts\ClassFacilitators;
 use App\Modules\School\Contracts\SectionPlacements;
@@ -39,7 +42,9 @@ use App\Platform\Authorization\Contracts\StaffRoleSource;
 use App\Platform\Notifications\Contracts\ActiveStudentCount;
 use App\Platform\Notifications\Contracts\Audiences as AudiencesContract;
 use App\Platform\Owner\Contracts\FirstAdminCreator;
+use App\Platform\Tenancy\Events\SchoolEntered;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 use Livewire\Livewire;
 
@@ -65,12 +70,20 @@ class PeopleServiceProvider extends ServiceProvider
         // Voiding an enrolment is allowed unless a module that hangs records on it binds its own gate (Fees does).
         // bindIf: the modules register in directory order (ModuleRegistry), so Fees' binding comes first.
         $this->app->bindIf(EnrolmentChangeGate::class, AllowEnrolmentChange::class);
+        // A leaving day changed or cancelled is told to whoever acted on it (Fees does, and binds first).
+        $this->app->bindIf(LeavingDayWatcher::class, NoLeavingDayWatcher::class);
 
         $this->commands([ExpireStudentImportsCommand::class]);
     }
 
     public function boot(): void
     {
+        // A leaving day recorded in advance that has passed becomes a leaving the next time the school is entered, before
+        // anything is read for it. A failure is reported and the request goes on: the student is settled at the next one.
+        Event::listen(SchoolEntered::class, function (): void {
+            rescue(fn (): int => $this->app->make(SettleLeavingDays::class)->handle());
+        });
+
         // The staff screens' views (`people::livewire.*`).
         $this->loadViewsFrom(__DIR__.'/Resources/views', 'people');
         // Livewire names this module's screens `people::...`, so a folder's `Index` component maps back to its class
