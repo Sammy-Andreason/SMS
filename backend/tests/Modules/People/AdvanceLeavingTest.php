@@ -19,6 +19,7 @@ use App\Modules\School\Models\Section;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\IdentityBinder;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Carbon;
 
 /*
@@ -250,4 +251,41 @@ it('does not cancel a day that has already passed', function (): void {
             ->and(app(SettleLeavingDays::class)->handle())->toBe(1)
             ->and(aheadState($s['student'], $s['enrolment'])[0])->toBe('left');
     });
+});
+
+it('puts students already marked as left for a day still to come back among the active, in every school', function (): void {
+    [$school, $other] = twoSchools();
+
+    // The old way: left at once, the enrolment and its placement closed on a day that has not come.
+    $old = function (string $day): array {
+        $s = aheadStudent(['email' => 'pema@example.com', 'login_enabled' => true]);
+        app(IdentityBinder::class)->onVerified(identifierOf('pema@example.com'));
+        Student::query()->findOrFail($s['student']->id)->fill(['status' => StudentStatus::Left])->save();
+        EnrolmentPlacement::query()->where('enrolment_id', $s['enrolment']->id)->firstOrFail()->fill(['ends_on' => $day])->save();
+        Enrolment::query()->findOrFail($s['enrolment']->id)->fill(['status' => EnrolmentStatus::Left, 'left_on' => $day])->save();
+        // One who really left, on a day that has come: not touched.
+        $gone = app(SaveStudent::class)->handle(['first_name' => 'Dawa', 'last_name' => 'Dorji', 'admission_no' => 'A-002']);
+        $was = app(EnrolStudent::class)->handle($gone, $s['a'], CarbonImmutable::parse('2026-03-01'));
+        app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-09-01'], $gone);
+
+        return [...$s, 'gone' => $gone, 'was' => $was];
+    };
+    $within = inSchool($school, fn (): array => $old('2026-11-30'));
+    $after = inSchool($other, fn (): array => $old('2027-06-01'));
+    expect(bindingsIn($school))->toBe([]);
+
+    $migration = require base_path('app/Modules/People/Database/Migrations/2027_01_28_000002_keep_leaving_days_still_to_come_in_advance.php');
+    if (! $migration instanceof Migration || ! method_exists($migration, 'up')) {
+        throw new LogicException('Not a migration.');
+    }
+    $migration->up();
+    // Run again: nothing more to do.
+    $migration->up();
+
+    // A day within the year is kept in advance; one after the year's last day is no leaving day any more.
+    expect(inSchool($school, fn (): array => aheadState($within['student'], $within['enrolment'])))->toBe(['active', 'active', null, '2026-11-30', [['2026-03-01', null]]])
+        ->and(inSchool($other, fn (): array => aheadState($after['student'], $after['enrolment'])))->toBe(['active', 'active', null, '', [['2026-03-01', null]]])
+        ->and(inSchool($school, fn (): array => aheadState($within['gone'], $within['was'])))->toBe(['left', 'left', '2026-09-01', '', [['2026-03-01', '2026-09-01']]])
+        // The sign-in is back.
+        ->and(bindingsIn($school))->toHaveCount(1);
 });
