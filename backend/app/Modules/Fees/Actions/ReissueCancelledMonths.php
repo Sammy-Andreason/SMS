@@ -60,7 +60,7 @@ use Carbon\CarbonImmutable;
  * as worked out under the locks (LeaverCharges::returnMonth(), re-review N6: `from_month`, `fees.reissue.not_the_return`).
  *
  * A settlement made for a leaving day recorded in advance and then cancelled (the student stays; no placement ever
- * ended) is undone whole instead, whatever $back is: unsettle().
+ * ended) is undone whole instead, whatever $back is, and also when the enrolment was completed since: unsettle().
  *
  * Lock order (design 5.5): CancelCharge::lockForSettlement() (the student FOR KEY SHARE, the People enrolment FOR
  * SHARE, every fee enrolment FOR UPDATE), today's month, then the journal numbers. Nothing paid is released, so no
@@ -134,14 +134,16 @@ final readonly class ReissueCancelledMonths
 
         return Transactions::run(function () use ($fe, $back, $reason, $userId): int {
             $enrolment = CancelCharge::lockForSettlement(Enrolment::query()->findOrFail($fe->enrolment_id));
-            if ($enrolment->status !== EnrolmentStatus::Active) {
-                throw new FieldError('enrolment', 'fees.reissue.not_active');
-            }
             // A settlement made for a leaving day that was cancelled or changed is undone first, whole, whatever month
             // was asked: the student never left on that day, so there is no return month and there are no months away.
-            $undone = $this->unsettle($fe, $enrolment, $reason, $userId);
+            // Also for an enrolment completed since (the student was promoted before accounts got to it: whole-feature
+            // review I2): the year's months are still owed.
+            $undone = in_array($enrolment->status, [EnrolmentStatus::Active, EnrolmentStatus::Completed], true) ? $this->unsettle($fe, $enrolment, $reason, $userId) : 0;
             if ($undone > 0) {
                 return $undone;
+            }
+            if ($enrolment->status !== EnrolmentStatus::Active) {
+                throw new FieldError('enrolment', 'fees.reissue.not_active');
             }
             // Nothing left to re-issue first: the return month below is worked out from the settlement's marks in force,
             // which a re-issue reverses, so a second click would otherwise be told the month is not the return (L3 fix

@@ -44,38 +44,42 @@ return new class extends Migration
      */
     public function up(): void
     {
-        $this->leftAlone = [];
+        /** @var list<int> $counts */
+        $counts = [];
 
-        EverySchool::each(fn () => AuditContext::asSystem(function (): void {
-            $today = app(SchoolClock::class)->today()->toDateString();
+        EverySchool::each(function () use (&$counts): void {
+            AuditContext::asSystem(function () use (&$counts): void {
+                $today = app(SchoolClock::class)->today()->toDateString();
 
-            $stillToCome = Enrolment::query()->where('status', EnrolmentStatus::Left)->where('left_on', '>', $today)
-                ->whereHas('academicYear', fn (Builder $year) => $year->where('status', AcademicYearStatus::Current))
-                ->whereHas('student', fn (Builder $student) => $student->where('status', StudentStatus::Left))
-                ->with('academicYear')->orderBy('id')->get();
-            $afterYear = 0;
+                $stillToCome = Enrolment::query()->where('status', EnrolmentStatus::Left)->where('left_on', '>', $today)
+                    ->whereHas('academicYear', fn (Builder $year) => $year->where('status', AcademicYearStatus::Current))
+                    ->whereHas('student', fn (Builder $student) => $student->where('status', StudentStatus::Left))
+                    ->with('academicYear')->orderBy('id')->get();
+                $afterYear = 0;
 
-            foreach ($stillToCome as $enrolment) {
-                $day = (string) $enrolment->left_on?->toDateString();
-                if ($day > $enrolment->academicYear->ends_on->toDateString()) {
-                    $afterYear++;
+                foreach ($stillToCome as $enrolment) {
+                    $day = (string) $enrolment->left_on?->toDateString();
+                    if ($day > $enrolment->academicYear->ends_on->toDateString()) {
+                        $afterYear++;
 
-                    continue;
+                        continue;
+                    }
+
+                    foreach (EnrolmentPlacement::query()->where('enrolment_id', $enrolment->id)->whereDate('ends_on', $day)->get() as $placement) {
+                        $placement->fill(['ends_on' => null])->save();
+                    }
+                    $enrolment->fill(['status' => EnrolmentStatus::Active, 'left_on' => null, 'leaving_on' => $day])->save();
+
+                    $student = Student::query()->findOrFail($enrolment->student_id);
+                    $student->fill(['status' => StudentStatus::Active])->save();
                 }
 
-                foreach (EnrolmentPlacement::query()->where('enrolment_id', $enrolment->id)->whereDate('ends_on', $day)->get() as $placement) {
-                    $placement->fill(['ends_on' => null])->save();
-                }
-                $enrolment->fill(['status' => EnrolmentStatus::Active, 'left_on' => null, 'leaving_on' => $day])->save();
+                $counts[] = $afterYear;
+            });
+        });
 
-                $student = Student::query()->findOrFail($enrolment->student_id);
-                $student->fill(['status' => StudentStatus::Active])->save();
-            }
-
-            $this->leftAlone[] = $afterYear;
-        }));
-
-        $kept = array_values(array_filter($this->leftAlone));
+        $this->leftAlone = $counts;
+        $kept = array_values(array_filter($counts));
         if ($kept !== [] && ! app()->runningUnitTests()) {
             (new ConsoleOutput)->writeln('  Left as they are, a leaving day after the year\'s last day: '.implode(', ', $kept).' student(s), one figure per school that has any.');
         }

@@ -29,6 +29,9 @@ class Leavers extends Component
 {
     use RequiresPermission, WithDataTable, WorklistTab;
 
+    /** @var array<string, true>|null */
+    private ?array $stale = null;
+
     /** @return Builder<FeeEnrolment> */
     protected function query(): Builder
     {
@@ -46,10 +49,20 @@ class Leavers extends Component
             Column::make('left', 'fees.attention.left_on')->format(fn (FeeEnrolment $row): string => trim(($row->enrolment->leaving_on !== null
                 ? (string) __('fees.attention.leaving_on', ['day' => $row->enrolment->leaving_on->translatedFormat(Column::DATE_FORMAT)])
                 : ($row->enrolment->left_on?->translatedFormat(Column::DATE_FORMAT) ?? ''))
-                .(LeaverCharges::stale($row->enrolment)->isEmpty() ? '' : '. '.__('fees.attention.day_changed')))),
+                .(isset($this->stale()[$row->enrolment_id]) ? '. '.__('fees.attention.day_changed') : ''))),
             // The day the months kept end (pilot plan F3.1): the leaving day, or the end of its half-year.
             Column::make('through', 'fees.attention.charged_through')->format(fn (FeeEnrolment $row): string => ($through = LeaverCharges::chargedThrough($row->enrolment)) === null ? '' : MonthLabels::month($through)),
         ];
+    }
+
+    /**
+     * The enrolments settled for a leaving day changed since, read once for the page.
+     *
+     * @return array<string, true>
+     */
+    private function stale(): array
+    {
+        return $this->stale ??= LeaverCharges::staleEnrolments();
     }
 
     /** @return list<RowAction> */

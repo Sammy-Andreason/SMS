@@ -312,10 +312,9 @@ it('settles the others when one student cannot be settled, reports that one, and
     [$school] = twoSchools();
     Exceptions::fake();
     // The first student's save as a leaver fails, for as long as $fails says so.
-    $fails = true;
-    $stuck = null;
-    Student::saving(function (Student $student) use (&$fails, &$stuck): void {
-        if ($fails && $student->id === $stuck && $student->status === StudentStatus::Left) {
+    $failing = new ArrayObject(['on' => true, 'student' => '']);
+    Student::saving(function (Student $student) use ($failing): void {
+        if ($failing['on'] === true && $student->id === $failing['student'] && $student->status === StudentStatus::Left) {
             throw new RuntimeException('This student cannot be saved.');
         }
     });
@@ -330,7 +329,7 @@ it('settles the others when one student cannot be settled, reports that one, and
 
         return [$first, $second];
     });
-    $stuck = $first['student']->id;
+    $failing['student'] = $first['student']->id;
 
     // 25 October: the first cannot be settled and stays as they were; the second has left all the same.
     Carbon::setTestNow(CarbonImmutable::parse('2026-10-25 09:00:00', 'Asia/Thimphu'));
@@ -349,6 +348,6 @@ it('settles the others when one student cannot be settled, reports that one, and
     });
 
     // Once whatever stopped it is gone, the next entry settles them on their day.
-    $fails = false;
+    $failing['on'] = false;
     expect(inSchool($school, fn (): array => aheadState($first['student'], $first['enrolment'])))->toBe(['left', 'left', '2026-10-20', '', [['2026-03-01', '2026-10-20']]]);
 });

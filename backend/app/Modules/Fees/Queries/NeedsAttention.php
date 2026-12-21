@@ -84,6 +84,8 @@ final class NeedsAttention
      */
     public static function leavers(?array $studentIds = null): array
     {
+        // Settled for a leaving day changed since (LeaverCharges::stale()): read once for the whole list.
+        $stale = LeaverCharges::staleEnrolments();
         $candidates = FeeEnrolment::query()->whereHas('enrolment', fn (Builder $enrolment) => LeaverCharges::leaving($enrolment)
             ->when($studentIds !== null, fn (Builder $theirs) => $theirs->whereIn('student_id', $studentIds ?? []))
             ->where(fn (Builder $either) => $either->whereExists(fn (QueryBuilder $later) => $later->selectRaw('1')->from('fee_charges')
@@ -91,8 +93,7 @@ final class NeedsAttention
                 ->whereIn('fee_charges.basis', [FeeBasis::Plan->value, FeeBasis::AdHoc->value])
                 ->whereIn('fee_charges.source', [ChargeSource::Schedule->value, ChargeSource::AdHoc->value])
                 ->whereRaw("fee_charges.covers_to >= date_trunc('month', coalesce(enrolments.left_on, enrolments.leaving_on)) + interval '1 month'"))
-                // Or settled before: the settlement may have been for a leaving day changed since (LeaverCharges::stale()).
-                ->orWhereIn('enrolments.id', self::settledEnrolments())))
+                ->orWhereIn('enrolments.id', array_keys($stale))))
             ->with('enrolment')->orderBy('id')->get();
 
         // The leaver rule once, and each year's half-years once, only under the half-year rule.
@@ -104,7 +105,7 @@ final class NeedsAttention
             $through = LeaverCharges::throughOf(LeaverCharges::leavingDay($fe->enrolment), $rule, function () use (&$halfYears, $year): array {
                 return $halfYears[$year] ??= LeaverCharges::halfYears($year);
             });
-            if (LeaverCharges::plan($fe->enrolment, $through) !== [] || LeaverCharges::stale($fe->enrolment)->isNotEmpty()) {
+            if (isset($stale[$fe->enrolment_id]) || LeaverCharges::plan($fe->enrolment, $through) !== []) {
                 $ids[] = $fe->id;
             }
         }
@@ -125,14 +126,19 @@ final class NeedsAttention
     /**
      * The fee enrolments of returned students with months to re-issue: the month each came back, and the first month
      * away that stays cancelled (null when none). A student whose leaving day, recorded in advance and settled, was
-     * cancelled is listed the same way: back from the first month the settlement took, with no months away.
+     * cancelled is listed the same way: back from the first month the settlement took, with no months away; and stays
+     * listed when their enrolment is completed (promoted) before accounts charged those months again (whole-feature
+     * review I2).
      *
      * @return array<string, array{back: CarbonImmutable, away: CarbonImmutable|null}> fee enrolment id => months
      */
     public static function readmitted(): array
     {
-        $candidates = FeeEnrolment::query()->whereHas('enrolment', fn (Builder $enrolment) => $enrolment->where('status', EnrolmentStatus::Active))
-            ->whereIn('enrolment_id', self::settledEnrolments())
+        $staleIds = LeaverCharges::staleEnrolments();
+        $candidates = FeeEnrolment::query()
+            ->where(fn (Builder $either) => $either
+                ->where(fn (Builder $back) => $back->whereHas('enrolment', fn (Builder $enrolment) => $enrolment->where('status', EnrolmentStatus::Active))->whereIn('enrolment_id', self::settledEnrolments()))
+                ->orWhere(fn (Builder $done) => $done->whereHas('enrolment', fn (Builder $enrolment) => $enrolment->where('status', EnrolmentStatus::Completed))->whereIn('enrolment_id', array_keys($staleIds))))
             ->with('enrolment.placements')->orderBy('id')->get();
         $marks = LeaverCharges::marks()->join('fee_charges', 'fee_charges.id', '=', 'fee_charge_adjustments.fee_charge_id')
             ->whereIn('fee_charges.enrolment_id', $candidates->pluck('enrolment_id'))
@@ -143,8 +149,8 @@ final class NeedsAttention
         foreach ($candidates as $fe) {
             // Settled for a leaving day that was changed or cancelled since: one who stays is listed from the first
             // month that settlement took, all of it to charge again; one still leaving is on the leavers' list.
-            $stale = LeaverCharges::stale($fe->enrolment);
-            if ($stale->isNotEmpty()) {
+            if (isset($staleIds[$fe->enrolment_id])) {
+                $stale = LeaverCharges::stale($fe->enrolment);
                 $first = $stale->map(fn (FeeChargeAdjustment $mark): string => (string) $mark->leaving_from?->toDateString())->min();
                 if ($fe->enrolment->leaving_on === null && is_string($first)) {
                     $months[$fe->id] = ['back' => CarbonImmutable::parse($first), 'away' => null];

@@ -28,6 +28,7 @@ use App\Modules\People\Actions\ReadmitStudent;
 use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
+use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
 use App\Modules\People\StudentStatus;
 use App\Modules\School\Models\AcademicYear;
@@ -573,4 +574,82 @@ it('holds no month close for a leaving day still to come, nor for one changed or
     expect(alfListed($fe))->toBe([true, false])->and($checks())->toBe($before);
     alfCancelLeaving($fixture, $pema);
     expect(alfListed($fe))->toBe([false, true])->and($checks())->toBe($before);
+});
+
+it('keeps a student listed, and charges the cancelled months again once, when their enrolment is completed before accounts put a cancelled day right', function (): void {
+    $fixture = alfSchool('annual');
+    $pema = FeeEnrolments::enrol($fixture['section'], 'Pema');
+    FeeDues::generate($pema, '2026-03-01');
+    // Settled for 14 July (August to February cancelled), then the office cancels the day: Nu. 62,500 owed.
+    $fe = alfLeaving($fixture, $pema, '2026-07-14');
+    alfSettle($fixture, $fe);
+    alfCancelLeaving($fixture, $pema);
+    expect(alfOwed($pema))->toBe(['Nu. 62,500.00', 'Nu. 62,500.00'])->and(alfListed($fe))->toBe([false, true]);
+
+    // The year is finished before accounts act (what the promotion writes on the enrolment it completes).
+    $ends = $fixture['year']->ends_on->toDateString();
+    alfOffice($fixture, function () use ($pema, $ends): void {
+        EnrolmentPlacement::query()->where('enrolment_id', $pema->id)->whereNull('ends_on')->firstOrFail()->fill(['ends_on' => $ends])->save();
+        Enrolment::query()->findOrFail($pema->id)->fill(['status' => EnrolmentStatus::Completed, 'left_on' => $ends])->save();
+    });
+
+    // Still listed, with what to do; nothing else lists them, and the close is not held (as for any leaver).
+    expect(alfListed($fe))->toBe([false, true])
+        ->and(NeedsAttention::away())->toBe([])
+        ->and(LeaverCharges::staleEnrolments())->toBe([$pema->id => true]);
+    Livewire::test(Readmitted::class)->assertSee('Pema Dorji')->assertSee(__('fees.attention.day_cancelled'));
+    $back = NeedsAttention::readmitted()[$fe->id];
+    expect([$back['back']->toDateString(), $back['away']])->toBe(['2026-08-01', null])
+        ->and(app(ReissueCancelledMonths::class)->handle($fe, $back['back'], 'Not leaving after all'))->toBe(1);
+
+    // The whole year is charged, once; on no list; a second click finds a completed enrolment with nothing to undo.
+    expect(alfOwed($pema))->toBe(['Nu. 150,000.00', 'Nu. 150,000.00'])
+        ->and(alfMarks($pema))->toBe([])
+        ->and(alfListed($fe))->toBe([false, false])
+        ->and(LeaverCharges::staleEnrolments())->toBe([])
+        ->and(fn () => app(ReissueCancelledMonths::class)->handle($fe, $back['back'], 'Again'))->toThrow(FieldError::class, 'fees.reissue.not_active')
+        ->and(alfOwed($pema))->toBe(['Nu. 150,000.00', 'Nu. 150,000.00']);
+});
+
+it('gives a leaver whose day is still to come the same pay-in-time offer as one who has left', function (): void {
+    $fixture = alfSchool('annual', rates: ['annual' => '0.05'], days: ['annual' => 30]);
+    Carbon::setTestNow('2026-03-05 10:00:00');
+    ActsInSchool::signedIn($fixture['school'], $fixture['accountant']);
+    $gone = FeeEnrolments::enrol($fixture['section'], 'Pema');
+    $going = FeeEnrolments::enrol($fixture['section'], 'Dawa');
+    FeeDues::generate($gone, '2026-03-01');
+    FeeDues::generate($going, '2026-03-01');
+    /** What is owed, what money received on 20 March would settle (the offer), and what is written on the charge. */
+    $state = fn (Enrolment $enrolment): array => [
+        alfOwed($enrolment),
+        (Outstanding::totals(Outstanding::openCharges([$enrolment->student_id]), CarbonImmutable::parse('2026-03-20'))[$enrolment->student_id] ?? Money::zero())->format(),
+        FeeChargeAdjustment::query()->whereIn('fee_charge_id', FeeCharge::query()->where('enrolment_id', $enrolment->id)->select('id'))->orderBy('id')->get()
+            ->map(fn (FeeChargeAdjustment $a): string => $a->kind->value.' '.$a->amount->format())->all(),
+    ];
+
+    // Both charged through March: one left yesterday, the other leaves on the 25th and still attends.
+    $feGone = alfLeaving($fixture, $gone, '2026-03-04');
+    $feGoing = alfLeaving($fixture, $going, '2026-03-25');
+    expect(alfStatus($gone))->toBe('left|left|')->and(alfStatus($going))->toBe('active|active|2026-03-25')
+        // Not yet settled: the same year's charge, the same offer on it.
+        ->and($state($going))->toBe($state($gone))
+        ->and($state($going)[0])->toBe(['Nu. 150,000.00', 'Nu. 150,000.00'])
+        ->and($state($going)[1])->toBe('Nu. 142,500.00');
+
+    // Settled: the same months go, and for both the cancellation ends the offer (R31): March is owed in full.
+    alfSettle($fixture, $feGone);
+    alfSettle($fixture, $feGoing);
+    expect($state($going))->toBe($state($gone))
+        ->and($state($going)[0])->toBe(['Nu. 12,500.00', 'Nu. 12,500.00'])
+        ->and($state($going)[1])->toBe('Nu. 12,500.00');
+    $offer = $state($going)[1];
+
+    // Each pays on 20 March what is asked: the same result for both.
+    Carbon::setTestNow('2026-03-20 10:00:00');
+    ActsInSchool::signedIn($fixture['school'], $fixture['accountant']);
+    foreach ([$gone, $going] as $n => $enrolment) {
+        FeePayments::record([new PaymentLineInput($enrolment->student_id, Money::parse(str_replace(['Nu. ', ','], '', $offer)))], on: '2026-03-20', ref: 'MB-200'.$n);
+    }
+    expect($state($going))->toBe($state($gone))
+        ->and($state($going)[0])->toBe(['Nu. 0.00', 'Nu. 0.00']);
 });

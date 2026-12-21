@@ -141,6 +141,37 @@ final class LeaverCharges
     }
 
     /**
+     * The enrolments stale() answers for, in one read (whole-feature review M4: the lists ask it of every enrolment
+     * ever settled otherwise): those with a settlement's cancellation in force, not a months-away one, that keeps a
+     * day which is neither the enrolment's leaving day (leavingDay(): a left one's, or an active one's day in
+     * advance) nor a day one of its placements ended on. An enrolment completed since is among them (review I2: the
+     * months are still to be charged again).
+     *
+     * @return array<string, true> enrolment id => true
+     */
+    public static function staleEnrolments(): array
+    {
+        $ids = self::marks()->join('fee_charges', 'fee_charges.id', '=', 'fee_charge_adjustments.fee_charge_id')
+            ->join('enrolments', 'enrolments.id', '=', 'fee_charges.enrolment_id')
+            ->whereNotNull('fee_charge_adjustments.left_on')
+            ->whereNull('fee_charge_adjustments.leaving_to')
+            ->whereRaw("fee_charge_adjustments.left_on is distinct from (case enrolments.status when 'left' then enrolments.left_on when 'active' then enrolments.leaving_on end)")
+            ->whereNotExists(fn (QueryBuilder $ended) => $ended->selectRaw('1')->from('enrolment_placements')
+                ->whereColumn('enrolment_placements.enrolment_id', 'enrolments.id')
+                ->whereColumn('enrolment_placements.ends_on', 'fee_charge_adjustments.left_on'))
+            ->distinct()->toBase()->pluck('fee_charges.enrolment_id')->all();
+
+        $stale = [];
+        foreach ($ids as $id) {
+            if (is_string($id)) {
+                $stale[$id] = true;
+            }
+        }
+
+        return $stale;
+    }
+
+    /**
      * The settlement's cancellations in force on $enrolment's charges that were made for a leaving day the student
      * neither left on nor is leaving on (leftOrLeavingOn(): a day recorded in advance and changed or cancelled
      * since), in the order written; not a returned student's months away, nor a mark that keeps no day. Their months

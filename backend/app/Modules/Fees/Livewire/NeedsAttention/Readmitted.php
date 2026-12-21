@@ -30,6 +30,9 @@ class Readmitted extends Component
 {
     use RequiresPermission, WithDataTable, WorklistTab;
 
+    /** @var array<string, true>|null */
+    private ?array $stale = null;
+
     /** @return Builder<FeeEnrolment> */
     protected function query(): Builder
     {
@@ -45,10 +48,20 @@ class Readmitted extends Component
             Column::make('back', 'fees.attention.back_from')->format(fn (FeeEnrolment $row): string => isset($this->readmitted()[$row->id]) ? MonthLabels::month($this->readmitted()[$row->id]['back']) : ''),
             // A student who never went (the leaving day was cancelled after the fees were settled for it) has no months
             // away: the row says what happened and what Re-issue does.
-            Column::make('away', 'fees.attention.away_months')->format(fn (FeeEnrolment $row): string => LeaverCharges::stale($row->enrolment)->isEmpty()
-                ? self::away($this->readmitted()[$row->id] ?? null)
-                : (string) __('fees.attention.day_cancelled')),
+            Column::make('away', 'fees.attention.away_months')->format(fn (FeeEnrolment $row): string => isset($this->stale()[$row->enrolment_id])
+                ? (string) __('fees.attention.day_cancelled')
+                : self::away($this->readmitted()[$row->id] ?? null)),
         ];
+    }
+
+    /**
+     * The enrolments settled for a leaving day cancelled since, read once for the page.
+     *
+     * @return array<string, true>
+     */
+    private function stale(): array
+    {
+        return $this->stale ??= LeaverCharges::staleEnrolments();
     }
 
     /** @return list<RowAction> */
