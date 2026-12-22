@@ -18,7 +18,7 @@ Each stage gets its own detailed design (where needed) and implementation plan i
 | 6 | Payroll | Payroll comes from the system | 2–3 weeks | after its parallel run of two to three months | 31 May 2027 |
 | 7 | Wider rollout | More schools, government schools | ongoing | n/a | not part of the proposal |
 
-**About the promised dates (v4).** The "Promised to the pilot" column is what `docs/PROPOSAL.md` tells the school, and it overrides the two estimate columns where they disagree. The estimate columns are from v3 and were made before any of the fees or accounting code was written; the building has since run far ahead of them, which is why the owner chose these dates. The 31 January 2027 date carries the rest of the accounting plan, go-live, the mobile app with attendance and leave, and the timetable, assignments and class diary, with app-store review inside it. There is no slack. What can move it: the app-store accounts (open them in December; Apple's enrolment and Google's testing rules for new accounts can each take weeks), the school's inputs (fee rules, student lists, the accountant's answers, and for the timetable the periods per day, subjects per class and who teaches what), and the owner's review and device-testing time. The proposal's dates for Stages 4 to 6 were suggested by Claude and not separately confirmed by the owner. Open point, raised with the owner on 2026-12-06: the proposal says a stage is delivered when the school is using it for real work, but several exit criteria below need a full month or a full term of use, and payroll needs a two to three month parallel run, so a promised date cannot mean "exit criteria met". Until the owner decides, read a promised date as "ready for the school to use". The price and what the school has been promised are summarised in PRD §8c. The proposal ties 30% of the price to approval, 40% to the app being available to install and the last 30% to all six stages being delivered.
+**About the promised dates (v4).** The "Promised to the pilot" column is what `docs/PROPOSAL.md` tells the school, and it overrides the two estimate columns where they disagree. The estimate columns are from v3 and were made before any of the fees or accounting code was written; the building has since run far ahead of them, which is why the owner chose these dates. The 31 January 2027 date carries the rest of the accounting plan, go-live, the mobile app with attendance and leave, and the timetable, assignments and class diary, with app-store review inside it. There is no slack. What can move it: the app-store accounts (open them in December; Apple's enrolment and Google's testing rules for new accounts can each take weeks), the school's inputs (fee rules, student lists, the accountant's answers, and for the timetable the periods per day, subjects per class and who teaches what), and the owner's review and device-testing time. **The proposal is signed (owner, 2026-12-22)**, so these dates are now commitments. Additions agreed with the school on top of it (PRD §8d) are included in the price and are listed under each stage below; for 31 January 2027 only the timetable upload, the diary changes and announcements are added. The proposal's dates for Stages 4 to 6 were suggested by Claude and not separately confirmed by the owner. Open point, raised with the owner on 2026-12-06: the proposal says a stage is delivered when the school is using it for real work, but several exit criteria below need a full month or a full term of use, and payroll needs a two to three month parallel run, so a promised date cannot mean "exit criteria met". Until the owner decides, read a promised date as "ready for the school to use". The price and what the school has been promised are summarised in PRD §8c. The proposal ties 30% of the price to approval, 40% to the app being available to install and the last 30% to all six stages being delivered.
 
 **About the timings.** Estimates first made on 2026-11-12 and redone on 2026-11-15 for O26, counted from the start of Stage 1. They assume the owner spends about 2–3 hours a day starting sessions, answering questions and reviewing, five days a week; less time stretches them proportionally. "Code written" is building time. "In real use by" adds review, owner and school decisions, pilot use until each stage's exit criteria are met, and fixes from pilot feedback. The foundation plan is running ahead of its estimate; the dates above do not count on that. O26 adds money work to Stage 1, so Stage 1 grows and Stage 2 shrinks. Because Stage 2 now waits for Stage 1's fee and month-close exit criteria, the app and attendance arrive about two to three months later than in v2, and Stages 3–5 about two months later. The biggest risks to the dates: fee rules and the accountant's answers arriving late (PRD §8a, §8b), which are now on Stage 1's critical path; report-card variation between schools; and app-store review, now in Stage 2.
 
@@ -139,7 +139,7 @@ The pain the product was started for. Attendance needs the app, so the app arriv
 - **Part 2 built (2026-12-17)** (plan `docs/superpowers/plans/2026-12-12-stage-2-part-2-staff.md`), on its own branch, not yet on `main`: the full staff profile (CID, employment type, contract and probation end dates with reminders to the principal, qualifications, position and bank account history, documents), school-set leave types with a policy for each leave year, the leave ledger with the yearly grant, carry-forward and adjustments, the app's API for staff check-in, the staff member's days and asking for leave, deciding leave on the web (the approvals inbox), the office's staff attendance board with today's staff counts on the school home, and the roll call handed to the principal when the class facilitator is on leave. Left for Part 2: the Phase D end (tidy-up, full gates, mutation testing, Fable's whole-phase review and one fix wave), then it lands on `main`, and the owner confirms its rulings.
 - Part 2 is on `main` since 2026-12-17 (e2d0f875), its Phase D end done; the owner confirms its rulings.
 - **Part 3 built (2026-12-17)** (plan `docs/superpowers/plans/2026-12-12-stage-2-part-3-fees-principal.md`), on its branch `stage2-fees`, rebased on Part 2 and through both phase ends (full gates, mutation testing, Fable's reviews and fix waves), ready to merge into `main`: a parent sees each child's dues, payments and receipts in the app (a receipt through a 5-minute signed link); parents send payment proof (journal number and screenshot), with a journal number taken once school-wide; accounts confirm proof into the books through the web payment path, or reject it with a reason, on a new Payment proof screen, and the family is told; overdue reminders by the app (inbox, push and email) or by SMS, chosen per school; the principal's app API: today (students, roll calls, staff), reminding roll-call takers, the approvals summary, and deciding staff leave in the app. Left for Part 3: the merge into `main`, then the owner confirms its rulings (the plan's Ledger, P45 to P150, with the owner questions in HANDOFF).
-- Next: the Flutter app itself.
+- Next: the Flutter app itself. Plan drafted 2026-12-22, waiting for the owner's review: `docs/superpowers/plans/2026-12-22-mobile-app-release-1.md` (the Stage 2 screens, with six server changes).
 
 **Delivers — Mobile app** (the foundation plan's Tasks 17–20, unchanged)
 - Mobile API: the signed-in user and their schools (`/me`), a parent's children, a facilitator's sections, a student's own record. The general API throttle.
@@ -174,6 +174,10 @@ The pain the product was started for. Attendance needs the app, so the app arriv
 - Parents see their child's notes and tick "I have read this".
 - The class facilitator and the principal see the full record; another facilitator sees only the notes they wrote. The principal has a school-wide list with a "serious only" filter.
 
+**Added owner, 2026-12-22, PRD §8d**, in an app update after the first release
+- Staff scanner station (QR code or barcode), check-out, late and early times, short leave.
+- Parents call a facilitator from the app within hours the school sets.
+
 **Must be answered before the Stage 2 design** (PRD §8b)
 - Leave types, entitlements and carry-forward rules.
 
@@ -194,6 +198,7 @@ What facilitators and parents use from the first day of the school year. Until v
 **3a — Timetable (PRD §7.4)**
 - Inputs: periods per day, days per week, subject period counts per class, facilitator-subject-section assignments.
 - Clash-free generator with practical constraints (facilitator availability, same-subject-per-day limit) and an explanation when no timetable is possible.
+- Upload of a finished timetable from Excel, checked before saving (owner, 2026-12-22). Built before the generator, so the school can start the year with it.
 - Manual editing with clash warnings; daily substitutes. Every period shows its subject and facilitator.
 - Published timetables in the app; period attendance now prompts the right facilitator for the right class.
 - Facilitators now see every section they teach, not only their class-facilitator section.
@@ -211,6 +216,10 @@ What facilitators and parents use from the first day of the school year. Until v
 - Daily diary per section: homework, classwork and notes from each subject facilitator; private notes to one family.
 - Parents read and sign in the app with an optional reply; missed days can be signed late.
 - Sign-off list and push reminders for the class facilitator; signing rates by class for the principal.
+- Topic taught as a kind of diary line; the principal reads every class's diary and assignments as they are entered (owner, 2026-12-22).
+
+**Announcements (PRD §6.3)** (owner, 2026-12-22)
+- To the whole school from the office or principal, or to a class from its facilitator; in the app and by push.
 
 **Needs a design document before planning.** Needed from the school first: periods per day and days per week, subjects and weekly period counts per class, and which facilitator teaches what.
 
@@ -231,6 +240,7 @@ Split from the teaching stage in v4. The school does not need it until the first
 - Automatic totals, percentages and grades; principal approval locks the term.
 - Report cards from a few layouts with school logo and chosen sections: printable and sent to parents in the app.
 - Performance views across terms for students, classes and subjects.
+- **Added owner, 2026-12-22, PRD §8d**: marks import from Excel, EMIS wording for subject remarks, the Academic Committee's check before the principal approves, optional e-signatures, report cards as PDF.
 
 **Needs a design document before planning.** Likely owner questions: the pilot's actual report card and rubrics (bring real examples), grading scales, how exams are weighted.
 
@@ -246,12 +256,14 @@ Split from the teaching stage in v4. The school does not need it until the first
 - Lending and returns by phone camera scan, USB scanner or typed accession number.
 - Student and facilitator borrowers; loan period per school; optional fines.
 - Overdue list and reminders; borrowed books visible to students and parents.
+- Book import from Excel (owner, 2026-12-22).
 
 **Admissions (PRD §7.1)**
 - The pilot's 2027 intake is taken on paper and comes in with the Stage 1 import or is typed in by the office; online admissions are first used for the 2028 intake (confirmed with the owner, 2026-12-06).
 - Online application by link or in the parent app, with document photos; required fields and documents per school.
 - Status workflow (submitted, documents missing, approved, rejected, waitlisted) with parent notifications.
 - Office entry of paper applications.
+- Total and filled places per class, live on the public admissions page (owner, 2026-12-22).
 - Approval assigns class and section and creates the student and enrolment; admission fee becomes the first due item.
 
 **Enrichment programs (PRD §7.8)**
@@ -261,7 +273,7 @@ Split from the teaching stage in v4. The school does not need it until the first
 - Session registers taken by the instructor in the app.
 
 **Appraisal and recruitment (PRD §7.11)**
-- Yearly appraisal cycle with school-set criteria, self-review, principal or line-manager review; staff see their own.
+- Appraisal twice a year (owner, 2026-12-22), with diary and assignment figures shown to the reviewer, school-set criteria, self-review, principal or line-manager review; staff see their own.
 - Job openings, applicants, interview notes; a hired applicant becomes a staff record.
 
 **Exit criteria**
@@ -280,6 +292,9 @@ Moves payroll in. Last of the pilot's stages from v4 (owner decision, 2026-12-06
 - Salary structures, allowances and deductions; every rate, slab and ceiling set in settings with an effective date.
 - Monthly run: calculate, review, approve, lock; unpaid leave from Stage 2; prorating for joiners and leavers.
 - Payslips in the app, bank transfer list, deduction reports for the accountant to file; the approved payroll posts to the ledger, and its bank payments join Stage 1's reconciliation.
+
+**Added owner, 2026-12-22, PRD §8d**
+- Salary advances recovered in instalments; payslips as PDF; school assets held by staff, signed for in the app.
 
 **Not in this stage any more — Dzongkha interface (PRD §6.4).** The owner took it out of the proposal on 2026-12-07, so it is not promised to the pilot and goes back to Wider rollout (Stage 7). What it would take, kept for later:
 - A language choice per person on the website and in the app; every interface string translated (all text is already in translation files).
