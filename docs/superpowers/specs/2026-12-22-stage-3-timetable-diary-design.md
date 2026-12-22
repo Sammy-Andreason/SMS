@@ -13,7 +13,7 @@ Each has a default. Say only which ones are wrong; the rest are built as written
 | 3 | Who arranges substitutes? | The principal and the school admin, on the website | Low |
 | 4 | When a class facilitator is away, who takes the morning roll call? | The person the office picks on the substitutes screen. If nobody is picked, the principal, as today | Low |
 | 5 | A facilitator opens period attendance for a class that is not theirs that period. Refuse? | No. The app offers the right class first, but another facilitator may still take it, and the record shows who did. Refusing could lose marks taken offline after a last-minute swap | Low |
-| 6 | The signed feature list says families are told about work "at once". On 2026-12-22 you decided homework goes out with the diary at 15:30 | Your later decision: 15:30, in one message. Homework added after 15:30 goes out within about 10 minutes | Low. Worth telling the school |
+| 6 | The signed feature list says families are told about work "at once". On 2026-12-22 you decided homework goes out with the diary at 15:30 | Your later decision: 15:30, in one message. Homework added after 15:30 goes out within about 15 minutes | Low. Worth telling the school |
 | 7 | When both parents use the app, must both sign the diary? | No. One signature per child per day is enough | Low |
 | 8 | Can a facilitator write the diary for a day they forgot? | Yes, for today and the last school day only. A late one goes out as an update | Low |
 | 9 | Do facilitators need to write the diary on the website too, from the start? | No. The app first. The principal can read every diary on the website and in the app | Medium: adds about two web screens |
@@ -125,7 +125,7 @@ If our own search cannot fill the pilot's real timetable, OR-Tools is the fallba
 - The subject is filled in from the timetable.
 - The server **never refuses** a period mark because of the timetable (question 5). Every Stage 2 rule on dates, finalised months and conflicts stays as it is.
 - **Who takes roll call,** in this order: the person the office picked for that day, even if the class facilitator comes in after all; else the class facilitator; else, when they are on full-day leave or marked absent, the principal. An absent mark is new here: today only leave hands roll call over. This extends the one existing rule, `RollCallTaker`.
-- **Offline roll call after a change:** the server accepts a roll call from anyone who was the assigned taker at any time that day, so a substitute who is replaced before their phone connects loses nothing. The existing "later mark wins" rule settles two of them. Past picks are therefore kept, not deleted.
+- **Offline roll call after a change:** the server accepts a roll call from anyone who was the assigned taker at any time that day, and always from the section's own class facilitator, so a substitute who is replaced before their phone connects loses nothing. The existing "later mark wins" rule settles two of them. Past picks are therefore kept, not deleted.
 - The person who takes the roll call that day also answers parents' leave requests for the class, as now.
 
 ### 4.6 Class diary
@@ -221,7 +221,7 @@ Diary lines and attendance store their own subject and staff member. They never 
 ### Jobs and messages
 
 - **Release:** a scheduled job checks every 5 minutes which schools are due, in the school's own time zone. If the server was down at 15:30, it releases late that same day. After midnight it releases without a message.
-- **Updates:** a job per section, 10 minutes after the first change.
+- **Updates:** the same 5-minute job sends them, 10 to 15 minutes after the first change.
 - **Generator:** its own queue with its own worker on the server (a go-live setup item), one run per school at a time, so it cannot delay sign-in codes.
 - **New message types,** all inbox and push, with no email: diary released, diary update, private note after release, please sign, homework marked, cover given, cover removed, announcement. A push never carries names or text, as today.
 
@@ -258,7 +258,7 @@ Made without asking. Object to any of them.
 - A facilitator booked twice can be published as "taught together".
 - The office picks a roll-call substitute directly. The prototype hands roll call to whoever covers any of that person's periods, which can be the wrong person when there are several.
 - Families see that a facilitator is covered, never why.
-- Diary updates wait 10 minutes.
+- Diary updates wait 10 to 15 minutes.
 - Homework stays with the subject, so a new facilitator for that subject can see and mark earlier work.
 - A facilitator marked absent hands roll call to the principal when nobody is picked.
 - Marks may be halves.
