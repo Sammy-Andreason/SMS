@@ -39,6 +39,11 @@ final class RefusingGate implements EnrolmentChangeGate
 
         return new FieldError('enrolment', 'people.enrolment.not_found');
     }
+
+    public function refusalToMoveJoiningDay(Enrolment $enrolment, CarbonImmutable $to): ?FieldError
+    {
+        return null;
+    }
 }
 
 it('asks the gate about the enrolment as it is stored, and a refusal writes nothing', function (): void {

@@ -38,7 +38,7 @@ afterEach(function (): void {
  */
 function drWarnings(DuplicateFinding $finding): array
 {
-    return array_map(fn (DuplicateWarning $w): array => [$w->kind->value, $w->payment->receipt_no, $w->message()], $finding->warnings);
+    return array_map(fn (DuplicateWarning $w): array => [$w->kind->value, $w->document->receipt_no, $w->message()], $finding->warnings);
 }
 
 it('shows the first receipt for a number already used on that account', function (): void {
@@ -139,5 +139,5 @@ it('warns, without refusing, when payment proof with the number waits in the que
     $both = DuplicateReference::lookup($bank, PaymentMethod::Mbob, '77290415');
     expect(array_column(drWarnings($both), 0))->toBe(['other_account'])
         ->and($both->warningMessages())->toBe([$both->warnings[0]->message(), $queued])
-        ->and($elsewhere->receipt_no)->toBe($both->warnings[0]->payment->receipt_no);
+        ->and($elsewhere->receipt_no)->toBe($both->warnings[0]->document->receipt_no);
 });

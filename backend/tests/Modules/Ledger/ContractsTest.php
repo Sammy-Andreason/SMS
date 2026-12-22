@@ -19,7 +19,6 @@ use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Models\AccountMapping;
 use App\Platform\Authorization\Role;
 use App\Platform\Database\NotInTransaction;
-use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
@@ -298,7 +297,7 @@ it('lets one account filter answer the picker, the check and the lock alike: any
         ->and($checks(AccountFilter::counter()))->toBe(['2200', '3000', '4010', '5010']);
 });
 
-it('holds a money account\'s balance lock only inside a transaction, and refuses an amount a day from then on would not hold (review I2)', function (): void {
+it('holds a money account\'s balance lock only inside a transaction, and says what can leave it without a day from then on ending below nothing (review I2)', function (): void {
     $school = School::factory()->create();
     booksOf($school);
     ActsInSchool::accountant($school);
@@ -306,16 +305,7 @@ it('holds a money account\'s balance lock only inside a transaction, and refuses
     $float = LedgerChart::account('1020')->id;
     Postings::post(Postings::request([Postings::line('1020', Side::Debit, 100_000), Postings::line('1100', Side::Credit, 100_000)], '2027-01-05'));
     Postings::post(Postings::request([Postings::line('5120', Side::Debit, 70_000), Postings::line('1020', Side::Credit, 70_000)], '2027-01-20'));
-    $refused = new FieldError('amount', 'tests.overdrawn');
-    $holds = function (string $from, int $chhetrum) use ($accounts, $float, $refused): bool {
-        try {
-            $accounts->assertHolds($float, CarbonImmutable::parse($from), Money::chhetrum($chhetrum), $refused);
-
-            return true;
-        } catch (FieldError $e) {
-            return $e === $refused ? false : throw $e;
-        }
-    };
+    $canLeave = fn (string $from): string => $accounts->canLeave($float, CarbonImmutable::parse($from))->format();
 
     expect(fn () => $accounts->lockBalance($float))->toThrow(NotInTransaction::class, 'MoneyAccounts::lockBalance()')
         ->and(DB::transaction(function () use ($accounts, $float): bool {
@@ -323,10 +313,9 @@ it('holds a money account\'s balance lock only inside a transaction, and refuses
 
             return true;
         }))->toBeTrue()
-        // From the 10th the float ends the 20th at Nu. 300: Nu. 300 holds, a chhetrum more does not.
-        ->and($holds('2027-01-10', 30_000))->toBeTrue()
-        ->and($holds('2027-01-10', 30_001))->toBeFalse()
-        // From the 21st on it stands at Nu. 300 too; before the top-up, at nothing.
-        ->and($holds('2027-01-21', 30_000))->toBeTrue()
-        ->and($holds('2027-01-01', 1))->toBeFalse();
+        // From the 10th the float ends the 20th at Nu. 300; from the 21st on it stands at Nu. 300 too; before the
+        // top-up, at nothing.
+        ->and($canLeave('2027-01-10'))->toBe('Nu. 300.00')
+        ->and($canLeave('2027-01-21'))->toBe('Nu. 300.00')
+        ->and($canLeave('2027-01-01'))->toBe('Nu. 0.00');
 });

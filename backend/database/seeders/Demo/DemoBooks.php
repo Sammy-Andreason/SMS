@@ -8,6 +8,7 @@ use App\Modules\Banking\Actions\RecordBankAdjustment;
 use App\Modules\Banking\Actions\RecordTransfer;
 use App\Modules\Banking\Actions\SwitchBankingOn;
 use App\Modules\Banking\AdjustmentDirection;
+use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Ledger\Actions\ApproveBudget;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\PostOpeningJournal;
@@ -27,12 +28,14 @@ use App\Modules\Payables\Actions\SaveBill;
 use App\Modules\Payables\Actions\SaveSupplier;
 use App\Modules\Payables\Actions\SubmitBill;
 use App\Modules\Payables\Actions\SwitchPayablesOn;
+use App\Modules\Payables\BillApprovalTier;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\Supplier;
 use App\Modules\Payables\PayMethod;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
+use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
@@ -42,17 +45,21 @@ use LogicException;
 /**
  * One demo school's books from its switch-over month to today (accounting plan G6), every row through the real
  * Actions in their own order, as the school's accountant (the principal approves the bills above the limit and the
- * budget). Deterministic: fixed amounts by school and month, dates relative to the seed day, nothing random.
+ * budget; in the pilot, a director those above the principal's limit). Deterministic: fixed amounts by school and month, dates relative to the seed day, nothing random.
  *
- *  - Payables and Banking switched on; five suppliers of the school's own.
+ *  - Payables and Banking switched on; five suppliers of the school's own (and, in the pilot, the facilitator).
  *  - The opening figures (every account the old books held, the fee control accounts at what Fees' opening entries
  *    posted, Accumulated surplus balancing) and the opening journal, so the opening check is settled.
  *  - Each month: an electricity and water bill and a stationery bill (below the Nu. 10,000 limit, approved at submit);
- *    a repairs bill every third month, a book order and the audit fee once (above it, approved by the principal); the
+ *    a repairs bill every third month, a book order and the audit fee once (above it, approved by the principal). In
+ *    the pilot no bill is approved at submit (its limit is nothing, the accountant's answer 16): the principal
+ *    approves every bill up to her limit of Nu. 50,000, and the book order, above it, its director. The
  *    month's bills paid on the 20th from Bank of Bhutan, the audit fee by cheque with tax deducted at source; two
  *    petty cash vouchers and the float topped up from the bank on the 25th; a transfer to the second bank every third
  *    month; the cash held at switch-over banked in the first month; bank charges and interest on the 28th; and once a
  *    month has ended, the float and cash on hand counted at its last day, agreeing with the books.
+ *  - In the pilot, the enrichment program's payout: 70% of the enrichment fees collected, as an outside facilitator's
+ *    bill of today, paid from the program's own bank account.
  *  - A statement a month for each bank, built from the books (DemoStatements), matched and confirmed; the months
  *    before the latest two reconciled and closed in order through ClosePeriod (the cash on hand count agrees, so
  *    no warning is closed over); then the year's budget, submitted and approved. The budget is the school's last write.
@@ -67,19 +74,27 @@ final class DemoBooks
     public const array PROFILES = [
         'demo-pilot-school' => [
             'code' => 'DP',
-            'opening' => ['1100' => 1_850_000, '1110' => 640_000, '1010' => 12_000, '1020' => 10_000, '1510' => 420_000, '1520' => 260_000, '1590' => -95_000],
+            // 2500 (invented): the loan from YDF, owed when the books open (the pilot school's accountant, 15 December
+            // 2026). The security deposits (2400) open at nothing: they are to be held student by student.
+            'opening' => ['1100' => 1_850_000, '1110' => 640_000, '1010' => 12_000, '1020' => 10_000, '1510' => 420_000, '1520' => 260_000, '1590' => -95_000, '2500' => -600_000],
             'suppliers' => [
                 'utilities' => ['Valley Power and Water Office', '5220'],
                 'stationery' => ['Norzin Stationers', '5120'],
                 'repairs' => ['Dragon Repairs and Works', '5230'],
                 'books' => ['Kuenga Book House', '5110'],
                 'audit' => ['Peak Audit Associates', '5440'],
+                // Invented: who the enrichment program's share is paid to (enrichmentPayout()).
+                self::FACILITATOR => ['Enrichment program facilitator (demo)', '5140'],
             ],
             'utilities' => [6_200, 137], 'stationery' => [3_400, 90], 'repairs' => 28_500, 'books' => 64_800, 'audit' => [36_000, 720],
             'tea' => [640, 15], 'cleaning' => [1_180, 20], 'transfer' => 150_000, 'charges' => [175, 5], 'interest' => [1_240, 23],
             'unmatched' => [['1100', 0, 95, 'SMS alert charges'], ['1100', 2_350, 0, 'Cash deposit'], ['1110', 3_450, 0, 'Deposit, depositor not named']],
             'budget' => ['4010' => 2_400_000, '4210' => 14_000, '5220' => 85_000, '5120' => 45_000, '5230' => 120_000, '5110' => 70_000, '5440' => 40_000, '5490' => 9_000, '5240' => 16_000, '5460' => 2_500],
             'accountant' => 'Pema Accounts',
+            // The pilot school's accountant, 15 December 2026: the principal approves bills up to Nu. 50,000 and a
+            // director those above it (pilot plan B1.3). Her answer 16 of 21 December 2026: the principal approves the
+            // small bills too, so the limit under which the accountant's own submit approves a bill is nothing here.
+            'principal_limit' => 50_000, 'approval_limit' => 0, 'transfer_note' => 'Transfer to the enrichment program account',
         ],
         'second-demo-school' => [
             'code' => 'SD',
@@ -96,14 +111,24 @@ final class DemoBooks
             'unmatched' => [['1100', 0, 85, 'SMS alert charges'], ['1100', 1_900, 0, 'Cash deposit'], ['1110', 2_780, 0, 'Deposit, depositor not named']],
             'budget' => ['4210' => 10_000, '5220' => 65_000, '5120' => 35_000, '5230' => 90_000, '5110' => 45_000, '5440' => 32_000, '5490' => 7_500, '5240' => 13_000, '5460' => 2_000],
             'accountant' => 'Tashi Accounts',
+            'principal_limit' => null, 'approval_limit' => null, 'transfer_note' => 'Transfer to the savings account',
         ],
     ];
+
+    /** The supplier key of the enrichment program's outside facilitator, in the profiles that have one. */
+    private const string FACILITATOR = 'enrichment';
+
+    /**
+     * The facilitator's share of the enrichment fees collected, in percent; the school keeps the rest for the use of
+     * its resources (the pilot school's accountant, 15 December 2026).
+     */
+    private const int FACILITATOR_SHARE = 70;
 
     /** The petty cash float (D41). */
     private const int FLOAT = 10_000;
 
     /**
-     * @var array{code: string, opening: array<string, int>, suppliers: array<string, array{string, string}>, utilities: array{int, int}, stationery: array{int, int}, repairs: int, books: int, audit: array{int, int}, tea: array{int, int}, cleaning: array{int, int}, transfer: int, charges: array{int, int}, interest: array{int, int}, unmatched: list<array{string, int, int, string}>, budget: array<string, int>, accountant: string}
+     * @var array{code: string, opening: array<string, int>, suppliers: array<string, array{string, string}>, utilities: array{int, int}, stationery: array{int, int}, repairs: int, books: int, audit: array{int, int}, tea: array{int, int}, cleaning: array{int, int}, transfer: int, charges: array{int, int}, interest: array{int, int}, unmatched: list<array{string, int, int, string}>, budget: array<string, int>, accountant: string, principal_limit: int|null, approval_limit: int|null, transfer_note: string}
      */
     private array $profile;
 
@@ -117,7 +142,8 @@ final class DemoBooks
 
     private int $cash = 0;
 
-    public function __construct(private School $school, private User $accountant, private User $principal, private CarbonImmutable $switchOver, private CarbonImmutable $today)
+    /** $director approves the bills above the principal's limit, in a school that sets one. */
+    public function __construct(private School $school, private User $accountant, private User $principal, private CarbonImmutable $switchOver, private CarbonImmutable $today, private ?User $director = null)
     {
         $this->profile = self::PROFILES[$school->slug] ?? throw new LogicException("No demo books for {$school->slug}.");
     }
@@ -139,6 +165,7 @@ final class DemoBooks
         $this->as($this->school, $this->accountant, function (): void {
             app(SwitchPayablesOn::class)->handle();
             app(SwitchBankingOn::class)->handle();
+            $this->principalLimit();
             $this->accounts = LedgerAccount::query()->pluck('id', 'code')->all();
             foreach ($this->profile['suppliers'] as $key => [$name, $code]) {
                 $this->suppliers[$key] = app(SaveSupplier::class)->handle(null, ['name' => $name, 'payment_terms_days' => 30, 'default_expense_account_id' => $this->account($code)]);
@@ -148,6 +175,8 @@ final class DemoBooks
             for ($month = $this->switchOver->startOfMonth(), $k = 0; $month->lte($this->today); $month = $month->addMonthNoOverflow(), $k++) {
                 $this->month($month, $k);
             }
+
+            $this->enrichmentPayout();
 
             $closable = self::closable($this->switchOver, $this->today);
             (new DemoStatements($this->profile['unmatched'], $this->accounts, $this->today))->seed($this->switchOver, $closable);
@@ -235,7 +264,7 @@ final class DemoBooks
             $this->float += $spent;
         }
         if ($k % 3 === 2 && ($day = $this->day($month, 26)) !== null) {
-            $this->transfer('1100', '1110', $day, $p['transfer'], "TRF-{$p['code']}-{$ym}", 'Transfer to the savings account');
+            $this->transfer('1100', '1110', $day, $p['transfer'], "TRF-{$p['code']}-{$ym}", $p['transfer_note']);
         }
         if (($day = $this->day($month, 28)) !== null) {
             app(RecordBankAdjustment::class)->handle((string) Str::uuid7(), $this->account('1100'), $day, AdjustmentDirection::MoneyOut, null,
@@ -252,7 +281,51 @@ final class DemoBooks
         }
     }
 
-    /** A supplier's bill with its photo, submitted; one above the limit waits, and the principal approves it. */
+    /**
+     * The enrichment program's payout, in a school that has an outside facilitator: FACILITATOR_SHARE percent of the
+     * enrichment fees collected so far (every fee payment into the program's own bank account, 1110), to the
+     * ngultrum, as the facilitator's bill of today, paid today by bank transfer from that account and charged to
+     * Enrichment facilitator payments. Nothing collected, nothing paid.
+     */
+    private function enrichmentPayout(): void
+    {
+        if (! isset($this->suppliers[self::FACILITATOR])) {
+            return;
+        }
+        $program = $this->account('1110');
+        $collected = Money::sum(FeePayment::query()->where('deposit_account_id', $program)->whereNull('voided_at')->get()->map(fn (FeePayment $payment): Money => $payment->amount));
+        $share = (int) round($collected->chhetrum * self::FACILITATOR_SHARE / 100 / 100);
+        if ($share <= 0) {
+            return;
+        }
+        $ym = $this->today->format('ym');
+        $bill = $this->bill(self::FACILITATOR, "{$this->profile['code']}-{$ym}-ENR", $this->today, $share,
+            sprintf('Enrichment program, %d%% of %s collected to %s', self::FACILITATOR_SHARE, $collected->format(), $this->today->format('j F Y')));
+        app(PayBills::class)->handle((string) Str::uuid7(), $bill->supplier_id, [$bill->id => $bill->total_amount], PayMethod::BankTransfer, $program,
+            "FT-{$this->profile['code']}-{$ym}-ENR", $this->today, Money::zero());
+    }
+
+    /**
+     * The school's limits for bills, when it sets its own: the principal's limit (pilot plan B1.3), set for the first
+     * time by the principal, which BillLimitsGuard allows once a live director may approve above it (DemoSeeder made
+     * them first); then the limit under which a bill is approved at submit.
+     */
+    private function principalLimit(): void
+    {
+        $limits = array_filter([
+            Bill::PRINCIPAL_LIMIT_SETTING => $this->profile['principal_limit'],
+            Bill::APPROVAL_LIMIT_SETTING => $this->profile['approval_limit'],
+        ], fn (?int $limit): bool => $limit !== null);
+        foreach ($limits as $key => $limit) {
+            $this->as($this->school, $this->principal, fn () => app(SaveSetting::class)->handle($key, Money::ngultrum($limit)->chhetrum));
+        }
+        $this->actAs($this->school, $this->accountant);
+    }
+
+    /**
+     * A supplier's bill with its photo, submitted; one above the limit waits, and the principal approves it, or the
+     * director when it is above the principal's limit.
+     */
     private function bill(string $supplier, string $number, CarbonImmutable $date, int $ngultrum, string $description): Bill
     {
         [, $code] = $this->profile['suppliers'][$supplier];
@@ -261,7 +334,8 @@ final class DemoBooks
             [['expense_account_id' => $this->account($code), 'description' => $description, 'amount' => Money::ngultrum($ngultrum)]], $photo);
         $bill = app(SubmitBill::class)->handle($draft);
         if ($bill->status === BillStatus::Submitted) {
-            $bill = $this->as($this->school, $this->principal, fn (): Bill => app(ApproveBill::class)->handle($bill));
+            $approver = $bill->approval_tier === BillApprovalTier::High ? ($this->director ?? throw new LogicException('A bill above the principal\'s limit, and no director.')) : $this->principal;
+            $bill = $this->as($this->school, $approver, fn (): Bill => app(ApproveBill::class)->handle($bill));
             $this->actAs($this->school, $this->accountant);
         }
 

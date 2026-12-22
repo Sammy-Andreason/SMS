@@ -7,7 +7,15 @@
     <x-ui::flash />
 
     @error('formError')
-        <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
+        <div class="ui-note ui-note-bad m-0 flex flex-col gap-1" role="alert">
+            <p class="m-0">{{ $message }}</p>
+            {{-- Who sets the module up the first time, or the link to that page for a viewer who may open it. --}}
+            @if ($setupHelp !== null && $setupHelp['url'] !== null)
+                <p class="m-0"><a href="{{ $setupHelp['url'] }}" class="underline">{{ $setupHelp['text'] }}</a></p>
+            @elseif ($setupHelp !== null)
+                <p class="m-0">{{ $setupHelp['text'] }}</p>
+            @endif
+        </div>
     @enderror
 
     <section class="ui-panel flex flex-col gap-3" aria-label="{{ __('settings.modules.title') }}">

@@ -7,11 +7,17 @@ namespace Tests\Support\Money;
 use App\Modules\Fees\Actions\MarkRefundPaid;
 use App\Modules\Fees\Actions\RecordOpeningCredit;
 use App\Modules\Fees\Actions\ReverseAdjustment;
+use App\Modules\Fees\Actions\VoidDeposit;
+use App\Modules\Fees\Actions\VoidDepositRelease;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Actions\VoidRefund;
+use App\Modules\Fees\DepositKind;
+use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
+use App\Modules\Fees\Models\FeeDeposit;
+use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\PaymentMethod;
@@ -19,10 +25,14 @@ use App\Modules\Fees\Posting\AdjustmentJournal;
 use App\Modules\Fees\Posting\AdvanceApplied;
 use App\Modules\Fees\Posting\AllocationReleased;
 use App\Modules\Fees\Posting\ChargeIssued;
+use App\Modules\Fees\Posting\DepositKept;
+use App\Modules\Fees\Posting\DepositReceived;
+use App\Modules\Fees\Posting\DepositRefundPaid;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Posting\RefundPaid;
 use App\Modules\Fees\Queries\ReceiptRegister;
 use App\Modules\Fees\RefundStatus;
+use App\Modules\Fees\Support\DepositNumbers;
 use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Platform\Numbering\NumberFormat;
 use App\Platform\Numbering\Numbering;
@@ -33,7 +43,8 @@ use App\Platform\Settings\Settings;
  * what it did: 5, every fee document has exactly one journal per event and every journal of a Fees source type its
  * document (read through the Ledger's SourceJournals::counts(), per source type); and 6, the receipt numbers have no
  * gaps (the receipt register's counts: nothing missing, duplicated or unread, in every year), nor the opening credits'
- * and the refund vouchers' (each year's numbers 1 to what its counter handed out, each once). The current school's.
+ * and the refund vouchers' and the security deposit receipts' (each year's numbers 1 to what its counter handed out,
+ * each once). The current school's.
  */
 final class FeeDocumentChecks
 {
@@ -103,6 +114,7 @@ final class FeeDocumentChecks
         }
         foreach ($rows->whereNull('reverses_adjustment_id') as $adjustment) {
             // A reversing row posts nothing of its own: the reversal of its original's journal is keyed by the original.
+            // Every other kind posts one `applied` journal: P3 to P5, and P23 for a plan discount (pilot plan F2.2).
             $adjustments[$adjustment->id] = [$events(AdjustmentJournal::EVENT, isset($reversed[$adjustment->id]) ? ReverseAdjustment::EVENT : null)];
         }
 
@@ -132,8 +144,35 @@ final class FeeDocumentChecks
             };
         }
 
+        // A security deposit (pilot plan B2.2a): its P24 journal (an opening deposit's P25, keyed alike, B2.3), and a
+        // voided one's reversal (B2.2b).
+        $deposits = [];
+        foreach (FeeDeposit::query()->get(['id', 'voided_at']) as $deposit) {
+            $deposits[$deposit->id] = [$events(DepositReceived::EVENT, $deposit->voided_at !== null ? VoidDeposit::EVENT : null)];
+        }
+
+        // A release of a deposit (pilot plan B2.4b, B2.5): its damages part's P21 once approved, its refund's P20 once
+        // paid; a void reverses what had posted, each under its own event (`kept_voided`, `refund_voided`). A void
+        // release's shape follows what had posted (its entry date, its paid day), not its status. Its fees part's P22 is
+        // the payment's record, above.
+        $releases = [];
+        foreach (FeeDepositRelease::query()->get(['id', 'status', 'damages_amount', 'entry_date', 'paid_on']) as $release) {
+            $void = $release->status === DepositReleaseStatus::Void;
+            $shape = [];
+            if ($release->entry_date !== null && $release->damages_amount->isPositive()) {
+                $shape += $events(DepositKept::EVENT, $void ? VoidDepositRelease::KEPT_VOIDED : null);
+            }
+            if ($release->paid_on !== null) {
+                $shape += $events(DepositRefundPaid::EVENT, $void ? VoidDepositRelease::REFUND_VOIDED : null);
+            }
+            ksort($shape);
+            $releases[$release->id] = [$shape];
+        }
+
         return [
             ChargeIssued::SOURCE_TYPE => $charges,
+            DepositReceived::SOURCE_TYPE => $deposits,
+            DepositKept::SOURCE_TYPE => $releases,
             AdjustmentJournal::SOURCE_TYPE => $adjustments,
             PaymentRecorded::SOURCE_TYPE => $payments,
             AdvanceApplied::SOURCE_TYPE => $allocations,
@@ -142,8 +181,9 @@ final class FeeDocumentChecks
     }
 
     /**
-     * The receipt register of every year proves whole (nothing missing, duplicated or unread); the opening credits
-     * and the refund vouchers have as many numbers as their counters handed out, none twice.
+     * The receipt register of every year proves whole (nothing missing, duplicated or unread); the opening documents
+     * (credits and deposits, one counter), the refund vouchers and the deposit receipts have as many numbers as their
+     * counters handed out, none twice.
      *
      * @return list<string>
      */
@@ -161,11 +201,28 @@ final class FeeDocumentChecks
             }
         }
 
-        $opening = FeePayment::query()->where('method', PaymentMethod::Opening)->pluck('receipt_no')->all();
-        $problems = [...$problems, ...self::counted('opening credit', RecordOpeningCredit::COUNTER, RecordOpeningCredit::FORMAT, $opening)];
-        $vouchers = FeeRefund::query()->whereNotNull('voucher_no')->pluck('voucher_no')->all();
+        // The opening counter numbers the opening credits and the opening deposits together (pilot plan B2.3); opening
+        // charges take no number of their own.
+        $opening = [
+            ...FeePayment::query()->where('method', PaymentMethod::Opening)->pluck('receipt_no')->all(),
+            ...FeeDeposit::query()->where('kind', DepositKind::Opening)->pluck('receipt_no')->all(),
+        ];
+        $problems = [...$problems, ...self::counted('opening document', RecordOpeningCredit::COUNTER, RecordOpeningCredit::FORMAT, $opening)];
+        // One RF- counter numbers the fee refunds and the deposit releases' refunds together (pilot plan B2.5).
+        $vouchers = [
+            ...FeeRefund::query()->whereNotNull('voucher_no')->pluck('voucher_no')->all(),
+            ...FeeDepositRelease::query()->whereNotNull('refund_no')->pluck('refund_no')->all(),
+        ];
 
-        return [...$problems, ...self::counted('refund voucher', MarkRefundPaid::COUNTER, MarkRefundPaid::FORMAT, $vouchers)];
+        $problems = [...$problems, ...self::counted('refund voucher', MarkRefundPaid::COUNTER, MarkRefundPaid::FORMAT, $vouchers)];
+        // The deposit counter numbers the deposits received and the payments from the deposit together (pilot plan
+        // B2.4a); the receipt register leaves the latter out.
+        $deposits = [
+            ...FeeDeposit::query()->where('kind', DepositKind::Received)->pluck('receipt_no')->all(),
+            ...FeePayment::query()->where('method', PaymentMethod::Deposit)->pluck('receipt_no')->all(),
+        ];
+
+        return [...$problems, ...self::counted('deposit receipt', DepositNumbers::COUNTER, DepositNumbers::FORMAT, $deposits)];
     }
 
     /**

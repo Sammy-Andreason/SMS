@@ -59,15 +59,8 @@ final readonly class AddBankAccount
 
     private static function nextFreeCode(): string
     {
-        $taken = LedgerAccount::query()->where('code', 'like', '11__')->pluck('code')->all();
-
         // The round tens first (1100, 1110 ... 1190), then the codes between them (1101 ... 1199).
-        foreach ([...range(1100, 1190, 10), ...range(1101, 1199)] as $code) {
-            if (! in_array((string) $code, $taken, true)) {
-                return (string) $code;
-            }
-        }
-
-        throw new FieldError('chart', 'ledger.account.no_free_code');
+        return LedgerAccount::firstFreeCode(array_map(strval(...), [...range(1100, 1190, 10), ...range(1101, 1199)]))
+            ?? throw new FieldError('chart', 'ledger.account.no_free_code');
     }
 }

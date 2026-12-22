@@ -28,7 +28,7 @@ use Tests\Support\Postings;
  * cash top-up. One transfer, one journal (debit the receiving account, credit the paying one); a void reverses it. The
  * form makes the id, so a double submit records one transfer. A transfer out of a petty cash float, and the void of a
  * top-up, may not take the float below nothing on any day from its entry date on (ruling over plan note M7); cash on
- * hand and the bank are not guarded.
+ * hand is held to the same rule (CashGuardTest) and the bank is not guarded.
  */
 
 beforeEach(function (): void {
@@ -79,7 +79,7 @@ it('refuses an account that holds no money, a blank description, nothing, a day 
         ->and(refusedWith(fn () => Banking::transfer('1010', '1100', 500, description: '  ')))->toBe('description|banking.transfer.description_required')
         ->and(refusedWith(fn () => Banking::transfer('1010', '1100', Money::zero())))->toBe('amount|banking.transfer.amount_required')
         ->and(refusedWith(fn () => Banking::transfer('1010', '1100', 500, '2026-11-16')))->toBe('transferred_on|banking.transfer.date_future')
-        ->and(refusedWith(fn () => Banking::transfer('1010', '1100', 500, '2026-10-31')))->toBe('transferred_on|banking.transfer.before_switch_over')
+        ->and(refusedWith(fn () => Banking::transfer('1010', '1100', 500, '2026-10-31', fund: false)))->toBe('transferred_on|banking.transfer.before_switch_over')
         ->and(refusedWith(fn () => Banking::transfer('1010', '1100', 500, id: 'not-a-uuid')))->toBe('form|banking.transfer.id_invalid')
         ->and(MoneyTransfer::query()->count())->toBe(0);
 });
@@ -116,7 +116,8 @@ it('voiding a transfer reverses it', function (): void {
         ->and($voided->void_reason)->toBe('Typed the wrong amount')
         ->and($reversal->entry_date->toDateString())->toBe('2026-11-10')
         ->and(Banking::balance('1100')->isZero())->toBeTrue()
-        ->and(Banking::balance('1010')->isZero())->toBeTrue()
+        // The Nu. 3,000 the helper brought into the cash box first is back in it.
+        ->and(Banking::balance('1010')->format())->toBe('Nu. 3,000.00')
         ->and(AuditEvent::query()->where('action', 'banking.transfer.voided')->where('subject_id', $transfer->id)->count())->toBe(1)
         ->and(refusedWith(fn () => app(VoidTransfer::class)->handle($transfer, 'Again')))->toBe('transfer|banking.transfer.void.already_voided')
         ->and(refusedWith(fn () => app(VoidTransfer::class)->handle(MoneyTransfer::query()->findOrFail($transfer->id), ' ')))->toBe('reason|banking.transfer.void.reason_required')
@@ -171,13 +172,16 @@ it('a transfer out of petty cash may not take the float below nothing on any day
     // would leave the 12th below nothing.
     expect(refusedWith(fn () => Banking::transfer('1020', '1100', 500, '2026-11-10')))->toBe('amount|banking.transfer.float_overdrawn')
         ->and(refusedWith(fn () => Banking::transfer('1020', '1010', 5_401)))->toBe('amount|banking.transfer.float_overdrawn')
+        // Each states what the float can give from that day on.
+        ->and(refusalMessage(fn () => Banking::transfer('1020', '1100', 500, '2026-11-10')))->toBe(__('banking.transfer.float_overdrawn', ['available' => 'Nu. 400.00']))->toContain('Nu. 400.00')
+        ->and(refusalMessage(fn () => Banking::transfer('1020', '1010', 5_401)))->toContain('Nu. 5,400.00')
         ->and(MoneyTransfer::query()->count())->toBe(0);
 
     Banking::transfer('1020', '1100', 400, '2026-11-10');
     Banking::transfer('1020', '1010', 5_000);
     expect(PettyCash::balance()->isZero())->toBeTrue();
 
-    // Cash on hand and the bank are not guarded.
+    // The bank is not guarded.
     expect(Banking::transfer('1100', '1010', 90_000)->amount->format())->toBe('Nu. 90,000.00')
         ->and(Banking::balance('1100')->compare(Money::zero()))->toBe(-1);
 });
@@ -189,6 +193,7 @@ it('the void of a top-up may not take the float below nothing, and a top-up void
 
     // The float spent Nu. 300 of the top-up: taking the top-up back would leave it at Nu. -300.
     expect(refusedWith(fn () => app(VoidTransfer::class)->handle($topUp, 'Wrong amount')))->toBe('transfer|banking.transfer.void.float_overdrawn')
+        ->and(refusalMessage(fn () => app(VoidTransfer::class)->handle($topUp, 'Wrong amount')))->toBe(__('banking.transfer.void.float_overdrawn', ['available' => 'Nu. 700.00']))->toContain('Nu. 700.00')
         ->and($topUp->fresh()?->voided_at)->toBeNull();
 
     // A second top-up, voided the same day before any of it was spent, goes through.

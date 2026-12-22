@@ -11,6 +11,7 @@ use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillLine;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Queries\SupplierOptions;
+use App\Modules\Payables\Support\BillPostingDay;
 use App\Modules\Payables\Support\SupplierAccounts;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
@@ -35,7 +36,8 @@ use Livewire\WithFileUploads;
  * accountant types it from the paper: the supplier, their bill number, the bill date, when it is due (blank: the
  * supplier's terms), a description, the photo of the bill, and its lines (account, what it was for, amount) with their
  * running total. Save keeps it as a draft (SaveBill); Submit saves it, then submits it (SubmitBill): approved at once at
- * or below the school's limit, else sent to the principal. Both open the bill's page. A bill that is no longer a draft
+ * or below the school's limit, else sent to the principal. A bill date in a closed month is allowed (the bill is posted on
+ * the day it is approved): the form says so under the date as soon as it is typed (BillPostingDay). Both open the bill's page. A bill that is no longer a draft
  * is not saved here (its page shows it). A supplier's bill number already on another bill is refused with a link to
  * that bill. payables.bill.manage.
  */
@@ -162,7 +164,7 @@ class Form extends Component
             $submitted = $bill === null ? null : $this->handleFieldErrors(fn (): Bill => app(SubmitBill::class)->handle($bill), fields: self::FIELDS);
         }
         if ($submitted !== null) {
-            $this->finishSave(__($submitted->status->submittedMessageKey()), 'payables.bills.show', ['bill' => $submitted->id]);
+            $this->finishSave(BillPostingDay::posted($submitted, 'payables.bills.approved_on_today') ?? __($submitted->status->submittedMessageKey($submitted->approval_tier)), 'payables.bills.show', ['bill' => $submitted->id]);
         }
     }
 
@@ -179,6 +181,8 @@ class Form extends Component
             'accounts' => app(SupplierAccounts::class)->billOptions(),
             'total' => $total->format(),
             'totalUnreadable' => $unreadable,
+            // A bill date in a closed month: the bill is posted on the day it is approved, said before Submit (walk 2, Major 5).
+            'postingNotice' => app(BillPostingDay::class)->notice($this->billDate),
             'hasPhoto' => $bill?->photo_file_id !== null,
             'duplicateUrl' => $this->duplicateOf === '' ? null : route('payables.bills.show', ['school' => $school, 'bill' => $this->duplicateOf]),
             'backUrl' => $bill === null ? route('payables.bills', ['school' => $school]) : route('payables.bills.show', ['school' => $school, 'bill' => $bill]),

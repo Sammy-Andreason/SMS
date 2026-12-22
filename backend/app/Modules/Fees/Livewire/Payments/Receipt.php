@@ -25,7 +25,9 @@ use Livewire\Component;
  * print, not a copy); Reprint, a copy of the stored file, with `fees.receipt.reprinted` in the audit log
  * (ReprintReceipt). Void (C9), with a reason, offered to whoever VoidPayment::allows() (D20: the accountant on the
  * school day it was recorded, the principal after); the Action checks again. A voided payment's frame shows its VOID
- * copy (the print route), and the page says when, by whom and why. fees.status.view.
+ * copy (the print route), and the page says when, by whom and why. An opening credit and a payment from the security
+ * deposit (pilot plan B2.4a) are no money received: the page says what each is, with no receipt to print; the latter
+ * is offered no Void (VoidPayment::allows(), R20). fees.status.view.
  */
 #[Layout('ui::layouts.school')]
 class Receipt extends Component
@@ -69,7 +71,7 @@ class Receipt extends Component
     {
         $payment = FeePayment::query()->findOrFail($this->paymentId);
         app(VoidPayment::class)->handle($payment, $reason);
-        if (! $payment->isOpeningCredit()) {
+        if ($payment->hasReceipt()) {
             $this->dispatch('receipt-voided', url: ReceiptLinks::print($payment));
         }
 
@@ -86,15 +88,23 @@ class Receipt extends Component
     {
         $payment = FeePayment::query()->findOrFail($this->paymentId);
 
+        $title = match (true) {
+            $payment->isOpeningCredit() => __('fees.opening.credit_page_title', ['number' => $payment->receipt_no]),
+            $payment->isFromDeposit() => __('fees.payment.from_deposit.page_title', ['number' => $payment->receipt_no]),
+            default => __('fees.payments.receipt.title', ['receipt' => $payment->receipt_no]),
+        };
+
         return view('fees::livewire.payments.receipt', [
             'payment' => $payment,
-            'opening' => $payment->isOpeningCredit(),
-            'printUrl' => $payment->isOpeningCredit() ? null : ReceiptLinks::print($payment),
+            'title' => (string) $title,
+            'received' => $payment->hasReceipt(),
+            'notReceivedNote' => (string) __($payment->isFromDeposit() ? 'fees.payment.from_deposit.not_a_receipt' : 'fees.opening.credit_not_a_receipt'),
+            'printUrl' => $payment->hasReceipt() ? ReceiptLinks::print($payment) : null,
             'justRecorded' => session(self::JUST_RECORDED) === $payment->id,
             'canVoid' => $payment->voided_at === null && app(VoidPayment::class)->allows($payment),
             'voidedNote' => $payment->voidedNote(app(SchoolClock::class)),
             'amount' => $payment->amount->format(),
             'backUrl' => route('fees.payments', ['school' => app(CurrentSchool::class)->require()]),
-        ])->title($payment->isOpeningCredit() ? __('fees.opening.credit_page_title', ['number' => $payment->receipt_no]) : __('fees.payments.receipt.title', ['receipt' => $payment->receipt_no]));
+        ])->title($title);
     }
 }

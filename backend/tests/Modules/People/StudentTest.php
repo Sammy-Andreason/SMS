@@ -400,7 +400,9 @@ it('closes a coming-year enrolment on the leaving date when that is after the ye
     inSchool($school, function (): void {
         $s = studentEnrolledAhead();
 
-        // O15: leaving dates are not limited to the current year.
+        // O15: a leaving date that has come is not limited to the current year (one still to come is: it is kept in
+        // advance, within the year). The years have not been switched over yet on 12 April 2027.
+        Carbon::setTestNow('2027-04-12 06:00:00');
         app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2027-04-10', 'upcoming_enrolment' => 'close'], $s['student']);
 
         $upcoming = Enrolment::query()->findOrFail($s['upcoming']->id);

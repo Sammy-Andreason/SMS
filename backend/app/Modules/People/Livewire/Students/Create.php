@@ -15,6 +15,8 @@ use App\Modules\School\SectionStatus;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\RequiresPermission;
+use App\Platform\Ui\Table\Column;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
@@ -52,6 +54,9 @@ class Create extends Component
     public string $section = '';
 
     public string $joinedOn = '';
+
+    /** What updatedSection() moved the date joined to, said under the field until a date is typed (pilot browser test, minor 25). */
+    public ?string $joinedOnMoved = null;
 
     /** This request's chosenSection() (not state: private). */
     private ?Section $chosen = null;
@@ -111,14 +116,24 @@ class Create extends Component
         $this->admit();
     }
 
-    /** A section chosen whose year does not hold the joining date moves the date into that year (today, kept within it). */
+    /**
+     * A section chosen whose year does not hold the joining date moves the date into that year (today, kept within it),
+     * and says so under the date (pilot browser test, minor 25): a date typed is never changed silently.
+     */
     public function updatedSection(): void
     {
         $year = $this->chosenSection()?->academicYear;
 
         if ($year !== null && ! $year->contains($this->joinedOn)) {
             $this->joinedOn = $year->clamp(app(SchoolClock::class)->today()->toDateString());
+            $this->joinedOnMoved = (string) __('people.students.joined_on_moved', ['date' => CarbonImmutable::parse($this->joinedOn)->translatedFormat(Column::DATE_FORMAT)]);
         }
+    }
+
+    /** A date typed is the clerk's own: the note that it was moved goes. */
+    public function updatedJoinedOn(): void
+    {
+        $this->joinedOnMoved = null;
     }
 
     /** O8: yes, the same person; then carries on with what was asked. */

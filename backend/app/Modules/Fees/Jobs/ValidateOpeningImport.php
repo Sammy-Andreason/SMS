@@ -49,14 +49,20 @@ final class ValidateOpeningImport extends OpeningImportJob
             return;
         }
 
-        $counts = ['arrears' => 0, 'credits' => 0];
-        $totals = ['owed' => Money::zero(), 'credit' => Money::zero()];
+        $counts = ['arrears' => 0, 'credits' => 0, 'deposits' => 0];
+        $totals = ['owed' => Money::zero(), 'credit' => Money::zero(), 'deposit' => Money::zero()];
         foreach ($checked['rows'] as $row) {
-            [$count, $total] = $row->isCredit() ? ['credits', 'credit'] : ['arrears', 'owed'];
-            $counts[$count]++;
-            $totals[$total] = $totals[$total]->plus($row->amount);
+            if ($row->amount !== null) {
+                [$count, $total] = $row->isCredit() ? ['credits', 'credit'] : ['arrears', 'owed'];
+                $counts[$count]++;
+                $totals[$total] = $totals[$total]->plus($row->amount);
+            }
+            if ($row->deposit !== null) {
+                $counts['deposits']++;
+                $totals['deposit'] = $totals['deposit']->plus($row->deposit);
+            }
         }
-        $summary = ['students' => count($checked['rows']), ...$counts, 'owed' => $totals['owed']->chhetrum, 'credit' => $totals['credit']->chhetrum];
+        $summary = ['students' => count($checked['rows']), ...$counts, 'owed' => $totals['owed']->chhetrum, 'credit' => $totals['credit']->chhetrum, 'deposit' => $totals['deposit']->chhetrum];
         $import->fill([
             'status' => OpeningImportStatus::Validated,
             'rows' => $read['rows'],

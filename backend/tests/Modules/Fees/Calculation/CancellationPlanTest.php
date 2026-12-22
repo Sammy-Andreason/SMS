@@ -320,3 +320,21 @@ it('writes a concession again by its share of the gross on a charge with half a 
 
     expect(cpSteps($charge, amount: 5_000))->toBe([['reverse_concession', 'a-c', 'Nu. 2,500.00'], ['cancel', null, 'Nu. 5,000.00'], ['concede', 'c-1', 'Nu. 1,250.00']]);
 });
+
+it('plans the reversal of a plan discount in force with the concessions, and writes only the concessions again', function (): void {
+    // Nu. 12,000 a month for a year, a 10% concession (Nu. 14,400), the plan discount given (Nu. 6,480: 5% of the
+    // Nu. 1,29,600 left) and the net Nu. 1,23,120 paid. Cancelled from September (six months of twelve, Nu. 72,000):
+    // the payment released, the concession and the discount reversed, the gross cancelled, the concession written
+    // again on the six months kept (Nu. 7,200), and no discount: the cancellation ended the offer (R31). Of the money
+    // released, what the part kept owes is put back, Nu. 64,800.
+    $charge = cpCharge(144_000, 12, [cpConceded(14_400), new InForceAdjustment('a-d', AdjustmentKind::PlanDiscount, Money::ngultrum(6_480), null)], [cpPaid(123_120, 'p-1')], [cpPercent('0.1')]);
+
+    expect(cpSteps($charge, fromMonth: '2026-09-01'))->toBe([
+        ['release', 'p-1', 'Nu. 123,120.00'],
+        ['reverse_concession', 'a-c', 'Nu. 14,400.00'],
+        ['reverse_discount', 'a-d', 'Nu. 6,480.00'],
+        ['cancel', null, 'Nu. 72,000.00'],
+        ['concede', 'c-1', 'Nu. 7,200.00'],
+        ['put_back', 'p-1', 'Nu. 64,800.00'],
+    ]);
+});

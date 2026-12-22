@@ -24,18 +24,21 @@ final class DefaultCalendar
     public const string LAST_ISSUE_MONTH = 'fees.calendar.last_issue_month';
 
     /**
-     * The fifteen rows (12 monthly, 2 half-yearly, 1 annual with the standard template), by plan then seq.
+     * The nineteen rows (12 monthly, 4 quarterly, 2 half-yearly, 1 annual with the standard template), by plan then
+     * seq. A calendar made before quarterly existed (pilot plan F1.1) keeps its fifteen until its quarterly rows are
+     * added (RecreateFeeCalendar on an unused year creates the missing rows; AddPlanToCalendar on any year with none
+     * of them). With $only, that plan's rows alone.
      *
      * @return list<array{plan: FeePlan, seq: int, covers_from: CarbonImmutable, covers_to: CarbonImmutable, issue_on: CarbonImmutable, due_on: CarbonImmutable}>
      */
-    public static function rows(AcademicYear $year, ?int $lastIssueMonth): array
+    public static function rows(AcademicYear $year, ?int $lastIssueMonth, ?FeePlan $only = null): array
     {
         $calendar = FeesTemplate::rows()['calendar'];
         $months = FeeYear::months($year);
         $last = self::lastIssueFeeMonth($year, $lastIssueMonth);
 
         $rows = [];
-        foreach (FeePlan::cases() as $plan) {
+        foreach ($only === null ? FeePlan::cases() : [$only] as $plan) {
             [$count, $each] = $calendar['plans'][$plan->value];
             for ($seq = 1; $seq <= $count; $seq++) {
                 $from = $months[($seq - 1) * $each];

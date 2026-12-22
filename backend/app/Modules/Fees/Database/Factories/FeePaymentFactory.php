@@ -46,4 +46,13 @@ class FeePaymentFactory extends Factory
             'payload_hash' => fn (): string => hash('sha256', (string) Str::uuid7()),
         ];
     }
+
+    /**
+     * A payment from the security deposit (pilot plan B2.4a): method `deposit`, into no money account, with no
+     * reference. The release's approval writes the real one, with its journal (B2.4b).
+     */
+    public function fromDeposit(): static
+    {
+        return $this->state(['method' => PaymentMethod::Deposit, 'deposit_account_id' => null, 'bank_ref' => null, 'bank_ref_key' => null]);
+    }
 }

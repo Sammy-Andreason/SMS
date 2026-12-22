@@ -6,7 +6,9 @@ namespace App\Modules\Fees\Queries;
 
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\ChargeSource;
+use App\Modules\Fees\DepositKind;
 use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\PaymentMethod;
@@ -16,7 +18,7 @@ use Carbon\CarbonImmutable;
 
 /**
  * The reads of student opening balances (C15): the students a sheet names, whether students have their opening entry
- * already, and the entries made, for the screen.
+ * already, and their opening deposit (pilot plan B2.3), and the entries made, for the screen.
  */
 final class OpeningBalances
 {
@@ -71,12 +73,39 @@ final class OpeningBalances
         return $entered;
     }
 
+    /** Whether the student has a standing opening deposit (depositsEnteredAmong()). */
+    public static function depositEntered(string $studentId): bool
+    {
+        return self::depositsEnteredAmong([$studentId]) !== [];
+    }
+
+    /**
+     * Those of $studentIds with an opening deposit that stands (a voided one may be entered again): one a student,
+     * beside any opening arrears or credit (pilot plan B2.3).
+     *
+     * @param  list<string>  $studentIds
+     * @return array<string, true>
+     */
+    public static function depositsEnteredAmong(array $studentIds): array
+    {
+        if ($studentIds === []) {
+            return [];
+        }
+        $entered = [];
+        foreach (FeeDeposit::query()->whereIn('student_id', $studentIds)->where('kind', DepositKind::Opening)->whereNull('voided_at')->get(['student_id']) as $deposit) {
+            $entered[$deposit->student_id] = true;
+        }
+
+        return $entered;
+    }
+
     /**
      * The opening entries made, newest first, at most $limit: what, for whom, how much, due when (arrears) or under
-     * which number (a credit, with its payment's id: its page is where it is voided), and whether it no longer
-     * stands (a charge cancelled in full, a credit voided: re-review R3).
+     * which number (a credit, with its payment's id: its page is where it is voided; an opening deposit, with its id:
+     * it is voided from the list), and whether it no longer stands (a charge cancelled in full, a credit or deposit
+     * voided: re-review R3).
      *
-     * @return list<array{kind: string, student: string, admission_no: string, amount: Money, due_on: CarbonImmutable|null, number: string|null, payment_id: string|null, voided: bool, cancelled: bool}>
+     * @return list<array{kind: string, student: string, admission_no: string, amount: Money, due_on: CarbonImmutable|null, number: string|null, payment_id: string|null, deposit_id: string|null, voided: bool, cancelled: bool}>
      */
     public static function entries(int $limit): array
     {
@@ -86,12 +115,16 @@ final class OpeningBalances
         foreach (FeeCharge::query()->where('source', ChargeSource::Opening)->with('student:id,first_name,last_name,admission_no')
             ->select('fee_charges.*')->selectSub($cancelled->toBase(), 'cancelled_amount')->orderByDesc('id')->limit($limit)->get() as $charge) {
             $entries[$charge->id] = ['kind' => 'arrears', 'student' => $charge->student->fullName(), 'admission_no' => $charge->student->admission_no, 'amount' => $charge->amount,
-                'due_on' => $charge->due_on, 'number' => null, 'payment_id' => null, 'voided' => false, 'cancelled' => self::cancelledInFull($charge)];
+                'due_on' => $charge->due_on, 'number' => null, 'payment_id' => null, 'deposit_id' => null, 'voided' => false, 'cancelled' => self::cancelledInFull($charge)];
         }
         foreach (FeePaymentLine::query()->whereIn('fee_payment_id', FeePayment::query()->select('id')->where('method', PaymentMethod::Opening))
             ->with(['student:id,first_name,last_name,admission_no', 'payment'])->orderByDesc('id')->limit($limit)->get() as $line) {
             $entries[$line->id] = ['kind' => 'credit', 'student' => $line->student->fullName(), 'admission_no' => $line->student->admission_no, 'amount' => $line->amount,
-                'due_on' => null, 'number' => $line->payment->receipt_no, 'payment_id' => $line->fee_payment_id, 'voided' => $line->payment->voided_at !== null, 'cancelled' => false];
+                'due_on' => null, 'number' => $line->payment->receipt_no, 'payment_id' => $line->fee_payment_id, 'deposit_id' => null, 'voided' => $line->payment->voided_at !== null, 'cancelled' => false];
+        }
+        foreach (FeeDeposit::query()->where('kind', DepositKind::Opening)->with('student:id,first_name,last_name,admission_no')->orderByDesc('id')->limit($limit)->get() as $deposit) {
+            $entries[$deposit->id] = ['kind' => 'deposit', 'student' => $deposit->student->fullName(), 'admission_no' => $deposit->student->admission_no, 'amount' => $deposit->amount,
+                'due_on' => null, 'number' => $deposit->receipt_no, 'payment_id' => null, 'deposit_id' => $deposit->id, 'voided' => $deposit->voided_at !== null, 'cancelled' => false];
         }
         krsort($entries);
 

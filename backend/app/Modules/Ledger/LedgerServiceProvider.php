@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Ledger;
 
 use App\Modules\Ledger\Console\ResetBooksSetupCommand;
+use App\Modules\Ledger\Console\SecurityDepositsCommand;
 use App\Modules\Ledger\Console\VerifyLedger;
 use App\Modules\Ledger\Contracts\AccountTotals;
 use App\Modules\Ledger\Contracts\BooksSetup;
@@ -70,7 +71,7 @@ class LedgerServiceProvider extends ServiceProvider
         // The references of the items outstanding at switch-over, for Banking's matcher (Phase F review I-3).
         $this->app->tag([LedgerSourceReferences::class], SourceReferences::TAG);
 
-        $this->commands([VerifyLedger::class, ResetBooksSetupCommand::class]);
+        $this->commands([VerifyLedger::class, ResetBooksSetupCommand::class, SecurityDepositsCommand::class]);
     }
 
     public function boot(): void

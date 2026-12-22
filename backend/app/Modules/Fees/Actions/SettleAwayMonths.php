@@ -23,9 +23,10 @@ use App\Platform\Tenancy\CurrentSchool;
 /**
  * Settles the months a student was away when they were re-admitted before being settled (C11 M6, ruled on the
  * owner's behalf; D22): ReadmitStudent cleared the leaving day and no settlement marked anything, so the months
- * between the placements (Queries\LeaverCharges::aways(): for every gap, from the month after the one they left in to
- * the month before the one they came back in; C12 review M4: a student who came back and left again is settled for
- * the earlier gap too) are still charged. Each charge covering any of them (LeaverCharges::awayCharges(),
+ * between the placements (Queries\LeaverCharges::aways(): for every gap, from the month after the one they are
+ * charged through as they left, the month they left in or the end of its half-year as the school's leaver rule says,
+ * pilot plan F3.2, to the month before the one they came back in; C12 review M4: a student who came back and left
+ * again is settled for the earlier gap too) are still charged. Each charge covering any of them (LeaverCharges::awayCharges(),
  * none with a request waiting, none a re-issue dealt with for that return: owner decision D1) has those months' share
  * cancelled by amount, less what is already cancelled of them, within what is owed (LeaverSettlement::away(): nothing
  * paid moves), at once or as a request for the principal where
@@ -61,7 +62,7 @@ final readonly class SettleAwayMonths
             if ($enrolment->status === EnrolmentStatus::Void) {
                 throw new FieldError('enrolment', 'fees.away.void');
             }
-            $aways = LeaverCharges::aways($enrolment->placements()->get());
+            $aways = LeaverCharges::awaysOf($enrolment, $enrolment->placements()->get(), lock: true);
             if ($aways === []) {
                 throw new FieldError('enrolment', 'fees.away.none');
             }

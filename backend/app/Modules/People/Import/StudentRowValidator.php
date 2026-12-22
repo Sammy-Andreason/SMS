@@ -22,6 +22,7 @@ use Closure;
  *  - at least one parent or guardian with a name and a phone or email; a name and an email for every slot given;
  *  - a value the student's record, a guardian or the emergency contact would refuse;
  *  - a class and section that is not a section of the current year a student can be placed in;
+ *  - a joining date that is not a date, is after the school's today, or is outside the current year;
  *  - a unique student value (admission number, EMIS code, application number, CID) given twice in the file, or
  *    already a student's in this school;
  *  - a guardian whose phone, email and CID point at different guardians (of the school, or of earlier rows), or
@@ -65,6 +66,8 @@ final class StudentRowValidator
             $messages[] = (string) __('people.import.error.unknown_section');
         }
 
+        $messages[] = self::joiningDate($row, $ctx);
+
         $emergency = $row->emergency();
         if ($emergency !== null) {
             foreach (SaveEmergencyContacts::fieldParsers() as $field => $parse) {
@@ -75,6 +78,23 @@ final class StudentRowValidator
         array_push($messages, ...self::guardians($row, $ctx));
 
         return array_values(array_filter($messages, fn (?string $message): bool => $message !== null));
+    }
+
+    /**
+     * The joining date, when given (full test walk 1 M5): a date, not after the school's today, within the current year
+     * (EnrolStudent's own rule, said here so the commit never meets it). Blank is the day of the import.
+     */
+    private static function joiningDate(ImportRow $row, ImportContext $ctx): ?string
+    {
+        $day = $row->joiningDate();
+
+        return match (true) {
+            $day === '' => null,
+            ! FieldInput::isDate($day) => self::invalid(ImportTemplate::JOINING_DATE, 'people.import.joining_date_invalid'),
+            $day > $ctx->today => self::invalid(ImportTemplate::JOINING_DATE, 'people.import.joining_date_future'),
+            $ctx->year !== null && ! $ctx->year->contains($day) => self::invalid(ImportTemplate::JOINING_DATE, 'people.enrolment.date_outside_year'),
+            default => null,
+        };
     }
 
     /**

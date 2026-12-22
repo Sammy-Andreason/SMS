@@ -7,11 +7,13 @@ namespace App\Modules\Payables\Livewire\Bills;
 use App\Modules\Payables\Actions\CopyBill;
 use App\Modules\Payables\Actions\SubmitBill;
 use App\Modules\Payables\Actions\VoidBill;
+use App\Modules\Payables\BillApprovalTier;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillLine;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Queries\BillReads;
+use App\Modules\Payables\Support\BillPostingDay;
 use App\Modules\Payables\Support\SupplierAccounts;
 use App\Platform\Files\FileStore;
 use App\Platform\Identity\Models\User;
@@ -56,13 +58,13 @@ class Show extends Component
     /** Opens the photo of the bill: a link signed now, for a few minutes. */
     public function openPhoto(): void
     {
-        abort_unless($this->may(PayablesPermission::BILL_MANAGE) || $this->may(PayablesPermission::BILL_APPROVE), 403);
+        abort_unless(array_filter([PayablesPermission::BILL_MANAGE, ...BillApprovalTier::permissions()], $this->may(...)) !== [], 403);
         $photo = $this->bill()->photo ?? abort(404);
 
         $this->openFileInTab($photo);
     }
 
-    /** Submits a draft (approved at once at or below the limit, else sent to the principal). */
+    /** Submits a draft (approved at once at or below the limit, else sent to whoever decides its tier). */
     public function submit(): void
     {
         $this->requirePermission(PayablesPermission::BILL_MANAGE);
@@ -70,7 +72,7 @@ class Show extends Component
 
         $submitted = $this->handleFieldErrors(fn (): Bill => app(SubmitBill::class)->handle($bill));
         if ($submitted !== null) {
-            $this->finishSave(__($submitted->status->submittedMessageKey()), 'payables.bills.show', ['bill' => $bill->id]);
+            $this->finishSave(BillPostingDay::posted($submitted, 'payables.bills.approved_on_today') ?? __($submitted->status->submittedMessageKey($submitted->approval_tier)), 'payables.bills.show', ['bill' => $bill->id]);
         }
     }
 
@@ -138,6 +140,9 @@ class Show extends Component
             'awaitsConfirmation' => $bill->awaitsConfirmation(),
             'confirmedBy' => $bill->confirmed_by_user_id === null ? null : ($people[$bill->confirmed_by_user_id] ?? null),
             'journal' => $journal,
+            // The day it is, or was, posted on when its bill date's month is closed (walk 2, Major 5).
+            'postingNotice' => in_array($bill->status, [BillStatus::Draft, BillStatus::Submitted], true) ? app(BillPostingDay::class)->notice($bill->bill_date) : null,
+            'postedOnToday' => $bill->status === BillStatus::Approved ? BillPostingDay::posted($bill, 'payables.bill.state.posted_on_today') : null,
             'journalUrl' => $journal !== null && app(RouteAccess::class)->mayOpen('ledger.journals.show') ? route('ledger.journals.show', ['school' => $school, 'journal' => $journal['id']]) : null,
             'editUrl' => $manages && $bill->status->isEditable() ? route('payables.bills.edit', ['school' => $school, 'bill' => $bill]) : null,
             'canCopy' => $manages && $bill->status === BillStatus::Rejected,
@@ -145,7 +150,7 @@ class Show extends Component
             // An approved bill is voided (its journal reversed); a draft or one waiting is withdrawn.
             'voidLabel' => $bill->status === BillStatus::Approved ? __('payables.bills.void') : __('payables.bills.withdraw'),
             'voidConfirm' => __($bill->status === BillStatus::Approved ? 'payables.bills.void_confirm' : 'payables.bills.withdraw_confirm', ['amount' => $bill->total_amount->format()]),
-            'canPhoto' => $canPhoto = $manages || $this->may(PayablesPermission::BILL_APPROVE),
+            'canPhoto' => $canPhoto = $manages || array_filter(BillApprovalTier::permissions(), $this->may(...)) !== [],
             // A picture shows in the page, linked to the full file in a new tab (live test M6); a PDF opens in one.
             'photoUrl' => $canPhoto && $bill->photo !== null && str_starts_with($bill->photo->mime, 'image/')
                 ? app(FileStore::class)->temporaryUrl($bill->photo, self::PHOTO_MINUTES, inline: true) : null,

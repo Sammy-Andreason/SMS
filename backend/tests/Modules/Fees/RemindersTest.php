@@ -607,7 +607,7 @@ it('reads who waits to be settled once per run, not once per student (C13 review
     }
     $leaverReads = 0;
     DB::listen(function ($query) use (&$leaverReads): void {
-        $leaverReads += str_contains($query->sql, "enrolments.left_on) + interval '1 month'") ? 1 : 0;
+        $leaverReads += str_contains($query->sql, "coalesce(enrolments.left_on, enrolments.leaving_on)) + interval '1 month'") ? 1 : 0;
     });
 
     // Three students owed their first step on 13 March: three SMS, and the leavers read once.

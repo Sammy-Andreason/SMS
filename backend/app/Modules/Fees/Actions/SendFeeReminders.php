@@ -8,6 +8,7 @@ use App\Modules\Fees\Calculation\ReminderSchedule;
 use App\Modules\Fees\Models\FeeReminder;
 use App\Modules\Fees\Queries\FeeEnrolmentLocks;
 use App\Modules\Fees\Queries\NeedsAttention;
+use App\Modules\Fees\Queries\PlanDiscountOffers;
 use App\Modules\Fees\Queries\ReminderClaims;
 use App\Modules\Fees\Queries\StudentsInArrears;
 use App\Modules\Fees\ReminderOutcome;
@@ -177,18 +178,23 @@ final readonly class SendFeeReminders
 
     /**
      * What $one's reminder by the app says (P26): the fixed `fees.notice.overdue.*` lines with the first name, the
-     * amount (Money::format) and the overdue day (ReminderText::day), opening the child's fees. The title and body
+     * amount (Money::format) and the overdue day (ReminderText::day), opening the child's fees; and, while a plan
+     * discount of the child's can still be earned, its offer (`fees.notice.overdue.offer`, PlanDiscountOffers; ruling
+     * C-10). The SMS keeps the school's template, which may hold only its four placeholders (R190). The title and body
      * are the inbox's and the email's text; the email's subject names no child and no amount, and a push carries
      * neither (the Notifier).
      */
     public function notice(ReminderDue $one, string $firstName, CarbonImmutable $today): AppNotice
     {
         $values = ['first_name' => $firstName, 'amount' => $one->amount->format(), 'date' => ReminderText::day($one->since, $today)];
+        // The overdue amount holds a pay-by charge at full price while its discount can still be earned (ruling C-10).
+        $offer = PlanDiscountOffers::byStudent([$one->studentId], $today)[$one->studentId] ?? null;
+        $body = (string) __('fees.notice.overdue.body', $values); // @pest-mutate-ignore: RemoveStringCast
 
         // The (string) casts are for the type alone: each key is a line of lang/en.json, so __() gives a string.
         return new AppNotice(
             (string) __('fees.notice.overdue.title', $values), // @pest-mutate-ignore: RemoveStringCast
-            (string) __('fees.notice.overdue.body', $values), // @pest-mutate-ignore: RemoveStringCast
+            $offer === null ? $body : $body.' '.__('fees.notice.overdue.offer', ['offer' => $offer]),
             self::NOTICE_TARGET,
             $one->studentId,
             $one->studentId,
@@ -271,9 +277,12 @@ final readonly class SendFeeReminders
     private function notifyByApp(array $guardians, ReminderDue $one, string $firstName, CarbonImmutable $today): ReminderOutcome
     {
         $outcome = ReminderOutcome::Failed;
+        // The notice is the same for every guardian, so its offer is read once (made inside the try, as before).
+        $notice = null;
         foreach ($guardians as $guardian) {
             try {
-                $this->notifier->notify(self::APP_TYPE, new Recipient(SubjectKind::Guardian->value, $guardian->id, null, $guardian->email), $this->notice($one, $firstName, $today));
+                $notice ??= $this->notice($one, $firstName, $today);
+                $this->notifier->notify(self::APP_TYPE, new Recipient(SubjectKind::Guardian->value, $guardian->id, null, $guardian->email), $notice);
                 $outcome = ReminderOutcome::Notified;
             } catch (Throwable $e) {
                 report(ScrubbedFailure::of("Fee reminder notice for student [{$one->studentId}]", $e));

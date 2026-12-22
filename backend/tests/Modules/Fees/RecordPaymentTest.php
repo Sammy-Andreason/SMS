@@ -338,7 +338,8 @@ it('takes its locks in the plan\'s order: students, enrolments, fee enrolments, 
     $locks = LockOrder::record(fn () => FeePayments::record([[$pema->student_id, 14_000], [$karma->student_id, 1_000]]));
 
     // The counters and the triggers' own locks (the charge's fee enrolment, the payment row) are not in the query log.
-    expect($locks)->toBe(['students key share', 'enrolments share', 'fee_enrolments update', 'fiscal_periods share']);
+    // The journal number's lock (step 6a, B2.2a review F1) comes after the fee enrolments and before the month.
+    expect($locks)->toBe(['students key share', 'enrolments share', 'fee_enrolments update', 'bank reference', 'fiscal_periods share']);
 });
 
 it('refuses, on the student, a payment its fee enrolment cannot yet be made for', function (): void {

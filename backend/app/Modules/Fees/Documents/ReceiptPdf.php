@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Documents;
 
+use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Fees\Queries\PlanDiscountOffers;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
@@ -16,7 +18,9 @@ use App\Platform\Money\Money;
 use App\Platform\Reporting\PdfRenderer;
 use App\Platform\Settings\PlatformSettings;
 use App\Platform\Settings\Settings;
+use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Table\Column;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
@@ -64,8 +68,10 @@ final readonly class ReceiptPdf
         $payment->loadMissing(['lines.student', 'lines.allocations.charge', 'recordedBy']);
         $lines = $payment->lines->sortBy(fn (FeePaymentLine $line): string => $line->student->fullName().' '.$line->id);
         $studentIds = array_values($lines->map(fn (FeePaymentLine $line): string => $line->student_id)->all());
-        $owed = Outstanding::totals(Outstanding::openCharges($studentIds));
-        $classes = self::classesOf($studentIds, $payment);
+        $owed = Outstanding::totals(Outstanding::openCharges($studentIds, withOffers: false));
+        // A live offer beside what is still owed (final review B, M11; ruling C-10's wording), as of the day it is drawn.
+        $offers = PlanDiscountOffers::byStudent($studentIds, CalendarDay::of(app(SchoolClock::class)->today()));
+        $classes = self::classesOn($studentIds, $payment->received_on);
 
         $students = [];
         foreach ($lines as $line) {
@@ -80,6 +86,7 @@ final readonly class ReceiptPdf
                 'hasAdvance' => ! $line->amount->equals($allocated),
                 'amount' => $line->amount->format(),
                 'stillOwed' => ($owed[$line->student_id] ?? Money::zero())->format(),
+                'offer' => $offers[$line->student_id] ?? null,
             ];
         }
 
@@ -105,14 +112,15 @@ final readonly class ReceiptPdf
 
     /**
      * Each student's class and section on the bank's date (their newest enrolment not void that started by then, its
-     * placement covering the date, else its latest), or its class alone; read for all the lines at once.
+     * placement covering the date, else its latest), or its class alone; read for all the lines at once. The deposit
+     * receipt (DepositReceiptPdf) asks it too.
      *
      * @param  list<string>  $studentIds
      * @return array<string, string> by student id
      */
-    private static function classesOf(array $studentIds, FeePayment $payment): array
+    public static function classesOn(array $studentIds, CarbonImmutable $bankDate): array
     {
-        $day = $payment->received_on->toDateString();
+        $day = $bankDate->toDateString();
         $enrolments = Enrolment::query()->whereIn('student_id', $studentIds)->where('status', '<>', EnrolmentStatus::Void->value)
             ->whereHas('academicYear', fn (Builder $year) => $year->where('starts_on', '<=', $day))
             ->with(['academicYear', 'schoolClass', 'placements.section.schoolClass'])->get()

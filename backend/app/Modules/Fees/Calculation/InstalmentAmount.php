@@ -24,6 +24,16 @@ final class InstalmentAmount
     }
 
     /**
+     * The discount of an instalment issued at the full price whose discount must be earned (pilot plan F2.1): the
+     * full price (of() at no rate) less of() at $discountRate, so the net is exactly what a discount at issue would
+     * have charged, rounding included.
+     */
+    public static function discount(Money $monthly, int $months, string $discountRate, RoundingMode $mode): Money
+    {
+        return self::of($monthly, $months, '0', $mode)->minus(self::of($monthly, $months, $discountRate, $mode));
+    }
+
+    /**
      * What makes two months priced alike, as MonthRange::runs() compares them: the same price and the same plan rate
      * (phase C review I2). ExpectedCharges and over() split by it. The rate comes from PriceBook::discountRate(), which
      * gives every rate as numeric(9,6) does, so one rate is always written one way (re-review R2).

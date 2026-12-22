@@ -67,6 +67,8 @@ const MONEY_REQUIRED_COUNTS = [
     'returns the month after' => 'return the month after leaving',
     'returns later' => 'return after a month away',
     'plans set for two' => 'plan set for two students at once',
+    // Pilot plan F1.2 (the controller's extra b): a student put on the quarterly plan, so its charges are tied too.
+    'quarterly plans set' => 'student put on the quarterly plan',
     // An instalment a published price change falls inside, issued as two charges (phase C review I2, re-review R3).
     'split instalments issued' => 'split instalment issued',
     // A bill at the limit, one approved when it was submitted, one sent to the principal, and one dated in a month
@@ -74,6 +76,15 @@ const MONEY_REQUIRED_COUNTS = [
     'bills at the limit' => 'bill at the approval limit',
     'bills approved on submit' => 'bill approved when it was submitted',
     'bills sent to the principal' => 'bill sent to the principal',
+    // Pilot plan B1.1: one above the principal's limit, sent to the director (and so decided by them when it is).
+    'bills sent to a director' => 'bill sent to a director',
+    // Pilot plan B2.2a: a security deposit carrying the journal number of a standing fee payment, as the same transfer.
+    'deposits on a fee payment\'s transfer' => 'deposit on a fee payment\'s transfer',
+    // Pilot plan B2.4b (its review, F3): a release that kept damages (P21) and one that used fees (P22 and the advance
+    // it paid at once); B2.5: a paid release voided, its P20 reversed with the rest.
+    'deposit releases with damages' => 'deposit release that kept damages',
+    'deposit releases with fees' => 'deposit release that used fees',
+    'paid deposit releases voided' => 'paid deposit release voided',
     'bills posted on today' => 'bill posted on today\'s date',
     // An approved bill voided by the principal, its journal reversed; one waiting withdrawn by its maker; an opening
     // bill recorded (P12), and one voided while the switch-over month was open (E2b).
@@ -99,6 +110,12 @@ const MONEY_REQUIRED_COUNTS = [
     // Money into the float and out of it, and a bank charge and bank interest (F1).
     'petty cash top-ups' => 'petty cash top-up',
     'transfers out of petty cash' => 'transfer out of petty cash',
+    // The cash guard lets a payout through, not only refuses (full test fix review M4): beside a bill paid in cash
+    // above, a transfer out of cash on hand and a refund paid in cash. A deposit refund paid in cash is counted
+    // ("deposit releases paid in cash") but not required: no fixed seed pays one in cash, and DepositRefundPaidTest
+    // holds both its success and its refusal.
+    'transfers out of cash on hand' => 'transfer out of cash on hand',
+    'refunds paid in cash' => 'refund paid in cash',
     'bank charges' => 'bank charge',
     'bank interest' => 'bank interest',
     // The opening check settled before the switch-over month was closed (G4).
@@ -111,6 +128,13 @@ const MONEY_REQUIRED_COUNTS = [
     'bank adjustments posted on today' => 'bank adjustment posted on today\'s date',
     'manual journals reversed' => 'manual journal reversed',
     'months closed' => 'month closed through the checklist',
+    // Pilot plan F2.2: a plan discount earned by money received in time, and posted (P23).
+    'plan discounts given' => 'plan discount given for paying in time',
+    // Pilot plan F2.3: a plan discount taken back by a void, a release, a cancellation or a write-off (P23 reversed).
+    'plan discounts taken back' => 'plan discount taken back',
+    // Pilot plan F3.1: a leaver settled under the half-year rule, and one who keeps a plan discount through it (R198).
+    'leavers settled under the half-year rule' => 'leaver settled under the half-year rule',
+    'plan discounts kept by a half-year leaver' => 'half-year leaver keeping a plan discount',
 ];
 
 /**
@@ -169,6 +193,46 @@ function moneySeeds(): array
     // adjustments, manual journals reversed and months closed, which the five reach, and a bank adjustment posted on
     // today, which none of them does; seed 2 does (a survey of seeds 1 to 44: 2, 9, 10 and 43 do), so it joins
     // them as a sixth.
+    // Pilot plan B2.2a added "take a deposit" (and the count of one on a fee payment's transfer), which moved every
+    // seed again: seeds 1 to 90 at 160 steps, each its own test, all pass; 1, 8, 14, 30, 36 and 90 between them do
+    // every operation and count (a split instalment, a bill payment posted on today and a bill payment void reversed on
+    // today are the rarest: 2 seeds of the 90 each).
+    // Pilot plan B2.2b added "void a deposit", which moved every seed again: seeds 1 to 180 at 160 steps, each its own
+    // test, all pass and each does half its steps and twelve charges. None of 1 to 90 posts a bill payment on today
+    // (91 and 107 of the 180 do); a bill payment void reversed on today is reached by 2 seeds (66, 74), a split
+    // instalment by 4. 25, 66, 91, 113 and 140 between them do every operation and count (1, 8, 14, 30, 36 and 90 no
+    // longer re-issue a returned student's months).
+    // Pilot plan B2.3 added "record an opening deposit", which moved every seed again: seeds 1 to 180 at 160 steps,
+    // each its own test (6 parallel files), all pass and each does half its steps and twelve charges. A bill payment
+    // posted on today is reached by 2 seeds (74, 146), a bill payment void reversed on today by 2 (8, 129), a split
+    // instalment by 5. 4, 8, 74, 106 and 160 between them do every operation and count, found by an exact cover
+    // search (25, 66, 91, 113 and 140 no longer do).
+    // Pilot plan B2.4b added "ask to release a deposit", "approve a deposit release" and "reject a deposit release",
+    // which moved every seed again: seeds 1 to 360 at 160 steps, each its own test, all keep the books right (38 and
+    // 129 do fewer than half their steps or too few charges), but none posts a bill payment on today's date. That path
+    // needs a bill paid on a day of a closed month and the step's choice to post it on today; the choice, a quarter of
+    // the time before, is now half the time (ruling R125). Then seeds 1 to 180: a bill payment posted on today is
+    // reached by 3 (8, 37, 49), a bill payment void reversed on today by 3 (2, 14, 158); 2, 49, 55, 91 and 147 between
+    // them do every operation and count, found by an exact cover search (4, 8, 74, 106 and 160 no longer do).
+    // Pilot plan B2.5 added "pay a deposit release" and "void a deposit release", and required a release that kept
+    // damages, one that used fees (B2.4b review F3) and a paid release voided, which moved every seed again: seeds 1
+    // to 180 at 160 steps, each its own test, all keep the books right (107 makes too few charges). A paid release
+    // voided is reached by 6 (40, 71, 89, 98, 145, 179), a bill payment void reversed on today by 4, a bill payment
+    // posted on today by 4; 3, 13, 42, 143 and 145 between them do every operation and count (exact cover search).
+    // Pilot plan F1.1 added the quarterly plan, which "set a plan" picks among four, and that moved every seed again
+    // (3, 13, 42, 143 and 145 no longer void a payment that reversed a release). Seeds 1 to 180 at 160 steps, each its
+    // own test (6 parallel files): 56 and 82 met a replayed void of a void release signed in as the principal. F1.2's
+    // fix (ruling C-9) made VoidDepositRelease refuse a void release as voided already, whoever retries it, so the
+    // harness keeps its original sign-in (the accountant for a requested release, the principal otherwise). Then all
+    // keep the books right (107 makes too few charges). A bill payment void reversed on today is reached by 4, a bill
+    // payment posted on today by 4, a paid release voided by 6; 8, 13, 16, 89 and 101 between them do every operation
+    // and count (exact cover search).
+    // Pilot plan F2.2 added "pay a pay-by charge in time" and the count "plan discounts given", and on even seeds the
+    // school publishes pay-by days and puts Pema on annual (ruling R169), which moved every seed again (8, 13, 16, 89
+    // and 101 no longer do every operation). Seeds 1 to 180 at 160 steps, each its own test, all keep the books right
+    // (52, 173 and 180 make too few charges); a split instalment is reached by 1 (88), a bill payment posted on today
+    // by 2, a petty cash voucher posted on today by 3; 4, 5, 16, 23, 24, 88 and 97 between them do every operation and
+    // count (exact cover search).
     // Stage 2 part 3 F5 added "confirm a payment claim", which moved every seed again (the six missed a returned
     // student's months away settled and an opening bill confirmed). Seeds 1 to 320 at 160 steps, each its own test:
     // all pass but 252, which meets "A re-issue cancels no more than it reversed" in CancelCharge at step 127, as it
@@ -176,7 +240,37 @@ function moneySeeds(): array
     // 312 once, out of shared memory under load, green on a rerun. The rarest: a bill payment posted on today (276
     // and 293), a petty cash void reversed on today (208, 216 and 295) and a bill payment void reversed on today (5
     // seeds). 36, 247, 293 and 295 between them do every operation and count.
-    return ['seed 36' => [36, 160], 'seed 247' => [247, 160], 'seed 293' => [293, 160], 'seed 295' => [295, 160]];
+    // The merge of Stage 2 into the pilot plan (ruling R176) put both lines' operations in one pool, which moved every
+    // seed again (the eleven of both sides never re-issued a returned student's months). Seeds 1 to 180 at 160 steps,
+    // each its own test (6 parallel files): all keep the books right (3, 52, 54, 60, 100 and 102 do fewer than half
+    // their steps or too few charges). A split instalment is reached by 1 (143), a bill payment posted on today by 2,
+    // a bill payment void reversed on today by 2; 21, 50, 74, 105, 108 and 143 between them do every operation and
+    // count (exact cover search).
+    // Pilot plan F2.3 lifted R168 (cancel, settle, re-issue and settle away now reach charges with a discount in
+    // force), made a void and a release settle plan discounts, and added "plan discounts taken back": every seed moved
+    // (21, 50, 74, 105, 108, 143 no longer did a bank adjustment posted on today). Seeds 1 to 180 at 160 steps, each its
+    // own test, all keep the books right (3, 52, 54, 60, 102 fall under the floor); 16, 108, 131, 141, 143 and 156 do
+    // every operation and count. Then a release by hand moved surplus in-time money back as a void does: the 90 even
+    // seeds of the 180 (the odd ones give no discount) checked again, all keep the books right, the cover unchanged.
+    // No seed gave a discount after a void or release, or moved in-time money back for one (PlanDiscountLostTest
+    // covers both).
+    // Pilot plan F3.1: a seed a multiple of six charges leavers through the half-year (only 108 and 156 of the six
+    // move), and every settlement is checked never to cancel, ask or take back anything on a charge with a plan
+    // discount in force and no concession (R198). The 60 multiples of six from 6 to 360 at 160 steps, each its own
+    // test (6 parallel files), all keep the books right (54, 60, 102 and 324 fall under the floor); a half-year
+    // settlement that cancelled something is reached by 8 of them (156 among them), a half-year leaver whose
+    // discounted charge the settlement read and left whole by 6, 66, 84, 138, 204, 252 and 348. The six still do every
+    // operation and count; 6 is added for the new one.
+    // Pilot plan F3.2: a returned student's months away start after the half-year they left in, on a seed charging
+    // leavers through it, so 108 and 156 came back inside it and no longer settled any (none of the seven did). Seeds 1
+    // to 180 at 160 steps, each its own test (6 parallel files): all keep the books right (3, 52, 54, 60 and 102 fall
+    // under the floor); 20 settle a returned student's months away, and 40 joins the seven, which still do the rest.
+    // Z1: seed 6 took a shorter path (119 steps, no half-year leaver keeping a discount) when a demo seed had run
+    // before it in the same process: "pay a pay-by charge in time" picked by position from
+    // Outstanding::planDiscountFacts(), which read its charges with no order, so the table's row order after the demo
+    // seed's rolled-back writes chose another charge at step 1. The read is now in id order, and the run freezes the
+    // clock before it makes its school and seeds Faker with the seed: seed 6 replays the same 123 steps every time.
+    return ['seed 6' => [6, 160], 'seed 16' => [16, 160], 'seed 40' => [40, 160], 'seed 108' => [108, 160], 'seed 131' => [131, 160], 'seed 141' => [141, 160], 'seed 143' => [143, 160], 'seed 156' => [156, 160]];
 }
 
 /**

@@ -28,7 +28,12 @@ use App\Platform\Tenancy\CurrentSchool;
  *  - amount: above zero (`fees.schedule.amount_positive`): a head with no price is left out, not 0.
  * A head and class given twice is refused (`fees.schedule.line_duplicate`). $planRates (FeePlan value => rate) sets
  * the plans given; a rate is a DiscountRate (`plan_rates.{plan}` / `fees.schedule.rate_invalid`); an unknown plan is
- * `plan_rates` / `fees.schedule.plan_invalid`.
+ * `plan_rates` / `fees.schedule.plan_invalid`. $planPayBy (FeePlan value => days or null; pilot plan F2.1) sets the days
+ * within which a plan's discount must be paid to be earned, for the plans given (a plan left out keeps its days; null
+ * is "taken when the charge is issued"): a whole number from 0 to 366 (`plan_pay_by.{plan}` /
+ * `fees.schedule.pay_by_invalid`), only on a plan whose discount, as it will be saved, is above nothing
+ * (`plan_pay_by.{plan}` / `fees.schedule.pay_by_needs_rate`; so a discount taken off while its days stand is refused
+ * too); an unknown plan is `plan_pay_by` / `fees.schedule.plan_invalid`.
  *
  * Needs fees.setup.manage. The draft is locked FOR UPDATE and must still be a draft (`form`,
  * `fees.schedule.not_draft`; the database refuses it anyway, ScheduleTriggers). PublishSchedule applies the grid it
@@ -37,18 +42,22 @@ use App\Platform\Tenancy\CurrentSchool;
  */
 final readonly class SaveScheduleDraft
 {
+    /** The most days a discount may wait to be earned: a year (the CHECK `pay_by_days_range`). */
+    public const int MAX_PAY_BY_DAYS = 366;
+
     public function __construct(private CurrentSchool $current) {}
 
     /**
      * @param  array<array-key, array{head_id: string, class_id: string|null, amount: Money}>  $lines
      * @param  array<string, string>  $planRates
+     * @param  array<string, int|string|null>  $planPayBy
      */
-    public function handle(FeeScheduleVersion $draft, array $lines, array $planRates): void
+    public function handle(FeeScheduleVersion $draft, array $lines, array $planRates, array $planPayBy = []): void
     {
         $this->current->require();
         AccessContext::require(FeesPermission::SETUP);
 
-        Transactions::run(fn () => $this->apply(self::lockDraft($draft), $lines, $planRates));
+        Transactions::run(fn () => $this->apply(self::lockDraft($draft), $lines, $planRates, $planPayBy));
     }
 
     /** Locks $draft FOR UPDATE and refuses it unless it is still a draft. */
@@ -60,15 +69,19 @@ final readonly class SaveScheduleDraft
     }
 
     /**
-     * Writes $lines and $planRates into $locked, a draft this transaction holds (lockDraft); returns how many lines
-     * it now has.
+     * Writes $lines, $planRates and $planPayBy into $locked, a draft this transaction holds (lockDraft); returns how
+     * many lines it now has.
      *
      * @param  array<array-key, array{head_id: string, class_id: string|null, amount: Money}>  $lines
      * @param  array<string, string>  $planRates
+     * @param  array<string, int|string|null>  $planPayBy
      */
-    public function apply(FeeScheduleVersion $locked, array $lines, array $planRates): int
+    public function apply(FeeScheduleVersion $locked, array $lines, array $planRates, array $planPayBy = []): int
     {
         $rates = self::rates($planRates);
+        $payBy = self::payBy($planPayBy);
+        $terms = $locked->terms->keyBy(fn (FeeSchedulePlanTerm $term): string => $term->plan->value);
+        self::payByHasRates($terms->all(), $rates, $payBy);
         $wanted = self::lines($lines);
 
         $existing = [];
@@ -88,11 +101,15 @@ final readonly class SaveScheduleDraft
             $row->save();
         }
 
-        $terms = $locked->terms->keyBy(fn (FeeSchedulePlanTerm $term): string => $term->plan->value);
-        foreach ($rates as $plan => $rate) {
+        foreach (array_unique([...array_keys($rates), ...array_keys($payBy)]) as $plan) {
             $term = $terms->get($plan) ?? new FeeSchedulePlanTerm(['fee_schedule_version_id' => $locked->id, 'plan' => $plan]);
-            if (! $term->exists || $term->discount_rate !== DiscountRate::normalise($rate)) {
-                $term->discount_rate = $rate;
+            if (array_key_exists($plan, $rates) && $term->discount_rate !== DiscountRate::normalise($rates[$plan])) {
+                $term->discount_rate = $rates[$plan];
+            }
+            if (array_key_exists($plan, $payBy)) {
+                $term->pay_by_days = $payBy[$plan];
+            }
+            if (! $term->exists || $term->isDirty()) {
                 $term->save();
             }
         }
@@ -116,6 +133,50 @@ final readonly class SaveScheduleDraft
         }
 
         return $planRates;
+    }
+
+    /**
+     * The pay-by days checked (pilot plan F2.1): each null, or a whole number from 0 to 366, given as a number or as
+     * its digits.
+     *
+     * @param  array<string, int|string|null>  $planPayBy
+     * @return array<string, int|null>
+     */
+    private static function payBy(array $planPayBy): array
+    {
+        $days = [];
+        foreach ($planPayBy as $plan => $given) {
+            if (FeePlan::tryFrom($plan) === null) {
+                throw new FieldError('plan_pay_by', 'fees.schedule.plan_invalid');
+            }
+            $whole = is_string($given) && preg_match('/^\d{1,3}$/', $given) === 1 ? (int) $given : $given;
+            if ($whole !== null && (! is_int($whole) || $whole < 0 || $whole > self::MAX_PAY_BY_DAYS)) {
+                throw new FieldError("plan_pay_by.{$plan}", 'fees.schedule.pay_by_invalid');
+            }
+            $days[$plan] = $whole;
+        }
+
+        return $days;
+    }
+
+    /**
+     * Refuses days on a plan whose discount, as this save leaves it (the rate given, else the term's, else none), is
+     * nothing: there would be nothing to earn (the CHECK `pay_by_needs_rate` is the backstop).
+     *
+     * @param  array<string, FeeSchedulePlanTerm>  $terms  by plan
+     * @param  array<string, string>  $rates
+     * @param  array<string, int|null>  $payBy
+     */
+    private static function payByHasRates(array $terms, array $rates, array $payBy): void
+    {
+        foreach (FeePlan::cases() as $plan) {
+            $term = $terms[$plan->value] ?? null;
+            $days = array_key_exists($plan->value, $payBy) ? $payBy[$plan->value] : $term?->pay_by_days;
+            $rate = DiscountRate::normalise($rates[$plan->value] ?? $term->discount_rate ?? '0');
+            if ($days !== null && DiscountRate::isNone($rate)) {
+                throw new FieldError("plan_pay_by.{$plan->value}", 'fees.schedule.pay_by_needs_rate');
+            }
+        }
     }
 
     /**

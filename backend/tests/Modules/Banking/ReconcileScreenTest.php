@@ -52,6 +52,7 @@ use Livewire\Component;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
+use Tests\Support\Banking;
 use Tests\Support\BankMatches;
 use Tests\Support\BankStatements;
 use Tests\Support\Bills;
@@ -363,6 +364,7 @@ it('a bank charge found on the statement is created and matched from the line', 
 
     // Cash banked, found on the statement: a transfer into the bank, the clerk choosing where it came from.
     $deposit = BankMatches::line(3_000, date: '2026-11-15', reference: 'DEP-9', description: 'Cash deposit');
+    Banking::cashIn(Money::ngultrum(3_000), CarbonImmutable::parse('2026-11-15'));
     Livewire::withQueryParams(['line' => $deposit->id])->test(TransferForm::class)
         ->assertSet('to', $bank->ledger_account_id)->assertSet('from', '')
         ->assertSet('amount', '3000.00')->assertSet('date', '2026-11-15')->assertSet('reference', 'DEP-9')

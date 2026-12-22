@@ -5491,6 +5491,28 @@
                                                     "description": {
                                                         "type": "string"
                                                     },
+                                                    "discount": {
+                                                        "properties": {
+                                                            "amount": {
+                                                                "type": "string"
+                                                            },
+                                                            "by": {
+                                                                "type": "string"
+                                                            },
+                                                            "text": {
+                                                                "type": "string"
+                                                            }
+                                                        },
+                                                        "required": [
+                                                            "amount",
+                                                            "by",
+                                                            "text"
+                                                        ],
+                                                        "type": [
+                                                            "object",
+                                                            "null"
+                                                        ]
+                                                    },
                                                     "due_on": {
                                                         "type": "string"
                                                     },
@@ -5521,7 +5543,8 @@
                                                     "paid",
                                                     "owed",
                                                     "due_on",
-                                                    "status"
+                                                    "status",
+                                                    "discount"
                                                 ],
                                                 "type": "object"
                                             },

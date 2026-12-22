@@ -26,10 +26,11 @@ use App\Modules\Ledger\Contracts\MoneyKind;
  *    no two of these Actions deadlock; the database's own match triggers take the same row again (MatchTriggers)
  *    before the Ledger's per journal line lock (MoneyLineGuard). A raw insert past the Actions takes the row's KEY
  *    SHARE for its foreign key first and the trigger then raises it to FOR UPDATE, so two such writers (or one and an
- *    Action, through the unique index) can deadlock: PostgreSQL aborts one, and the totals still hold; and the balance lock of each petty cash float the document moves (MoneyAccounts::lockBalance(), in id order;
- *    lockFloats()): a transfer out of a float, and the void of a transfer into one, is checked against the float's
- *    balance under it, so it never races a voucher, a cash count or another transfer of that float (ruling over plan
- *    note M7). Cash on hand and the bank are not guarded and take no lock;
+ *    Action, through the unique index) can deadlock: PostgreSQL aborts one, and the totals still hold; and the balance lock of each petty cash float and cash on hand account the document moves (MoneyAccounts::lockCash(), in id order;
+ *    lockCash()): a transfer out of one, and the void of a transfer into one, is checked against its
+ *    balance under it, so it never races a voucher, a cash count, a cash payment or another transfer of that account
+ *    (ruling over plan note M7, widened to cash on hand by the owner after full test walk 2, Major 1). The bank is not
+ *    guarded and takes no lock;
  * 5a. an account the user chose, FOR SHARE (ChartAccounts::lockPostable(): an adjustment's counter account);
  * 6. the entry month (Periods::lockOpenOrToday(), or Periods::lockReversalDay() for a void);
  * 8. Poster::post or reverse (the journal counter, then each line's account FOR SHARE).
@@ -62,20 +63,24 @@ trait LocksBanking
     }
 
     /**
-     * Step 5: the balance lock of each of $accountIds that is a live petty cash float, in id order, held until the
-     * transaction ends; the floats, by id.
+     * Step 5: the balance lock of each of $accountIds that is a live petty cash float or cash on hand account
+     * (MoneyAccounts::lockCash()), in id order, held until the transaction ends; those accounts by id, true for a float
+     * and false for cash on hand.
      *
      * @param  list<string>  $accountIds
-     * @return array<string, true>
+     * @return array<string, bool>
      */
-    private static function lockFloats(MoneyAccounts $accounts, array $accountIds): array
+    private static function lockCash(MoneyAccounts $accounts, array $accountIds): array
     {
-        $floats = array_values(array_unique(array_filter($accountIds, fn (string $id): bool => $accounts->isMoneyAccount($id, MoneyKind::PettyCash))));
-        sort($floats);
-        foreach ($floats as $id) {
-            $accounts->lockBalance($id);
+        $ids = array_values(array_unique($accountIds));
+        sort($ids);
+        $guarded = [];
+        foreach ($ids as $id) {
+            if ($accounts->lockCash($id)) {
+                $guarded[$id] = $accounts->isMoneyAccount($id, MoneyKind::PettyCash);
+            }
         }
 
-        return array_fill_keys($floats, true);
+        return $guarded;
     }
 }

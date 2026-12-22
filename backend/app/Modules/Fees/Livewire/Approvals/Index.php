@@ -23,7 +23,8 @@ use Livewire\Component;
  * `/fees/approvals` (plan N5): the fee documents waiting for this user's decision, which FeeApprovals lists (those
  * of a type whose approve permission they hold, never their own, D34), each with Approve and Reject (with a reason)
  * through its Actions, which ask ApprovalGuard again. This tab lists concessions; Approvals\Adjustments the requests to
- * cancel or write off a charge (C10a); C10b adds refunds.
+ * cancel or write off a charge (C10a); Approvals\Refunds the refunds (C10b); Approvals\DepositReleases the
+ * releases of security deposits (pilot plan B2.4b), the fourth tab.
  */
 #[Layout('ui::layouts.school')]
 class Index extends Component
@@ -50,9 +51,9 @@ class Index extends Component
     {
         return [
             RowAction::make('approve', 'fees.approvals.approve')->permission(FeesPermission::CONCESSION_APPROVE)->confirm('fees.approvals.approve_confirm')
-                ->handle(fn (FeeConcession $row) => app(ApproveConcession::class)->handle($row)),
+                ->handle(fn (FeeConcession $row) => app(ApproveConcession::class)->handle($row))->done('ui.table.approved'),
             RowAction::make('reject', 'fees.approvals.reject')->permission(FeesPermission::CONCESSION_APPROVE)->confirm('fees.approvals.reject_confirm', reason: true)->tone('danger')
-                ->handle(fn (FeeConcession $row, ?string $reason) => app(RejectConcession::class)->handle($row, $reason)),
+                ->handle(fn (FeeConcession $row, ?string $reason) => app(RejectConcession::class)->handle($row, $reason))->done('ui.table.rejected'),
         ];
     }
 

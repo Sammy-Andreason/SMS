@@ -8,14 +8,21 @@ use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\Input\RecordPaymentInput;
 use App\Modules\Fees\Actions\RecordPayment;
 use App\Modules\Fees\Actions\RenderReceipt;
+use App\Modules\Fees\AdjustmentKind;
+use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\Calculation\Allocator;
 use App\Modules\Fees\Calculation\OpenCharge;
+use App\Modules\Fees\DuplicateWarningKind;
 use App\Modules\Fees\FeesPermission;
+use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Queries\DuplicateReference;
+use App\Modules\Fees\Queries\DuplicateWarning;
+use App\Modules\Fees\Queries\FeeCollections;
 use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Fees\Queries\PlanDiscountOffers;
 use App\Modules\Fees\Queries\StudentLookup;
 use App\Modules\Fees\Support\DepositAccounts;
 use App\Modules\Fees\Support\ReceiptLinks;
@@ -124,6 +131,16 @@ class Record extends Component
     #[Locked]
     public array $warnings = [];
 
+    /**
+     * Whether the number typed is on a standing security deposit (a warning of the kind Deposit), so the form offers
+     * "the same transfer" (pilot plan B2.2a, R22). Set only by checkReference().
+     */
+    #[Locked]
+    public bool $offerSameTransfer = false;
+
+    /** The clerk's "the same transfer": the fees and the deposit paid in one transfer. Sent only while offered. */
+    public bool $sameTransfer = false;
+
     /** Whether the clerk typed the amount or a part (then ticking a sibling shares it out rather than replacing it). */
     #[Locked]
     public bool $amountTyped = false;
@@ -192,6 +209,9 @@ class Record extends Component
     /** @var array{string, list<Student>}|null this request's search results, with the search */
     private ?array $foundMemo = null;
 
+    /** @var array{string, array<string, list<OpenCharge>>}|null this request's open charges, with the students they are of (nothing is written between a hook and the render) */
+    private ?array $openMemo = null;
+
     public function mount(): void
     {
         $this->requirePermission(FeesPermission::PAYMENT_RECORD);
@@ -200,6 +220,12 @@ class Record extends Component
         $this->lineDone = $this->lineBank === null ? app(BankLines::class)->done($this->lineId) : null;
         if ($this->lineDone === null) {
             $this->fromBankLine();
+        }
+        // Opened from a student's fees tab (`?student=`): that student chosen (pilot browser test, Minor 19). An id that
+        // is no student of this school chooses nobody.
+        $for = request()->query('student');
+        if ($this->lineId === '' && is_string($for)) {
+            $this->choose($for);
         }
     }
 
@@ -320,9 +346,26 @@ class Record extends Component
         $this->checkReference();
     }
 
+    /** Another number typed: the tick goes at once, so it is never carried to a number not yet checked (B2.2a review F3). */
+    public function updatedBankRef(): void
+    {
+        $this->offerSameTransfer = false;
+        $this->sameTransfer = false;
+    }
+
     public function updatedReceivedOn(): void
     {
         $this->clearPostOnToday();
+        // What is open depends on the day received (a plan discount's net price in time, pilot plan F2.2).
+        if ($this->studentId !== null) {
+            $this->recompute(fromDues: ! $this->amountTyped);
+        }
+    }
+
+    /** The day typed as received, or today while it does not read as a day: what the open amounts are worked for. */
+    private function receivedDay(): CarbonImmutable
+    {
+        return FieldInput::isDate($this->receivedOn) ? CarbonImmutable::parse($this->receivedOn) : app(SchoolClock::class)->today();
     }
 
     /**
@@ -334,6 +377,9 @@ class Record extends Component
     {
         $this->resetErrorBag('bankRef');
         $this->warnings = [];
+        // Another number, method or account: the tick is asked again (never carried over to another number).
+        $this->offerSameTransfer = false;
+        $this->sameTransfer = false;
         $method = PaymentMethod::tryFrom($this->method);
         if ($method === null || ! Str::isUuid($this->depositAccount) || trim($this->bankRef) === '') {
             return;
@@ -344,6 +390,7 @@ class Record extends Component
             $this->addError('bankRef', $finding->refusal->message());
         }
         $this->warnings = $finding->warningMessages();
+        $this->offerSameTransfer = array_any($finding->warnings, fn (DuplicateWarning $warning): bool => $warning->kind === DuplicateWarningKind::Deposit);
     }
 
     /** Save and print (from a statement line, Save: the receipt is printed from the Reconcile screen, live re-test N7). */
@@ -380,6 +427,7 @@ class Record extends Component
                 null,
                 $this->lines(),
                 $this->postOnToday,
+                $this->offerSameTransfer && $this->sameTransfer,
             ), $fromLine);
         }, fields: fn (): array => $this->lineFields($this->lineStudents()));
 
@@ -459,7 +507,7 @@ class Record extends Component
     /** A clean form: a new id, nobody chosen, today's date, the clerk's last method and its account. */
     private function fresh(): void
     {
-        $this->reset('search', 'highlight', 'studentId', 'ticked', 'bankRef', 'warnings', 'checkedFor');
+        $this->reset('search', 'highlight', 'studentId', 'ticked', 'bankRef', 'warnings', 'offerSameTransfer', 'sameTransfer', 'checkedFor');
         $this->clearAllocation();
         $this->clearPostOnToday();
         $this->formId = (string) Str::uuid7();
@@ -525,11 +573,11 @@ class Record extends Component
         return $this->foundMemo[1];
     }
 
-    /** The method of the last payment this clerk recorded (design 7.4), else mBoB. */
+    /** The method of the last payment this clerk recorded (design 7.4) by a method the form offers, else mBoB. */
     private function lastMethod(): PaymentMethod
     {
         $userId = AccessContext::current()?->userId;
-        $last = $userId === null ? null : FeePayment::query()->where('recorded_by_user_id', $userId)->where('method', '<>', PaymentMethod::Opening->value)
+        $last = $userId === null ? null : FeeCollections::received()->where('recorded_by_user_id', $userId)
             ->orderByDesc('recorded_at')->orderByDesc('id')->first();
 
         return $last->method ?? PaymentMethod::Mbob;
@@ -605,8 +653,8 @@ class Record extends Component
     private function recompute(bool $fromDues): void
     {
         $ids = $this->studentIds();
-        $open = Outstanding::openCharges($ids);
-        $totals = Outstanding::totals($open);
+        $open = $this->openCharges($ids);
+        $totals = Outstanding::totals($open, $this->receivedDay());
         $owed = [];
         foreach ($ids as $id) {
             $owed[$id] = $totals[$id] ?? Money::zero();
@@ -638,7 +686,7 @@ class Record extends Component
     {
         $part = self::parsed($this->shares[$studentId] ?? '') ?? Money::zero();
         $allocated = [];
-        foreach (Allocator::allocate($part, $open)->allocations as $allocation) {
+        foreach (Allocator::allocate($part, $open, $this->receivedDay())->allocations as $allocation) {
             $allocated[$allocation['chargeId']] = $allocation['amount'];
         }
         $split = [];
@@ -718,10 +766,28 @@ class Record extends Component
     }
 
     /**
+     * Outstanding::openCharges() of $ids, read once a request for the same students (recompute() and the render).
+     *
+     * @param  list<string>  $ids
+     * @return array<string, list<OpenCharge>>
+     */
+    private function openCharges(array $ids): array
+    {
+        $key = implode(',', $ids);
+        if ($this->openMemo === null || $this->openMemo[0] !== $key) {
+            $this->openMemo = [$key, Outstanding::openCharges($ids)];
+        }
+
+        return $this->openMemo[1];
+    }
+
+    /**
      * The students on the form with their open charges, each with what it owes and its allocation field, and what the
      * student already holds in advance and may use (null: nothing; review I1, so the clerk sees it before taking more).
+     * Beside what is owed, while an offer is live on the day received, that it is the price with the plan discount, in
+     * the deposit release form's words (PlanDiscountOffers::owedNowHint(); pilot browser test, Major 8).
      *
-     * @return list<array{id: string, name: string, admissionNo: string, owed: string, held: string|null, charges: list<array{id: string, description: string, due: string, owed: string}>, advance: string|null}>
+     * @return list<array{id: string, name: string, admissionNo: string, owed: string, owedHint: string|null, held: string|null, charges: list<array{id: string, description: string, due: string, owed: string, writeOff: string|null}>, advance: string|null}>
      */
     private function studentRows(): array
     {
@@ -729,9 +795,12 @@ class Record extends Component
         if ($ids === []) {
             return [];
         }
-        $open = Outstanding::openCharges($ids);
-        $totals = Outstanding::totals($open);
+        $open = $this->openCharges($ids);
+        $day = $this->receivedDay();
+        $totals = Outstanding::totals($open, $day);
         $held = Outstanding::usableAdvance($ids);
+        $offers = PlanDiscountOffers::byStudentOf($open, $day);
+        $writeOffs = $this->writeOffsWaiting($open);
         $students = [];
         foreach ([Student::query()->find($this->studentId), ...$this->siblings()] as $student) {
             if ($student !== null) {
@@ -752,18 +821,44 @@ class Record extends Component
                 'name' => $student->fullName(),
                 'admissionNo' => $student->admission_no,
                 'owed' => ($totals[$id] ?? Money::zero())->format(),
+                'owedHint' => PlanDiscountOffers::owedNowHint($offers, $id),
                 'held' => isset($held[$id]) ? $held[$id]->format() : null,
                 'charges' => array_map(fn (OpenCharge $charge): array => [
                     'id' => $charge->chargeId,
                     'description' => $charge->description,
                     'due' => $charge->dueOn->translatedFormat(Column::DATE_FORMAT),
-                    'owed' => $charge->outstanding->format(),
+                    'owed' => $charge->openFor($day)->format(),
+                    'writeOff' => $writeOffs[$charge->chargeId] ?? null,
                 ], $charges),
                 'advance' => $this->advanceOf($id),
             ];
         }
 
         return $rows;
+    }
+
+    /**
+     * The write-offs waiting for the principal on the open charges, worded by charge id (pilot browser test, minor 18):
+     * the clerk sees one before taking money for the charge.
+     *
+     * @param  array<string, list<OpenCharge>>  $open
+     * @return array<string, string>
+     */
+    private function writeOffsWaiting(array $open): array
+    {
+        $ids = [];
+        foreach ($open as $charges) {
+            array_push($ids, ...array_map(fn (OpenCharge $charge): string => $charge->chargeId, $charges));
+        }
+        if ($ids === []) {
+            return [];
+        }
+        $waiting = [];
+        foreach (FeeAdjustmentRequest::query()->whereIn('fee_charge_id', $ids)->where('kind', AdjustmentKind::WriteOff)->where('status', AdjustmentRequestStatus::Submitted)->get() as $request) {
+            $waiting[$request->fee_charge_id] = (string) __('fees.payments.record.write_off_waiting', ['amount' => $request->amount->format()]);
+        }
+
+        return $waiting;
     }
 
     /** What of the student's part the allocation typed leaves to advance, or null when it cannot be read. */

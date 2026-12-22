@@ -199,6 +199,7 @@ final readonly class PromoteYear
 
             $reason = match (true) {
                 $notActive->has($enrolment->student_id) => PromotionSkip::NotActive,
+                $enrolment->leaving_on !== null => PromotionSkip::Leaving,
                 $alreadyInTo->has($enrolment->student_id) => PromotionSkip::AlreadyEnrolled,
                 $placement === null => PromotionSkip::NotPlaced,
                 $target === null => PromotionSkip::Unmapped,

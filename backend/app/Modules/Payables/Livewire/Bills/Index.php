@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Livewire\Bills;
 
+use App\Modules\Payables\BillApprovalTier;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\PayablesPermission;
+use App\Modules\Payables\Queries\BillApprovals;
 use App\Modules\Payables\Queries\BillReads;
+use App\Modules\Payables\Queries\HighApprovers;
 use App\Modules\Payables\Queries\SupplierOptions;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
@@ -23,7 +26,8 @@ use Livewire\Component;
 /**
  * `/payables/bills` (design 7.2; plan E2a): the school's supplier bills, by status, supplier and due date (overdue, or
  * due within a fortnight), with what each approved one still owes; each opens on its own page. New opens a blank one.
- * payables.bill.manage: the accountant's.
+ * A bill waiting above the principal's limit reads "Waiting for a director", and while one waits and nobody live may
+ * approve it (HighApprovers) the list says so (pilot plan B1.3). payables.bill.manage: the accountant's.
  */
 #[Layout('ui::layouts.school')]
 class Index extends Component
@@ -59,7 +63,8 @@ class Index extends Component
             Column::make('total_amount', 'payables.bill.total')->format(fn (Bill $row): string => $row->total_amount->format()),
             Column::make('owed', 'payables.bill.owed')->format(fn (Bill $row): string => BillReads::owedOn($row)?->format() ?? ''),
             Column::make('status', 'payables.bill.status')
-                ->format(fn (Bill $row): string => (string) __('payables.bill.status.'.$row->status->value))
+                ->format(fn (Bill $row): string => (string) __($row->status === BillStatus::Submitted && $row->approval_tier === BillApprovalTier::High
+                    ? 'payables.bill.status.waiting_high' : 'payables.bill.status.'.$row->status->value))
                 ->badge(fn (Bill $row): string => match ($row->status) {
                     BillStatus::Approved => 'good',
                     BillStatus::Draft, BillStatus::Submitted => 'warn',
@@ -102,6 +107,7 @@ class Index extends Component
             'title' => 'payables.bills.title',
             'subtitle' => 'payables.bills.intro',
             'table' => $this->table(),
+            'notice' => BillApprovals::highWaiting() && ! app(HighApprovers::class)->exist() ? 'payables.bills.no_high_approver' : null,
             'addUrl' => $this->addUrlFor(PayablesPermission::BILL_MANAGE, 'payables.bills.create'),
             'addLabel' => 'payables.bills.new',
         ])->title(__('payables.bills.title'));

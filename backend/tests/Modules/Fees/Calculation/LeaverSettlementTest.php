@@ -8,10 +8,13 @@ use App\Modules\Fees\Calculation\Input\ChargeFacts;
 use App\Modules\Fees\Calculation\Input\FeeConcessionFacts;
 use App\Modules\Fees\Calculation\Input\InForceAdjustment;
 use App\Modules\Fees\Calculation\Input\InForceAllocation;
+use App\Modules\Fees\Calculation\Input\InstalmentFacts;
 use App\Modules\Fees\Calculation\LeaverCancellation;
 use App\Modules\Fees\Calculation\LeaverSettlement;
 use App\Modules\Fees\ConcessionMethod;
 use App\Modules\Fees\FeeBasis;
+use App\Modules\Fees\FeePlan;
+use App\Modules\Fees\LeaverChargedThrough;
 use App\Platform\Money\Money;
 use App\Platform\Money\RoundingMode;
 use Carbon\CarbonImmutable;
@@ -354,4 +357,106 @@ it('cancels the months away of a full scholarship, though nothing is owed on the
     expect(lsAway($full))->toBe(['Nu. 28,000.00', '2026-05-01', '2026-06-01'])
         // Paid in part on a 50% concession, what is left after the whole cancellation is just what is paid: the whole.
         ->and(lsAway(lsCharge(adjustments: [lsTaken(AdjustmentKind::Concession, 42_000, 'a-c', 'c-1')], allocations: [lsPaid(28_000)], concessions: [lsPercent('0.50')])))->toBe(['Nu. 28,000.00', '2026-05-01', '2026-06-01']);
+});
+
+/*
+ * Charged through (pilot plan F3.1, R35): the day a leaver is charged up to and including. The pilot's two half-years
+ * of 2026: March to August 2026 and September 2026 to February 2027.
+ */
+
+/** @return list<array{from: CarbonImmutable, to: CarbonImmutable}> */
+function lsHalfYears(): array
+{
+    return [
+        ['from' => CarbonImmutable::parse('2026-03-01'), 'to' => CarbonImmutable::parse('2026-08-31')],
+        ['from' => CarbonImmutable::parse('2026-09-01'), 'to' => CarbonImmutable::parse('2027-02-28')],
+    ];
+}
+
+/** @param  list<array{from: CarbonImmutable, to: CarbonImmutable}>|null  $halfYears */
+function lsThrough(string $leftOn, LeaverChargedThrough $rule = LeaverChargedThrough::HalfYear, ?array $halfYears = null): string
+{
+    return LeaverSettlement::chargedThrough(CarbonImmutable::parse($leftOn), $rule, $halfYears ?? lsHalfYears())->toDateString();
+}
+
+it('answers the leaving day itself under the month rule', function (): void {
+    // Though a half-year holds it: the month rule never reads the periods.
+    expect(lsThrough('2026-04-14', LeaverChargedThrough::Month))->toBe('2026-04-14')
+        ->and(lsThrough('2026-10-10', LeaverChargedThrough::Month))->toBe('2026-10-10')
+        ->and(lsThrough('2026-04-14', LeaverChargedThrough::Month, []))->toBe('2026-04-14');
+});
+
+it('answers 31 August 2026 for a leaver of 14 April 2026 and 28 February 2027 for a leaver of 10 October 2026 under the half-year rule', function (): void {
+    expect(lsThrough('2026-04-14'))->toBe('2026-08-31')
+        ->and(lsThrough('2026-10-10'))->toBe('2027-02-28')
+        // The first and last day of each half belong to it.
+        ->and(lsThrough('2026-03-01'))->toBe('2026-08-31')
+        ->and(lsThrough('2026-08-31'))->toBe('2026-08-31')
+        ->and(lsThrough('2026-09-01'))->toBe('2027-02-28')
+        ->and(lsThrough('2027-02-28'))->toBe('2027-02-28')
+        // The periods in either order.
+        ->and(lsThrough('2026-04-14', halfYears: array_reverse(lsHalfYears())))->toBe('2026-08-31');
+});
+
+it('compares calendar days and answers one, whatever the zone of the days it is given', function (): void {
+    // The school's days as SchoolClock gives them (midnight in Thimphu, the evening before in UTC), and days of a zone
+    // behind UTC: the leaving day and the periods are read as the days they show, and the answer is a plain day
+    // (midnight UTC).
+    foreach (['Asia/Thimphu', 'America/New_York'] as $zone) {
+        $zoned = fn (string $day): CarbonImmutable => CarbonImmutable::parse($day, $zone);
+        $periods = [['from' => $zoned('2026-03-01'), 'to' => $zoned('2026-08-31')], ['from' => $zoned('2026-09-01'), 'to' => $zoned('2027-02-28')]];
+        $through = fn (string $day, LeaverChargedThrough $rule = LeaverChargedThrough::HalfYear): string => LeaverSettlement::chargedThrough($zoned($day), $rule, $periods)->toIso8601String();
+
+        expect($through('2026-03-01'))->toBe('2026-08-31T00:00:00+00:00', $zone)
+            ->and($through('2026-08-31'))->toBe('2026-08-31T00:00:00+00:00', $zone)
+            ->and($through('2026-09-01'))->toBe('2027-02-28T00:00:00+00:00', $zone)
+            ->and($through('2026-02-28'))->toBe('2026-02-28T00:00:00+00:00', $zone)
+            ->and($through('2026-04-14', LeaverChargedThrough::Month))->toBe('2026-04-14T00:00:00+00:00', $zone);
+    }
+});
+
+it('answers the leaving day when no half-year period holds it', function (): void {
+    // The day before the first half and the day after the second (R35: charged by the month rule), and a year with no
+    // half-yearly rows.
+    expect(lsThrough('2026-02-28'))->toBe('2026-02-28')
+        ->and(lsThrough('2027-03-01'))->toBe('2027-03-01')
+        ->and(lsThrough('2026-04-14', halfYears: []))->toBe('2026-04-14');
+});
+
+it('reads the half-years from the year\'s half-yearly calendar rows, from the first of the first month to the last day of the last', function (): void {
+    $row = fn (FeePlan $plan, string $from, string $to, string $id): InstalmentFacts => new InstalmentFacts($id, $plan, CarbonImmutable::parse($from), CarbonImmutable::parse($to), CarbonImmutable::parse($from), CarbonImmutable::parse($from)->addDays(9));
+    $calendar = [
+        $row(FeePlan::Annual, '2026-03-01', '2027-02-28', 'a'),
+        $row(FeePlan::HalfYearly, '2026-03-01', '2026-08-31', 'h1'),
+        // A row whose cover is kept as any day of its months still spans them whole.
+        $row(FeePlan::HalfYearly, '2026-09-15', '2027-02-01', 'h2'),
+        $row(FeePlan::Quarterly, '2026-03-01', '2026-05-31', 'q1'),
+    ];
+
+    expect(array_map(fn (array $period): array => [$period['from']->toDateString(), $period['to']->toDateString()], LeaverSettlement::halfYears($calendar)))
+        ->toBe([['2026-03-01', '2026-08-31'], ['2026-09-01', '2027-02-28']])
+        ->and(LeaverSettlement::chargedThrough(CarbonImmutable::parse('2026-09-03'), LeaverChargedThrough::HalfYear, LeaverSettlement::halfYears($calendar))->toDateString())->toBe('2027-02-28')
+        ->and(LeaverSettlement::halfYears([$row(FeePlan::Monthly, '2026-03-01', '2026-03-31', 'm')]))->toBe([]);
+});
+
+it('settles from the month after the charged-through day: a half-yearly year charge of a leaver of April keeps March to August', function (): void {
+    // Nu. 1,68,000 over twelve months from March, nothing paid: charged through 31 August, September to February go,
+    // by month. Through the leaving day itself, May to February go.
+    $year = lsCharge(168_000, 12);
+    $through = LeaverSettlement::chargedThrough(CarbonImmutable::parse('2026-04-14'), LeaverChargedThrough::HalfYear, lsHalfYears());
+    expect(array_map(fn (LeaverCancellation $c): array => [$c->amount?->format(), $c->fromMonth?->toDateString(), $c->leavingFrom->toDateString()], LeaverSettlement::for($through, ['y' => $year])))
+        ->toBe([[null, '2026-09-01', '2026-09-01']])
+        ->and(array_map(fn (LeaverCancellation $c): ?string => $c->fromMonth?->toDateString(), LeaverSettlement::for(CarbonImmutable::parse('2026-04-14'), ['y' => $year])))->toBe(['2026-05-01']);
+});
+
+it('keeps a year paid in time less its plan discount whole when its leaver is charged through the half-year (R198)', function (): void {
+    // Nu. 1,50,000, Nu. 1,42,500 paid, Nu. 7,500 plan discount in force: the months kept to August are Nu. 75,000, far
+    // under what is paid; nothing paid moves, and what is left is the discount itself, so nothing is cancelled and the
+    // discount stays. Under either rule.
+    $paid = lsCharge(150_000, 12, adjustments: [lsTaken(AdjustmentKind::PlanDiscount, 7_500, 'a-d')], allocations: [lsPaid(142_500)]);
+    expect(LeaverSettlement::for(CarbonImmutable::parse('2026-08-31'), ['y' => $paid]))->toBe([])
+        ->and(LeaverSettlement::for(CarbonImmutable::parse('2026-04-14'), ['y' => $paid]))->toBe([])
+        // Paid Nu. 1,00,000 late, no discount: the months kept run on to October (Nu. 1,00,000), November to February
+        // go, Nu. 50,000; the half-year rule never cancels a month that money paid for.
+        ->and(array_map(fn (LeaverCancellation $c): ?string => $c->fromMonth?->toDateString(), LeaverSettlement::for(CarbonImmutable::parse('2026-08-31'), ['y' => lsCharge(150_000, 12, allocations: [lsPaid(100_000)])])))->toBe(['2026-11-01']);
 });

@@ -3,8 +3,8 @@
     Reprint (audited), both printing that frame. A Reprint that stored the first PDF reloads the frame and prints it
     once loaded. Livewire leaves the frame alone (wire:ignore), so a render never resets what it shows; a void reloads
     it (`receipt-voided`), and it then shows the VOID copy. Void, for whoever may, asks for a reason in the kit's
-    confirm dialog. An opening credit ($opening, C15) is no money received: what it is, and Void, but no receipt frame,
-    print or reprint (review M3).
+    confirm dialog. An opening credit (C15) or a payment from the security deposit (pilot plan B2.4a) is no money
+    received (! $received): what it is, and Void for an opening credit, but no receipt frame, print or reprint (review M3).
 --}}
 <div class="flex flex-col gap-5"
     x-data="{
@@ -15,10 +15,10 @@
     }"
     x-on:receipt-print.window="reprinted($event.detail)"
     x-on:receipt-voided.window="$refs.viewer.src = $event.detail.url">
-    <x-ui::page-header :eyebrow="__('fees.payments.eyebrow')" :title="$opening ? __('fees.opening.credit_page_title', ['number' => $payment->receipt_no]) : __('fees.payments.receipt.title', ['receipt' => $payment->receipt_no])">
+    <x-ui::page-header :eyebrow="__('fees.payments.eyebrow')" :title="$title">
         <x-slot:actions>
             <a href="{{ $backUrl }}" class="ui-btn">{{ __('fees.payments.receipt.back') }}</a>
-            @if ($justRecorded && ! $opening)
+            @if ($justRecorded && $received)
                 <button type="button" class="ui-btn" x-on:click="printViewer()">{{ __('fees.payments.receipt.print') }}</button>
             @endif
             @if ($printUrl !== null)
@@ -28,9 +28,9 @@
             @if ($canVoid)
                 <button type="button" class="ui-btn ui-btn-danger" wire:click="askVoid">{{ __('fees.payments.receipt.void') }}</button>
             @endif
-            @unless ($opening)
+            @if ($received)
                 <button type="button" class="ui-btn ui-btn-primary" wire:click="reprint" title="{{ __('fees.payments.receipt.reprint_hint') }}">{{ __('fees.payments.receipt.reprint') }}</button>
-            @endunless
+            @endif
         </x-slot:actions>
     </x-ui::page-header>
 
@@ -43,9 +43,9 @@
     @error('formError')
         <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
     @enderror
-    @if ($opening)
+    @unless ($received)
         <section class="ui-panel flex flex-col gap-3">
-            <p class="ui-note m-0" role="status">{{ __('fees.opening.credit_not_a_receipt') }}</p>
+            <p class="ui-note m-0" role="status">{{ $notReceivedNote }}</p>
             <dl class="m-0 grid gap-x-4 gap-y-1.5 sm:grid-cols-[max-content_1fr]">
                 <dt class="text-muted">{{ __('fees.opening.student') }}</dt>
                 <dd class="m-0">{{ $payment->lines->map(fn ($line) => $line->student->fullName())->implode(', ') }}</dd>
@@ -61,7 +61,7 @@
         @endif
 
         <iframe wire:ignore x-ref="viewer" src="{{ $printUrl }}" x-on:load="loaded()" title="{{ __('fees.payments.receipt.title', ['receipt' => $payment->receipt_no]) }}" class="ui-panel h-[75vh] w-full p-0"></iframe>
-    @endif
+    @endunless
 
     <x-ui::void-dialog :asking="$asking" :message="__('fees.payments.receipt.void_confirm', ['receipt' => $payment->receipt_no, 'amount' => $amount])"
         :label="__('fees.payments.receipt.void_confirm_label')" />

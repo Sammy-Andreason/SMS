@@ -22,6 +22,7 @@ use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Ui\SourceLinks;
+use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
@@ -151,6 +152,8 @@ it('the accounts screen lists the banks with their endings and links the chart t
 
 it('records a transfer from its form, then once only, and offers post on today after a closed month', function (): void {
     [$a] = Banking::books();
+    // The cash the two transfers bank is in the box first (the cash guard).
+    Banking::cashIn(Money::ngultrum(40_005), CarbonImmutable::parse('2026-11-15'));
 
     $form = Livewire::test(TransferForm::class)
         ->set('from', LedgerChart::account('1010')->id)
@@ -295,7 +298,7 @@ it('renders Void as a button for the row, asks with the amount and date, and sho
     $list->call('askVoidOf', $topUp->id)->assertSee(__('banking.transfers.void_confirm', ['amount' => 'Nu. 1,000.00', 'date' => '15 Nov 2026']));
     $list->set('reason', 'Wrong amount')->call('void');
     $list->assertHasErrors(['formError']);
-    $list->assertSet('asking', '')->assertSee(__('banking.transfer.void.float_overdrawn'));
+    $list->assertSet('asking', '')->assertSee(__('banking.transfer.void.float_overdrawn', ['available' => 'Nu. 700.00']));
     expect($topUp->fresh()?->voided_at)->toBeNull();
 });
 

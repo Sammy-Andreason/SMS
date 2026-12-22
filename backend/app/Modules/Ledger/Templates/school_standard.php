@@ -43,7 +43,9 @@ return [
         // Reserved for Stage 3 (payroll), as is 2310.
         ['2300', 'Salaries payable', AccountType::Liability, null, true, PartyKind::Staff, null, null, CashFlowActivity::Operating],
         ['2310', 'Statutory deductions payable', AccountType::Liability, null, false, null, null, null, CashFlowActivity::Operating],
-        ['2400', 'Refundable deposits held', AccountType::Liability, null, true, null, null, null, CashFlowActivity::Operating],
+        // The students' security deposits, held per student until refunded, kept for damages or used for fees (pilot
+        // plan B2.1). Schools from before it are converted by the migration make_2400_the_students_security_deposits.
+        ['2400', 'Security deposits held', AccountType::Liability, null, true, PartyKind::Student, null, null, CashFlowActivity::Operating],
         ['2500', 'Loans', AccountType::Liability, null, true, null, null, null, CashFlowActivity::Financing],
 
         ['3000', 'Owner\'s capital', AccountType::Equity, null, true, null, null, null, CashFlowActivity::Financing],
@@ -67,6 +69,9 @@ return [
         ['4210', 'Bank interest', AccountType::Income, '4200', true, null, null, null, CashFlowActivity::Operating],
         ['4220', 'Donations and grants', AccountType::Income, '4200', true, null, null, null, CashFlowActivity::Operating],
         ['4290', 'Sundry income', AccountType::Income, '4200', true, null, null, null, CashFlowActivity::Operating],
+        // The part of a security deposit kept for damages (fees.deposit_kept): an account of its own, so its mapping
+        // can still move before the first release (pilot plan N6, R46).
+        ['4295', 'Deposits kept for damages', AccountType::Income, '4200', true, null, null, null, CashFlowActivity::Operating],
 
         ['5000', 'Staff costs', AccountType::Expense, null, false, null, null, null, CashFlowActivity::Operating],
         ['5010', 'Salaries', AccountType::Expense, '5000', true, null, null, null, CashFlowActivity::Operating],
@@ -98,12 +103,15 @@ return [
         ['5600', 'Depreciation', AccountType::Expense, null, true, null, null, null, CashFlowActivity::Operating],
     ],
 
-    // mapping key => account code. The first four are used by this plan; the rest are reserved for Payables and
-    // Banking. Fee income and concession accounts come from the fee head (by system key), not from a mapping.
+    // mapping key => account code: Fees' (the two deposit keys are the security deposits', pilot plan B2.1), the
+    // ledger's, then Payables' and Banking's. Fee income and concession accounts come from the fee head (by system
+    // key), not from a mapping.
     'mappings' => [
         'fees.receivable' => '1200',
         'fees.advance' => '2100',
         'fees.bad_debts' => '5500',
+        'fees.deposit' => '2400',
+        'fees.deposit_kept' => '4295',
         'ledger.opening_equity' => '3900',
         'payables.payable' => '2000',
         'payables.tax_withheld' => '2200',

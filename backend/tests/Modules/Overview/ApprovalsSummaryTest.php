@@ -78,7 +78,7 @@ it('lists the queues waiting for the principal with their counts and web links',
         ->and($json->collect()->keys()->all())->toBe(['leave_requests', 'queues'])
         // Payables is off here, so its bills queue is not listed. Part 2's leave queue is not listed either: the app
         // decides leave itself and counts it in leave_requests (G3, P30, P127).
-        ->and(array_keys($queues))->toBe(['fees.concessions', 'fees.adjustments', 'fees.refunds', 'ledger.journals', 'ledger.budgets'])
+        ->and(array_keys($queues))->toBe(['fees.concessions', 'fees.adjustments', 'fees.refunds', 'fees.deposit_releases', 'ledger.journals', 'ledger.budgets'])
         ->and($queues['fees.concessions'])->toBe([
             'key' => 'fees.concessions',
             'label' => 'Concessions',

@@ -11,6 +11,8 @@ use App\Modules\Fees\Calculation\CancellationStep;
 use App\Modules\Fees\CancellationStepKind;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Queries\ChargeFactsReader;
+use App\Modules\Fees\Queries\LeaverCharges;
+use App\Modules\People\Models\Enrolment;
 use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Approvals\ApprovalGuard;
 use App\Platform\Database\Transactions;
@@ -58,6 +60,12 @@ final readonly class ApproveAdjustmentRequest
 
             // A leaver's settlement by amount writes its concessions again by share, as it was worked out (C11 fix round 1).
             $settlement = $locked->leaving_from;
+            // Asked for a leaving day the student neither left on nor is leaving on (one recorded in advance, then
+            // changed or cancelled): stale, as the months would be cancelled for a leaving that did not happen.
+            if ($settlement !== null && $locked->leaving_to === null && $locked->left_on !== null
+                && ! LeaverCharges::leftOrLeavingOn(Enrolment::query()->findOrFail($locked->charge->enrolment_id), $locked->left_on)) {
+                throw new FieldError('decision', 'fees.adjustment.stale');
+            }
             try {
                 $steps = CancellationPlan::forRequest(ChargeFactsReader::facts($locked->charge), $locked->amount, $locked->months_from, byShare: $settlement !== null && $locked->months_from === null);
             } catch (InvalidArgumentException) {

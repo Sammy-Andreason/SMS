@@ -25,11 +25,19 @@ it('refuses a column that is not a name in every macro that takes columns', func
     expect(fn () => $blueprint->toSql())->toThrow(InvalidArgumentException::class);
 })->with([
     'uniqueWhere' => [fn (Blueprint $table) => $table->uniqueWhere('things_one', ['school_id', 7], 'true')],
+    'indexWhere' => [fn (Blueprint $table) => $table->indexWhere('things_live', ['school_id', 7], 'true')],
     'immutableColumns' => [fn (Blueprint $table) => $table->immutableColumns(['school_id', 7])],
     'immutableColumns, none' => [fn (Blueprint $table) => $table->immutableColumns([])],
     'matchingChildren' => [fn (Blueprint $table) => $table->matchingChildren('matching_kids', 'kids', 'thing_id', 'other_id', 'others', [7])],
     'freezeOnceSet' => [fn (Blueprint $table) => $table->freezeOnceSet('')],
 ]);
+
+it('creates a partial index that is not unique, under its whole name, over the rows its condition covers', function (): void {
+    $blueprint = blueprintFor('things');
+    $blueprint->indexWhere('things_live_by_day', ['school_id', 'live_on'], 'live_on is not null');
+
+    expect(sqlOf($blueprint))->toBe('create index "things_live_by_day" on "things" ("school_id", "live_on") where live_on is not null');
+});
 
 it('names an immutable-columns trigger after its table and never interpolates a value', function (): void {
     $blueprint = blueprintFor('things');

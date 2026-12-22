@@ -30,14 +30,17 @@ use Carbon\CarbonImmutable;
  * any lock and again under them; the same id with other details is refused (`form|banking.transfer.changed`), and so is
  * the id of a transfer voided since (`form|banking.transfer.id_voided`).
  *
- * Then (Concerns\LocksBanking): the balance lock of each petty cash float it moves, in id order (step 5); both accounts
+ * Then (Concerns\LocksBanking): the balance lock of each petty cash float and cash on hand account it moves, in id
+ * order (step 5); both accounts
  * live money accounts of the school, of any kind (`from_account|` / `to_account|banking.transfer.account_invalid`);
  * the day not after today nor before the switch-over date (BooksSetup::assertEntryDay()); a closed month refused
  * (`transferred_on|banking.transfer.period_closed`) unless the accountant asks to post on today's date instead
  * (`$postToday`, design 5.4; Periods::lockOpenOrToday(), step 6). Then a float it leaves, read under its lock
- * (MoneyAccounts::assertHolds()): the transfer lowers its balance at the end of every day from the entry date on, so
+ * (MoneyAccounts::canLeave()): the transfer lowers its balance at the end of every day from the entry date on, so
  * none of those days may fall below nothing (`amount|banking.transfer.float_overdrawn`; the ruling over plan note M7).
- * A transfer into a float, or out of cash on hand or a bank, is not checked. Then the Poster (step 8).
+ * Cash on hand it leaves is held to the same rule (`amount|banking.transfer.cash_overdrawn`, naming what can leave:
+ * the owner's ruling after full test walk 2, Major 1). A transfer into either, or out of a bank, is not checked. Then
+ * the Poster (step 8).
  */
 final readonly class RecordTransfer
 {
@@ -72,7 +75,7 @@ final readonly class RecordTransfer
 
     private function record(CheckedTransfer $in, string $userId): MoneyTransfer
     {
-        $floats = self::lockFloats($this->accounts, [$in->fromAccountId, $in->toAccountId]);
+        $guarded = self::lockCash($this->accounts, [$in->fromAccountId, $in->toAccountId]);
         $existing = FormId::replayed(MoneyTransfer::query(), $in->id, $in->hash(), self::changed(), self::voided());
         if ($existing !== null) {
             return $existing;
@@ -85,8 +88,13 @@ final readonly class RecordTransfer
         $this->accounts->assertTakes($in->toAccountId, null, $to, $to);
         $this->books->assertEntryDay($in->transferredOn, new FieldError('transferred_on', 'banking.transfer.date_future'), new FieldError('transferred_on', 'banking.transfer.before_switch_over'));
         [$entryDate] = $this->periods->lockOpenOrToday($in->transferredOn, $in->postToday, 'transferred_on', self::PERIOD_CLOSED, self::PERIOD_MISSING);
-        if (isset($floats[$in->fromAccountId])) {
-            $this->accounts->assertHolds($in->fromAccountId, $entryDate, $in->amount, new FieldError('amount', 'banking.transfer.float_overdrawn'));
+        if (isset($guarded[$in->fromAccountId])) {
+            // A float or cash on hand: the refusal states what it can give.
+            $available = $this->accounts->canLeave($in->fromAccountId, $entryDate);
+            if ($in->amount->compare($available) > 0) {
+                $holds = ['available' => $available->format()];
+                throw $guarded[$in->fromAccountId] ? new FieldError('amount', 'banking.transfer.float_overdrawn', $holds) : new FieldError('amount', 'banking.transfer.cash_overdrawn', $holds);
+            }
         }
 
         $transfer = new MoneyTransfer([

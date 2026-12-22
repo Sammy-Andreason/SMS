@@ -202,7 +202,7 @@ final class BlueprintMacros
             $where = $command->get('where');
             $partial = is_string($where) ? " where ({$where})" : '';
 
-            return ["alter table {$this->wrapTable($blueprint)} add constraint {$this->wrap($blueprint->getTable().'_no_overlap')} exclude using gist (school_id with ={$keys}, {$range} with &&){$partial}"];
+            return ["alter table {$this->wrapTable($blueprint)} add constraint {$this->wrap($blueprint->getTable().'_'.$command->string('constraint')->toString())} exclude using gist (school_id with ={$keys}, {$range} with &&){$partial}"];
         });
 
         // A row points at two parents that must agree on $columns (an enrolment placement's enrolment and section
@@ -522,6 +522,13 @@ final class BlueprintMacros
             return ["create unique index {$this->wrap($command->string('index')->toString())} on {$this->wrapTable($blueprint)} ({$columns}) where {$command->string('where')->toString()}"];
         });
 
+        PostgresGrammar::macro('compileIndexWhere', function (Blueprint $blueprint, Fluent $command): array {
+            /** @var PostgresGrammar $this */
+            $columns = implode(', ', array_map(fn (string $column): string => $this->wrap($column), BlueprintMacros::columnNames($command->get('columns'))));
+
+            return ["create index {$this->wrap($command->string('index')->toString())} on {$this->wrapTable($blueprint)} ({$columns}) where {$command->string('where')->toString()}"];
+        });
+
         PostgresGrammar::macro('compileEnumCheck', function (Blueprint $blueprint, Fluent $command): array {
             /** @var PostgresGrammar $this */
             $column = $command->string('column')->toString();
@@ -628,10 +635,10 @@ final class BlueprintMacros
         });
 
         // Rows of one school (and of the same $keys, when given; of those meeting $where, when given) may not have
-        // overlapping [start, end] dates.
-        Blueprint::macro('noOverlappingDates', function (string $start, string $end, array $keys = [], ?string $where = null): void {
+        // overlapping [start, end] dates. The constraint is {table}_{$name}: a table's second such rule names its own.
+        Blueprint::macro('noOverlappingDates', function (string $start, string $end, array $keys = [], ?string $where = null, string $name = 'no_overlap'): void {
             /** @var Blueprint $this */
-            $this->addCommand('noOverlappingDates', ['start' => $start, 'end' => $end, 'keys' => $keys, 'where' => $where]);
+            $this->addCommand('noOverlappingDates', ['start' => $start, 'end' => $end, 'keys' => $keys, 'where' => $where, 'constraint' => $name]);
         });
 
         // Each row's $first parent (in $firstTable) and $second parent (in $secondTable) must have equal $columns,
@@ -747,6 +754,14 @@ final class BlueprintMacros
         Blueprint::macro('uniqueWhere', function (string $name, array $columns, string $where): void {
             /** @var Blueprint $this */
             $this->addCommand('uniqueWhere', ['index' => $name, 'columns' => $columns, 'where' => $where]);
+        });
+
+        // An index (not unique) over $columns that only covers rows matching $where (SQL written in the migration): a
+        // read that filters on $where finds its rows without scanning the rest. $name is the whole index name, as
+        // uniqueWhere's; $table->dropIndex($name) removes it.
+        Blueprint::macro('indexWhere', function (string $name, array $columns, string $where): void {
+            /** @var Blueprint $this */
+            $this->addCommand('indexWhere', ['index' => $name, 'columns' => $columns, 'where' => $where]);
         });
 
         // A text column limited to the values of a backed enum, or to the subset a static method of the enum

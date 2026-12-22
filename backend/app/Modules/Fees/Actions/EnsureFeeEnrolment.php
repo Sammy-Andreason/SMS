@@ -9,6 +9,7 @@ use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
 use App\Modules\Fees\Queries\FeeEnrolmentLocks;
 use App\Modules\Fees\Queries\FeeMonths;
+use App\Modules\Fees\Support\CalendarPlans;
 use App\Modules\Fees\Support\FeeEnrolmentMonths;
 use App\Modules\Fees\Support\FeesStartState;
 use App\Modules\People\EnrolmentStatus;
@@ -39,7 +40,9 @@ use App\Platform\Tenancy\CurrentSchool;
  *
  * Refused for a void enrolment (`enrolment`, `fees.enrolment.void`: it counts for nothing, O12), before the
  * enrolment's year has a fee calendar (`calendar`, `fees.calendar.missing`: no billing period yet), and before fees
- * are started (`form`, `fees.start.not_started`: no start month).
+ * are started (`form`, `fees.start.not_started`: no start month), and when the school's default plan
+ * (`fees.default_plan`) has no rows in the year's calendar (`plan`, `fees.enrolment.plan_not_in_calendar`: it would
+ * bill nothing; pilot plan R41, AddPlanToCalendar adds them).
  */
 final readonly class EnsureFeeEnrolment
 {
@@ -80,6 +83,10 @@ final readonly class EnsureFeeEnrolment
                 ?? throw new FieldError('form', 'fees.start.not_started');
             $period = FeeEnrolmentMonths::of($enrolment, $feeMonths, $start)->defaultPeriod();
 
+            // R41: a default plan the year's calendar has no rows of would bill the student nothing, the once heads too.
+            $plan = FeePlan::from($this->settings->string('fees.default_plan'));
+            CalendarPlans::assertHas($enrolment->academic_year_id, $plan);
+
             $feeEnrolment = FeeEnrolment::query()->create([
                 'enrolment_id' => $enrolment->id,
                 'billing_from' => $period['from']->toDateString(),
@@ -88,7 +95,7 @@ final readonly class EnsureFeeEnrolment
             ]);
             FeeEnrolmentPlan::query()->create([
                 'fee_enrolment_id' => $feeEnrolment->id,
-                'plan' => FeePlan::from($this->settings->string('fees.default_plan')),
+                'plan' => $plan,
                 'effective_from' => $period['from']->toDateString(),
             ]);
 
@@ -97,15 +104,18 @@ final readonly class EnsureFeeEnrolment
     }
 
     /**
-     * One of this Action's refusals said as its caller says it (simplify C15 #7): $as maps its message keys
-     * (`fees.calendar.missing`, `fees.start.not_started`, `fees.enrolment.void`) to the caller's own; any other is
-     * $refused as it is.
+     * One of this Action's refusals said as its caller says it (simplify C15 #7), the one map every caller uses: $as
+     * maps its message keys (`fees.calendar.missing`, `fees.start.not_started`, `fees.enrolment.void`) to the caller's
+     * own; a default plan the year cannot bill (`fees.enrolment.plan_not_in_calendar`, R41) not in $as is said in the
+     * same words on $field, the caller's student (or enrolment) field, since no form has a `plan` field for it; any
+     * other is $refused as it is.
      *
      * @param  array<string, FieldError>  $as
      */
-    public static function refusedAs(FieldError $refused, array $as): FieldError
+    public static function refusedAs(FieldError $refused, array $as, string $field): FieldError
     {
-        return $as[$refused->messageKey] ?? $refused;
+        return $as[$refused->messageKey]
+            ?? ($refused->messageKey === 'fees.enrolment.plan_not_in_calendar' ? new FieldError($field, 'fees.enrolment.plan_not_in_calendar', $refused->replace) : $refused);
     }
 
     private static function existing(Enrolment $enrolment): ?FeeEnrolment

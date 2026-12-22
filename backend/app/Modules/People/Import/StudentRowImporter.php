@@ -18,7 +18,7 @@ use Carbon\CarbonImmutable;
  * Saves one validated import row through the Actions the add-student form uses, inside the commit's transaction:
  * SaveStudent, SaveStudentGuardians (the Father, Mother and Guardian slots as the template's columns give them;
  * the primary guardian is the first of them, in that order, with a phone or email), SaveEmergencyContacts when the
- * row has one, then EnrolStudent into the row's section from $on. Every rule is the Actions' own.
+ * row has one, then EnrolStudent into the row's section from the row's joining date, or from $on when it gives none. Every rule is the Actions' own.
  *
  * Not AdmitStudent, which composes the same Actions: it refuses an admission without an emergency contact, which
  * the import does not require (owner ruling, 2026-11-15), and its O8 confirmation would re-run the whole admission
@@ -53,7 +53,9 @@ final readonly class StudentRowImporter
                 $this->saveEmergencyContacts->handle($student, [$emergency]);
             }
 
-            $this->enrolStudent->handle($student, $section, $on);
+            // The row's own joining date when it gives one (checked by the validator), else the day of the import.
+            $joined = $row->joiningDate();
+            $this->enrolStudent->handle($student, $section, $joined === '' ? $on : CarbonImmutable::parse($joined));
         } catch (FieldError $e) {
             throw new RowRefused($row->number, StudentRowValidator::refused($row->columnFor($e->field), $e));
         }

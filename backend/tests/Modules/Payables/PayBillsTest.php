@@ -38,6 +38,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\Bills;
 use Tests\Support\LedgerChart;
 use Tests\Support\Periods;
+use Tests\Support\Postings;
 
 /*
  * Paying supplier bills (design 3.9, 4.4 P13; plan E3; D39, D28, D20): one payment of one supplier settles one or
@@ -138,6 +139,8 @@ it('cannot pay more than is owed', function (): void {
         ->and(BillPayment::query()->count())->toBe(2);
 
     // Cash from cash on hand, with no reference, goes through.
+    // The cash is in the box before it is paid out (the cash guard).
+    Postings::cashReceived(100, '2026-11-14');
     expect(Bills::pay($tashi, [$theirs->id => 100], method: PayMethod::Cash, account: '1010', reference: null)->reference_key)->toBeNull();
 
     // Only the accountant pays (payables.bill.pay).

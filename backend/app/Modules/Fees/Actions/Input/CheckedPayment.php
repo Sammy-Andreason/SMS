@@ -38,6 +38,7 @@ final readonly class CheckedPayment
         public array $lines,
         public array $positions,
         public bool $postOnToday,
+        public bool $sameTransfer,
     ) {}
 
     public static function of(RecordPaymentInput $in): self
@@ -92,6 +93,7 @@ final readonly class CheckedPayment
             array_values($lines),
             $positions,
             $in->postOnToday,
+            $in->sameTransfer,
         );
     }
 
@@ -113,7 +115,10 @@ final readonly class CheckedPayment
         return "lines.{$this->positions[$studentId]}.{$field}";
     }
 
-    /** What was submitted under the id (design 5.3), as stored in `payload_hash`: everything but the id. */
+    /**
+     * What was submitted under the id (design 5.3), as stored in `payload_hash`: everything but the id. "The same
+     * transfer" only when ticked (pilot plan B2.2a), so a form in flight before it existed replays as before.
+     */
     public function hash(): string
     {
         return hash('sha256', (string) json_encode([
@@ -130,6 +135,7 @@ final readonly class CheckedPayment
                 'split' => self::split($line),
             ], $this->lines),
             'post_on_today' => $this->postOnToday,
+            ...($this->sameTransfer ? ['same_transfer' => true] : []),
         ]));
     }
 

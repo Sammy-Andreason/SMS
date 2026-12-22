@@ -28,6 +28,7 @@ use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeCancellations;
+use Tests\Support\FeeConcessions;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
@@ -334,4 +335,20 @@ it('prints the statement for the period chosen, refusing a day that is none or a
 
     $after = AuditEvent::query()->where('action', 'fees.statement.printed')->sole()->after;
     expect($after)->toMatchArray(['from' => '2026-04-01', 'to' => '2026-04-30']);
+});
+
+it('says on the form that a charge for months takes the student\'s concessions, and what was taken off once it is added (full test walk 2, Major 2)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
+    FeeConcessions::approve($school, FeeConcessions::propose($pema), $principal, $accountant);
+
+    $screen = Livewire::test(StudentFees::class, ['student' => Student::query()->findOrFail($pema->student_id)]);
+    $screen->call('addCharge')->assertSee(__('fees.adhoc.covers_hint'));
+    expect(__('fees.adhoc.covers_hint'))->toContain('concession');
+
+    $screen->set('chargeHead', FeeDues::head('TUI')->id)->set('chargeAmount', '14,000')->set('chargeDescription', 'Tuition, December 2026')
+        ->set('chargeFrom', '2026-12')->set('chargeTo', '2026-12')->call('saveCharge')->assertHasNoErrors();
+    $screen->assertSee(__('fees.adhoc.added_conceded', ['description' => 'Tuition, December 2026', 'amount' => 'Nu. 14,000.00', 'concession' => 'Nu. 3,500.00']));
+
+    // The approval's own confirm says how a charge already made comes to carry the concession.
+    expect(__('fees.approvals.approve_confirm'))->toContain('charges already made stay as they are')->toContain('add it again');
 });

@@ -7,6 +7,7 @@ namespace App\Modules\Payables\Actions;
 use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Payables\Actions\Concerns\DecidesBills;
+use App\Modules\Payables\BillApprovalTier;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\PayablesPermission;
@@ -27,7 +28,12 @@ use App\Platform\Tenancy\SchoolClock;
  * on an account no longer postable (`lines|payables.bill.account_not_postable`), so the principal never approves one
  * that cannot post.
  *
- * Its submitter is the signed-in user (Auditable writes `payables.bill.submitted`). Then ApprovalGuard::needsApproval()
+ * Its submitter is the signed-in user (Auditable writes `payables.bill.submitted`), and its tier is set in the same
+ * save (pilot plan B1.1): high when the school's principal's limit is set and the bill is above it
+ * (BillApprovalTier::for(), by amount only), else standard; a high bill waits for a holder of payables.bill.approve_high
+ * whatever the approval limit holds (a seed or a direct write may have left the two limits out of order), and so does
+ * any bill when one of its makers last changed the principal's limit (spec 3.2; who moved a limit changes whether it
+ * waits, never which tier decides). Then ApprovalGuard::needsApproval()
  * with its makers: above the school's approval limit it waits for the principal; and, as M9's second guard, it waits
  * whatever its amount when any of its makers (its author, an editor or its submitter: review I1) is the user who last
  * changed the limit. Both read under the setting writes' lock, which forgets what was read before it. Otherwise it is approved at once under the
@@ -62,15 +68,30 @@ final readonly class SubmitBill
             }
             $this->assertSubmittable($locked);
 
-            $locked->forceFill(['status' => BillStatus::Submitted, 'submitted_by_user_id' => $userId, 'submitted_at' => now()])->save();
+            $tier = BillApprovalTier::forAmount($locked->total_amount, $this->settings);
+            $locked->forceFill(['status' => BillStatus::Submitted, 'submitted_by_user_id' => $userId, 'submitted_at' => now(), 'approval_tier' => $tier])->save();
 
-            if (! $this->guard->needsApproval($locked, $locked->makers())) {
+            if (! self::waits($this->guard, $this->settings, $locked)) {
                 ApproveBill::post($this->poster, $locked, self::approve($locked, $userId));
             }
             self::sync($bill, $locked);
 
             return $locked;
         });
+    }
+
+    /**
+     * Whether $bill, its tier set, waits for a decision (or, an opening bill, for a confirmation): a high bill always; any
+     * bill above the approval limit, or one of whose makers last changed it (ApprovalGuard::needsApproval, M9); and any
+     * bill one of whose makers last changed the principal's limit (spec 3.2). Read under Settings::lockWrites().
+     */
+    public static function waits(ApprovalGuard $guard, Settings $settings, Bill $bill): bool
+    {
+        $makers = $bill->makers();
+
+        return $bill->approval_tier === BillApprovalTier::High
+            || $guard->needsApproval($bill, $makers)
+            || in_array($settings->lastChangedBy(Bill::PRINCIPAL_LIMIT_SETTING), $makers, true);
     }
 
     private function assertSubmittable(Bill $locked): void

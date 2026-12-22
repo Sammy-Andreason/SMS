@@ -43,7 +43,7 @@ final class ChildFeesController
      *
      * @throws Problem 404 resource.not_found
      *
-     * @response array{summary: array{owed: string, overdue: string, paid: string, advance: string}, dues: list<array{charge_id: string, description: string, head: string, amount: string, paid: string, owed: string, due_on: string, status: 'paid'|'due'|'part_paid'|'overdue'}>}
+     * @response array{summary: array{owed: string, overdue: string, paid: string, advance: string}, dues: list<array{charge_id: string, description: string, head: string, amount: string, paid: string, owed: string, due_on: string, status: 'paid'|'due'|'part_paid'|'overdue', discount: array{amount: string, by: string, text: string}|null}>}
      */
     public function show(School $school, Student $student, SchoolClock $clock): ChildFeesResource
     {
@@ -91,8 +91,9 @@ final class ChildFeesController
     public function receipt(School $school, Student $student, FeePayment $payment, RenderReceipt $render, FileStore $files): JsonResponse
     {
         ChildGuard::check($student);
-        // Not the child's payment, or an opening credit (no money received, no receipt): not found under this child.
-        if ($payment->isOpeningCredit() || ! $payment->lines->contains(fn (FeePaymentLine $line): bool => $line->student_id === $student->id)) {
+        // Not the child's payment, or one with no receipt (an opening credit or a payment from the security deposit: no
+        // money received, ruling C-16): not found under this child.
+        if (! $payment->hasReceipt() || ! $payment->lines->contains(fn (FeePaymentLine $line): bool => $line->student_id === $student->id)) {
             throw new Problem(404, ProblemCodes::RESOURCE_NOT_FOUND);
         }
         $blocker = ChildFees::receiptBlocker($payment, ChildGuard::children());

@@ -39,10 +39,15 @@ use Carbon\CarbonImmutable;
  * its charges (step 5); C11's Needs attention calls handle(), one student a call, each in its own transaction (or a
  * savepoint of the caller's: handle() assumes neither a fresh transaction nor that no other student's locks are
  * held, and a bulk caller goes in student id order). It checks no permission (a job runs it); a screen checks its own.
+ *
+ * Each held line places money by its own received day (Allocator::applyAdvance, OpenCharge::openFor(): pilot plan F2.2),
+ * a "from the security deposit" payment's and an opening credit's as any other (R162). After the P8s, a plan discount
+ * the pass earned is given on $on (SettlePlanDiscount), whichever caller ran the pass: handle(), GenerateDues,
+ * AddAdHocCharge, ApproveDepositRelease. It takes no lock of its own.
  */
 final readonly class ApplyAdvance
 {
-    public function __construct(private CurrentSchool $current, private Periods $periods, private Poster $poster) {}
+    public function __construct(private CurrentSchool $current, private Periods $periods, private Poster $poster, private SettlePlanDiscount $discounts) {}
 
     public function handle(string $studentId, CarbonImmutable $on): int
     {
@@ -123,6 +128,9 @@ final readonly class ApplyAdvance
             $description = (string) __('fees.advance.journal', ['charge' => $charges[$part['chargeId']]?->description]);
             $this->poster->post(AdvanceApplied::request($allocation->id, $studentId, $part['amount'], $on, $description));
         }
+        // A plan discount the pass earned (pilot plan F2.2: P23 on $on, by the acting user or the payment's clerk), on
+        // the charges it placed money on and every charge of the student with an offer (F2.2 review I1).
+        $this->discounts->handleForStudents([$studentId], array_column($applied, 'chargeId'), $on, $userId);
 
         return count($applied);
     }

@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use App\Modules\Payables\Approvals\BillsQueue;
+use App\Modules\Payables\Approvals\HighBillsQueue;
+use App\Modules\Payables\Models\Bill;
 use App\Platform\Approvals\Approvable;
 use App\Platform\Approvals\Contracts\ApprovalQueue;
 use App\Platform\Modules\ModuleList;
@@ -30,6 +33,18 @@ function aqQueues(): array
     return $queues;
 }
 
+/**
+ * The models split between queues by what decides them, each pinned to exactly its queues (pilot plan B1.3, N3, R15): a
+ * bill above the principal's limit waits in the director's queue, every other in the principal's. Every model not
+ * named here belongs to exactly one queue.
+ *
+ * @return array<class-string<Approvable>, list<class-string<ApprovalQueue>>>
+ */
+function aqSplit(): array
+{
+    return [Bill::class => [BillsQueue::class, HighBillsQueue::class]];
+}
+
 it('every approvable model belongs to one inbox queue', function (): void {
     $owners = [];
     foreach (array_keys(aqQueues()) as $class) {
@@ -45,8 +60,15 @@ it('every approvable model belongs to one inbox queue', function (): void {
     $approvable = array_values(array_filter(ModelWalker::models(ModelWalker::APP), fn (string $class): bool => is_subclass_of($class, Approvable::class)));
     expect($approvable)->not->toBeEmpty();
     foreach ($approvable as $model) {
+        if (array_key_exists($model, aqSplit())) {
+            expect($owners[$model] ?? [])->toBe(aqSplit()[$model], "{$model} must belong to exactly its pinned queues");
+
+            continue;
+        }
         expect($owners[$model] ?? [])->toHaveCount(1, "{$model} must belong to exactly one approvals queue");
     }
+    // A split model that stopped being approvable would leave a stale pin.
+    expect(array_diff(array_keys(aqSplit()), $approvable))->toBe([]);
 });
 
 it('every queue is one key, and leads to a page of its own module that carries a permission', function (): void {

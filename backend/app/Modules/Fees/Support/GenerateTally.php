@@ -26,8 +26,11 @@ final class GenerateTally
 
     public int $noOpenMonth = 0;
 
-    /** @var array<string, int> */
+    /** @var array<string, int> by message key (the audit event's) */
     public array $refused = [];
+
+    /** @var array<string, int> the same refusals by their message as said, placeholders filled (the screen's) */
+    public array $refusedSaid = [];
 
     /** Enrolments an unexpected error stopped (reported; the run went on). */
     public int $failed = 0;
@@ -48,6 +51,8 @@ final class GenerateTally
         $this->noOpenMonth += $result->noOpenMonth ? 1 : 0;
         if ($result->refused !== null) {
             $this->refused[$result->refused] = ($this->refused[$result->refused] ?? 0) + 1;
+            $said = $result->refusedMessage ?? $result->refused;
+            $this->refusedSaid[$said] = ($this->refusedSaid[$said] ?? 0) + 1;
         }
     }
 

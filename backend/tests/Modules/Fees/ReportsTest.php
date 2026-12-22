@@ -3,25 +3,35 @@
 declare(strict_types=1);
 
 use App\Modules\Fees\Actions\CancelCharge;
+use App\Modules\Fees\Actions\Input\RecordDepositInput;
+use App\Modules\Fees\Actions\PublishSchedule;
+use App\Modules\Fees\Actions\RecordDeposit;
 use App\Modules\Fees\Actions\RejectRefund;
 use App\Modules\Fees\Actions\RequestWriteOff;
+use App\Modules\Fees\Actions\VoidDeposit;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Actions\VoidRefund;
+use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\Livewire\Reports as ReportsScreen;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeChargeAdjustment;
+use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Models\FeeReminder;
+use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\PaymentMethod;
+use App\Modules\Fees\Posting\AdjustmentJournal;
 use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Queries\Defaulters;
 use App\Modules\Fees\RefundStatus;
 use App\Modules\Fees\ReminderOutcome;
 use App\Modules\Fees\Reports\FeeReports;
+use App\Modules\Fees\Reports\SecurityDepositsHeld;
 use App\Modules\Ledger\Contracts\AccountTotals;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
@@ -29,6 +39,7 @@ use App\Modules\Ledger\Contracts\PostingKind;
 use App\Modules\Ledger\Contracts\PostingRequest;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Ledger\Models\Journal;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\GuardianRole;
 use App\Modules\People\Models\Enrolment;
@@ -51,8 +62,10 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
+use Tests\Support\DepositReleases as DepositReleaseFixtures;
 use Tests\Support\FeeCancellations;
 use Tests\Support\FeeConcessions;
 use Tests\Support\FeeDues;
@@ -716,4 +729,265 @@ it('never names a defaulter\'s class from a void enrolment (phase C review M5)',
     $row = Defaulters::on(CarbonImmutable::parse('2026-11-15'))->sole();
 
     expect([$row->student_id, $row->class])->toBe([$pema->student_id, 'V']);
+});
+
+it('lists every student\'s deposit in "Security deposits held", with the total tied to the books and a difference of nothing', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema, 'karma' => $karma, 'dawa' => $dawa] = rpSchool();
+    $principal = FeeConcessions::userWith($school, Role::Principal);
+    ActsInSchool::signedIn($school, $accountant);
+    $deposit = fn (string $studentId, int $amount, string $ref): FeeDeposit => app(RecordDeposit::class)->handle(new RecordDepositInput((string) Str::uuid7(), $studentId, Money::ngultrum($amount), rpDay('2026-11-14'), PaymentMethod::BankTransfer, FeePayments::account(), $ref));
+    $deposit($pema->student_id, 12_500, 'BT-8001');
+    // Karma's is released in full: Nu. 10,000 back to the family and Nu. 2,500 kept for damages.
+    $deposit($karma->student_id, 12_500, 'BT-8002');
+    DepositReleaseFixtures::markPaid(DepositReleaseFixtures::approved($school, $karma->student_id, $principal, $accountant, 10_000, 2_500, 0));
+    // Dawa's was entered in error and voided: no row.
+    app(VoidDeposit::class)->handle($deposit($dawa->student_id, 5_000, 'BT-8003'), 'Entered against the wrong student');
+
+    $rows = rpRows(FeeReports::DEPOSITS_HELD);
+    // The students in admission order (the factory's numbers), then the total, the books and the difference.
+    expect(array_slice(array_column($rows, 'name'), 0, 2))->toEqualCanonicalizing(['Pema Dorji', 'Karma Dorji'])
+        ->and(array_slice(array_column($rows, 'name'), 2))->toBe([__('fees.reports.deposits_held.total'), __('fees.reports.deposits_held.books'), __('fees.reports.deposits_held.difference')])
+        ->and(array_map(rpCell(...), rpRow($rows, 'Pema Dorji')))->toMatchArray(['class' => 'V', 'received' => 'Nu. 12,500.00', 'released' => 'Nu. 0.00', 'held' => 'Nu. 12,500.00'])
+        ->and(array_map(rpCell(...), rpRow($rows, 'Karma Dorji')))->toMatchArray(['received' => 'Nu. 12,500.00', 'released' => 'Nu. 12,500.00', 'held' => 'Nu. 0.00'])
+        ->and(rpCell(rpRow($rows, __('fees.reports.deposits_held.total'))['held']))->toBe('Nu. 12,500.00')
+        ->and(rpCell(rpRow($rows, __('fees.reports.deposits_held.books'))['held']))->toBe('Nu. 12,500.00')
+        ->and(rpCell(rpRow($rows, __('fees.reports.deposits_held.difference'))['held']))->toBe('Nu. 0.00');
+
+    // On screen, for whoever sees the fee reports; no "show" choice while the school has no standard amount.
+    ActsInSchool::signedIn($school, $principal);
+    Livewire::withQueryParams(['report' => FeeReports::DEPOSITS_HELD])->test(ReportsScreen::class)->assertOk()
+        ->assertSee(__('fees.reports.deposits_held.title'))->assertSee('Pema Dorji')->assertSee('Nu. 12,500.00')->assertSet('show', 'held')
+        ->assertDontSeeHtml('wire:model.live="show"');
+});
+
+it('lists the students with no deposit yet while the school has a standard amount, and offers no such choice otherwise', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema] = rpSchool();
+    app(RecordDeposit::class)->handle(new RecordDepositInput((string) Str::uuid7(), $pema->student_id, Money::ngultrum(12_500), rpDay('2026-11-14'), PaymentMethod::BankTransfer, FeePayments::account(), 'BT-8001'));
+
+    // No standard amount: "none" is not a choice, and asking for it gives the deposits held.
+    expect(SecurityDepositsHeld::choices())->toBe([SecurityDepositsHeld::HELD])
+        ->and(array_column(rpRows(FeeReports::DEPOSITS_HELD, ['show' => 'none']), 'name'))->toContain('Pema Dorji')
+        ->and(FeeReports::resolve(FeeReports::DEPOSITS_HELD, ['show' => 'none']))->toBe(['show' => 'held']);
+
+    ActsInSchool::signedIn($school, FeeConcessions::userWith($school, Role::Principal));
+    app(SaveSetting::class)->handle('fees.deposit.amount', 12_500_00);
+    ActsInSchool::signedIn($school, $accountant);
+
+    $rows = rpRows(FeeReports::DEPOSITS_HELD, ['show' => 'none']);
+    expect(array_slice(array_column($rows, 'name'), 0, 2))->toEqualCanonicalizing(['Karma Dorji', 'Dawa Dorji'])
+        // The Total row names its count of students (pilot browser test, Minor 16).
+        ->and(array_column($rows, 'name')[2])->toBe(trans_choice('fees.reports.deposits_held.total_students', 2, ['count' => 2]))
+        ->and(rpRow($rows, 'Dawa Dorji'))->not->toHaveKey('held')
+        ->and(array_map(rpCell(...), rpRow($rows, 'Dawa Dorji')))->toMatchArray(['class' => 'V', 'expected' => 'Nu. 12,500.00'])
+        ->and(array_map(rpCell(...), rpRow($rows, trans_choice('fees.reports.deposits_held.total_students', 2, ['count' => 2]))))->toMatchArray(['expected' => 'Nu. 25,000.00'])
+        ->and(rpRow($rows, trans_choice('fees.reports.deposits_held.total_students', 2, ['count' => 2])))->not->toHaveKey('admission_no');
+
+    Livewire::withQueryParams(['report' => FeeReports::DEPOSITS_HELD, 'show' => 'none'])->test(ReportsScreen::class)->assertOk()
+        ->assertSeeHtml('wire:model.live="show"')->assertSee(__('fees.reports.deposits_held.show.none'))->assertSee('Karma Dorji')->assertDontSee('Pema Dorji')
+        ->call('export', 'xlsx')->assertOk();
+});
+
+/**
+ * FeeDues' school with the pilot's schedule (tuition Nu. 12,500 a month; annual the default plan, 5% within 30 days,
+ * pilot plan F2.4), Pema and Karma in V from March, their year's charges made on 1 March (Nu. 1,50,000 each, Nu. 7,500
+ * to earn by 31 March).
+ *
+ * @return array{school: School, accountant: User, pema: Enrolment, karma: Enrolment}
+ */
+function rpPlanSchool(): array
+{
+    $fixture = FeeDues::school(publish: false);
+    $draft = FeeScheduleVersion::query()->where('academic_year_id', $fixture['year']->id)->with('terms')->sole();
+    app(PublishSchedule::class)->handle($draft, rpDay('2026-03-01'), [['head_id' => FeeDues::head('TUI')->id, 'class_id' => null, 'amount' => Money::ngultrum(12_500)]],
+        [...$draft->rates(), 'annual' => '0.05'], ['annual' => 30]);
+    app(SaveSetting::class)->handle('fees.default_plan', 'annual');
+    $pema = FeeEnrolments::enrol($fixture['section']);
+    $karma = FeeEnrolments::enrol($fixture['section'], 'Karma');
+    FeeDues::generate($pema, '2026-03-01');
+    FeeDues::generate($karma, '2026-03-01');
+
+    return ['school' => $fixture['school'], 'accountant' => $fixture['accountant'], 'pema' => $pema, 'karma' => $karma];
+}
+
+/** $ngultrum for $enrolment's student received on $receivedOn, entered (recorded) at $enteredAt. */
+function rpPayEntered(Enrolment $enrolment, int $ngultrum, string $receivedOn, string $enteredAt): FeePayment
+{
+    $now = Carbon::now();
+    Carbon::setTestNow($enteredAt);
+    try {
+        return FeePayments::record([[$enrolment->student_id, $ngultrum]], on: $receivedOn, ref: 'MB-'.substr(str_replace('-', '', (string) Str::uuid7()), -8));
+    } finally {
+        Carbon::setTestNow($now);
+    }
+}
+
+it('lists each plan discount given with the payment\'s received-on day, the day it was entered and who entered it', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema] = rpPlanSchool();
+    $payment = rpPayEntered($pema, 142_500, '2026-03-20', '2026-03-20 10:00:00');
+    $charge = FeeCharge::query()->where('enrolment_id', $pema->id)->sole();
+
+    // By default this month (November): nothing given in it, so no rows and no bare totals: the screen's empty
+    // message shows (pilot browser test, Minor 11).
+    expect(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, FeeReports::resolve(FeeReports::PLAN_DISCOUNTS_GIVEN, [])))->toBe([]);
+
+    $rows = rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-03-01', 'to' => '2026-04-30']);
+    expect(array_map(rpCell(...), rpRow($rows, 'Pema Dorji')))->toBe([
+        'name' => 'Pema Dorji', 'class' => 'V', 'charge' => $charge->description, 'amount' => 'Nu. 7,500.00', 'by' => '31 Mar 2026',
+        'receipt' => $payment->receipt_no, 'received_on' => '20 Mar 2026', 'entered_on' => '20 Mar 2026', 'entered_by' => $accountant->display_name, 'flag' => '',
+    ])
+        ->and(rpCell(rpRow($rows, __('fees.reports.total'))['amount']))->toBe('Nu. 7,500.00');
+
+    // On screen for whoever sees the fee reports, with the filter.
+    ActsInSchool::signedIn($school, FeeConcessions::userWith($school, Role::Principal));
+    Livewire::withQueryParams(['report' => FeeReports::PLAN_DISCOUNTS_GIVEN, 'from' => '2026-03-01', 'to' => '2026-04-30'])->test(ReportsScreen::class)->assertOk()
+        ->assertSee(__('fees.reports.plan_discounts_given.title'))->assertSee('Pema Dorji')->assertSee($payment->receipt_no)
+        ->assertSet('flagged', 'all')->assertSeeHtml('wire:model.live="flagged"');
+});
+
+it('flags a discount whose payment was entered on 5 April with a received-on date of 30 March, and not one entered on 30 March', function (): void {
+    ['school' => $school, 'pema' => $pema, 'karma' => $karma] = rpPlanSchool();
+    rpPayEntered($pema, 142_500, '2026-03-30', '2026-03-30 10:00:00');
+    rpPayEntered($karma, 142_500, '2026-03-30', '2026-04-05 10:00:00');
+    $late = __('fees.reports.plan_discounts_given.entered_late');
+
+    $rows = rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-03-01', 'to' => '2026-04-30']);
+    expect(array_map(rpCell(...), array_intersect_key(rpRow($rows, 'Karma Dorji'), array_flip(['received_on', 'entered_on', 'flag']))))->toBe(['received_on' => '30 Mar 2026', 'entered_on' => '5 Apr 2026', 'flag' => $late])
+        ->and(rpRow($rows, 'Pema Dorji')['flag'])->toBe('')
+        ->and(rpCell(rpRow($rows, __('fees.reports.total'))['amount']))->toBe('Nu. 15,000.00')
+        ->and(rpCell(rpRow($rows, __('fees.reports.plan_discounts_given.late_total'))['amount']))->toBe('Nu. 7,500.00');
+
+    // Only the flagged: Karma's, and the total of the rows shown (pilot browser test, Major 6).
+    $flagged = rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, FeeReports::resolve(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-03-01', 'to' => '2026-04-30', 'flagged' => 'late']));
+    expect(array_column($flagged, 'name'))->toBe(['Karma Dorji', __('fees.reports.total')])
+        ->and(rpCell(rpRow($flagged, __('fees.reports.total'))['amount']))->toBe('Nu. 7,500.00')
+        ->and(FeeReports::resolve(FeeReports::PLAN_DISCOUNTS_GIVEN, ['flagged' => 'nonsense'])['flagged'])->toBe('all');
+
+    ActsInSchool::signedIn($school, FeeConcessions::userWith($school, Role::Principal));
+    Livewire::withQueryParams(['report' => FeeReports::PLAN_DISCOUNTS_GIVEN, 'from' => '2026-03-01', 'to' => '2026-04-30', 'flagged' => 'late'])->test(ReportsScreen::class)->assertOk()
+        ->assertSee('Karma Dorji')->assertDontSee('Pema Dorji')->assertSee($late)
+        ->call('export', 'xlsx')->assertOk();
+});
+
+it('shows a discount in the month it was given and its take-back in the month it was taken back, each month agreeing with the ledger (final review B, M1)', function (): void {
+    ['school' => $school, 'pema' => $pema, 'karma' => $karma] = rpPlanSchool();
+    $cheque = rpPayEntered($pema, 142_500, '2026-03-20', '2026-03-20 10:00:00');
+    rpPayEntered($karma, 142_500, '2026-03-30', '2026-03-30 10:00:00');
+    // March closed; the cheque bounces on 15 April: the take-back lands on that day.
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
+    Carbon::setTestNow('2026-04-15 10:00:00');
+    ActsInSchool::signedIn($school, FeeConcessions::userWith($school, Role::Principal));
+    app(VoidPayment::class)->handle($cheque, 'Bounced');
+    $takenBack = __('fees.reports.plan_discounts_given.taken_back');
+
+    $march = rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-03-01', 'to' => '2026-03-31']);
+    $april = rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-04-01', 'to' => '2026-04-30']);
+    expect(array_map(fn (array $row): array => [$row['name'], rpCell($row['amount']), $row['flag'] ?? null], $march))->toBe([
+        ['Pema Dorji', 'Nu. 7,500.00', ''],
+        ['Karma Dorji', 'Nu. 7,500.00', ''],
+        [__('fees.reports.total'), 'Nu. 15,000.00', null],
+        [__('fees.reports.plan_discounts_given.late_total'), 'Nu. 0.00', null],
+    ])
+        ->and(array_map(fn (array $row): array => [$row['name'], rpCell($row['amount']), $row['flag'] ?? null], $april))->toBe([
+            ['Pema Dorji', '-Nu. 7,500.00', $takenBack],
+            [__('fees.reports.total'), '-Nu. 7,500.00', null],
+            [__('fees.reports.plan_discounts_given.late_total'), 'Nu. 0.00', null],
+        ]);
+
+    // The ledger's P23, net of its reversals, by the journals' own days: the same each month.
+    $discounts = FeeChargeAdjustment::query()->where('kind', AdjustmentKind::PlanDiscount)->whereNull('reverses_adjustment_id')->get()->keyBy('id');
+    $ledger = function (string $from, string $to) use ($discounts): string {
+        $net = Money::zero();
+        foreach (Journal::query()->where('source_type', AdjustmentJournal::SOURCE_TYPE)->whereIn('source_id', $discounts->keys())->whereBetween('entry_date', [$from, $to])->get() as $journal) {
+            $amount = $discounts->get($journal->source_id)->amount ?? Money::zero();
+            $net = $journal->source_event === AdjustmentJournal::EVENT ? $net->plus($amount) : $net->minusAllowingNegative($amount);
+        }
+
+        return $net->format();
+    };
+    expect($ledger('2026-03-01', '2026-03-31'))->toBe(rpCell(rpRow($march, __('fees.reports.total'))['amount']))
+        ->and($ledger('2026-04-01', '2026-04-30'))->toBe(rpCell(rpRow($april, __('fees.reports.total'))['amount']))
+        // Outside the range: nothing.
+        ->and(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-05-01', 'to' => '2026-05-31']))->toBe([]);
+
+    // The discount given in March keeps the payment that earned it, marked voided (pilot browser test, Major 5); the
+    // late filter in March shows nothing, and no total.
+    expect(array_map(rpCell(...), array_intersect_key(rpRow($march, 'Pema Dorji'), array_flip(['receipt', 'received_on', 'entered_on', 'entered_by', 'flag']))))->toBe([
+        'receipt' => __('fees.reports.plan_discounts_given.receipt_voided', ['receipt' => $cheque->receipt_no]),
+        'received_on' => '20 Mar 2026', 'entered_on' => '20 Mar 2026', 'entered_by' => $cheque->recordedBy->display_name, 'flag' => '',
+    ])
+        ->and(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, FeeReports::resolve(FeeReports::PLAN_DISCOUNTS_GIVEN, ['from' => '2026-03-01', 'to' => '2026-03-31', 'flagged' => 'late'])))->toBe([]);
+});
+
+it('counts a late-entered discount taken back since as late no more, and names each giving\'s own payment when one charge is given and taken back twice (browser fix review m3, m4)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'karma' => $karma] = rpPlanSchool();
+    $range = ['from' => '2026-03-01', 'to' => '2026-04-30'];
+    $karmaRows = function (array $rows): array {
+        $karma = [];
+        foreach ($rows as $row) {
+            if (is_array($row) && ($row['name'] ?? null) === 'Karma Dorji') {
+                $karma[] = [rpCell($row['amount'] ?? null), $row['receipt'] ?? null, $row['flag'] ?? null];
+            }
+        }
+
+        return $karma;
+    };
+
+    // Entered on 5 April with a received-on day of 30 March: given, flagged late.
+    $first = rpPayEntered($karma, 142_500, '2026-03-30', '2026-04-05 10:00:00');
+    $principal = FeeConcessions::userWith($school, Role::Principal);
+    ActsInSchool::signedIn($school, $accountant);
+    expect(rpCell(rpRow(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, $range), __('fees.reports.plan_discounts_given.late_total'))['amount']))->toBe('Nu. 7,500.00');
+
+    // Voided on 20 April: taken back. The discount no longer stands, so it is not late, and the late total is nothing.
+    Carbon::setTestNow('2026-04-20 10:00:00');
+    FeeConcessions::decideAs($school, $principal, $accountant, fn () => app(VoidPayment::class)->handle($first, 'Bounced'));
+    $voided = fn (FeePayment $payment): string => (string) __('fees.reports.plan_discounts_given.receipt_voided', ['receipt' => $payment->receipt_no]);
+    $rows = rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, $range);
+    expect($karmaRows($rows))->toBe([['Nu. 7,500.00', $voided($first), ''], ['-Nu. 7,500.00', null, __('fees.reports.plan_discounts_given.taken_back')]])
+        ->and(rpCell(rpRow($rows, __('fees.reports.plan_discounts_given.late_total'))['amount']))->toBe('Nu. 0.00')
+        ->and(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, FeeReports::resolve(FeeReports::PLAN_DISCOUNTS_GIVEN, [...$range, 'flagged' => 'late'])))->toBe([]);
+
+    // Paid again on 22 April, received-on 31 March: given again; voided on 25 April: taken back again. Each given row
+    // names its own payment.
+    $second = rpPayEntered($karma, 142_500, '2026-03-31', '2026-04-22 10:00:00');
+    Carbon::setTestNow('2026-04-25 10:00:00');
+    FeeConcessions::decideAs($school, $principal, $accountant, fn () => app(VoidPayment::class)->handle($second, 'Bounced'));
+    $given = array_values(array_filter($karmaRows(rpRows(FeeReports::PLAN_DISCOUNTS_GIVEN, $range)), fn (array $row): bool => $row[0] === 'Nu. 7,500.00'));
+    expect(array_column($given, 1))->toBe([$voided($first), $voided($second)])
+        ->and(array_column($given, 2))->toBe(['', '']);
+});
+
+it('lists the security deposits received on the day sheet in a block of their own, apart from the fee collections total (the accountant\'s answer 14)', function (): void {
+    ['pema' => $pema, 'dawa' => $dawa] = rpSchool();
+    $deposit = fn (string $studentId, PaymentMethod $method, string $account, ?string $ref): FeeDeposit => app(RecordDeposit::class)->handle(
+        new RecordDepositInput((string) Str::uuid7(), $studentId, Money::ngultrum(12_500), rpDay('2026-11-12'), $method, FeePayments::account($account), $ref));
+    $kept = $deposit($pema->student_id, PaymentMethod::BankTransfer, '1100', 'BT-9001');
+    $voided = $deposit($dawa->student_id, PaymentMethod::Cash, '1010', null);
+    app(VoidDeposit::class)->handle($voided, 'Entered against the wrong student');
+    $bank = LedgerChart::account('1100');
+    $cash = LedgerChart::account('1010');
+
+    $rows = rpRows(FeeReports::DAILY_COLLECTION, ['day' => '2026-11-12']);
+    $names = array_column($rows, 'name');
+    $heading = array_search(__('fees.reports.daily_collection.deposits'), $names, true);
+    $byMethod = fn (string $method): string => (string) __('fees.reports.daily_collection.deposits_by_method', ['method' => __('fees.payment.method.'.$method)]);
+
+    // The fee collections are as they were: the deposits are in no method's figure and not in their total.
+    expect(rpCell(rpRow($rows, __('fees.reports.total'))['amount']))->toBe('Nu. 137,000.00')
+        ->and(rpCell(rpRow($rows, __('fees.payment.method.cash'))['amount']))->toBe('Nu. 5,000.00')
+        // Then, last, their own block: the heading, each DEP receipt in the order recorded, and their total.
+        // Cash and bank are not mixed (accountant round 2 review, M6): a line for each way of paying, then the total.
+        ->and($heading)->toBe(count($rows) - 6)
+        ->and(array_slice($names, (int) $heading + 1))->toBe([$kept->receipt_no, $voided->receipt_no, $byMethod('bank_transfer'), $byMethod('cash'), __('fees.reports.daily_collection.deposits_total')])
+        ->and([rpCell(rpRow($rows, $byMethod('bank_transfer'))['amount']), rpCell(rpRow($rows, $byMethod('bank_transfer'))['voided'])])->toBe(['Nu. 12,500.00', 'Nu. 0.00'])
+        ->and([rpCell(rpRow($rows, $byMethod('cash'))['amount']), rpCell(rpRow($rows, $byMethod('cash'))['voided'])])->toBe(['Nu. 12,500.00', 'Nu. 12,500.00'])
+        ->and(array_map(rpCell(...), array_intersect_key(rpRow($rows, $kept->receipt_no), array_flip(['student', 'method', 'account', 'amount', 'voided']))))
+        ->toBe(['student' => 'Pema Dorji', 'method' => __('fees.payment.method.bank_transfer'), 'account' => $bank->code.' '.$bank->name, 'amount' => 'Nu. 12,500.00', 'voided' => ''])
+        ->and(array_map(rpCell(...), array_intersect_key(rpRow($rows, $voided->receipt_no), array_flip(['student', 'method', 'account', 'amount', 'voided']))))
+        ->toBe(['student' => 'Dawa Dorji', 'method' => __('fees.payment.method.cash'), 'account' => $cash->code.' '.$cash->name, 'amount' => 'Nu. 12,500.00', 'voided' => 'Nu. 12,500.00'])
+        ->and(rpCell(rpRow($rows, __('fees.reports.daily_collection.deposits_total'))['amount']))->toBe('Nu. 25,000.00')
+        ->and(rpCell(rpRow($rows, __('fees.reports.daily_collection.deposits_total'))['voided']))->toBe('Nu. 12,500.00');
+
+    // A day with no deposit has no such block; an opening deposit, brought from the old books, is no money received.
+    expect(array_column(rpRows(FeeReports::DAILY_COLLECTION, ['day' => '2026-11-13']), 'name'))->not->toContain(__('fees.reports.daily_collection.deposits'));
 });

@@ -10,10 +10,14 @@
     <div class="flex flex-col gap-4">
         <x-ui::flash />
 
+        @if ($postingNotice !== null)
+            <p class="ui-note ui-note-warn m-0" role="status">{{ $postingNotice }}</p>
+        @endif
         @if ($status === \App\Modules\Payables\BillStatus::Draft)
             <p class="ui-note m-0" role="status">{{ __('payables.bill.state.draft') }}</p>
         @elseif ($status === \App\Modules\Payables\BillStatus::Submitted)
-            <p class="ui-note ui-note-warn m-0" role="status">{{ __('payables.bill.state.submitted') }}</p>
+            {{-- Above the principal's limit it waits for a director (pilot plan B1.3). --}}
+            <p class="ui-note ui-note-warn m-0" role="status">{{ __($bill->approval_tier->waitingKey()) }}</p>
         @elseif ($status === \App\Modules\Payables\BillStatus::Approved)
             <p class="ui-note ui-note-good m-0" role="status">
                 @if ($journal !== null && $journalUrl !== null)
@@ -21,10 +25,13 @@
                 @else
                     {{ __('payables.bill.state.approved', ['journal' => $journal['journal_no'] ?? '']) }}
                 @endif
+                @if ($postedOnToday !== null)
+                    {{ $postedOnToday }}
+                @endif
             </p>
         @elseif ($status === \App\Modules\Payables\BillStatus::Rejected)
             <div class="ui-note ui-note-bad m-0" role="status">
-                <p class="m-0">{{ __('payables.bill.state.rejected') }}</p>
+                <p class="m-0">{{ __($bill->approval_tier->rejectedKey()) }}</p>
                 <p class="m-0">{{ __('payables.bill.state.rejected_reason', ['reason' => $bill->decision_reason ?? '']) }}</p>
             </div>
         @else
@@ -39,7 +46,8 @@
         @if ($awaitsConfirmation)
             <div class="ui-note ui-note-warn m-0" role="status">
                 <p class="m-0 font-semibold">{{ __('payables.opening.waiting_confirmation') }}</p>
-                <p class="m-0">{{ __('payables.opening.waiting_confirmation_hint') }}</p>
+                {{-- Above the principal's limit, a director confirms it (final review A, m7). --}}
+                <p class="m-0">{{ __($bill->approval_tier === \App\Modules\Payables\BillApprovalTier::High ? 'payables.opening.waiting_confirmation_high_hint' : 'payables.opening.waiting_confirmation_hint') }}</p>
             </div>
         @endif
 

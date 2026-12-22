@@ -36,7 +36,20 @@ final readonly class ReverseAdjustment
 
     public function handle(FeeChargeAdjustment $adjustment, CarbonImmutable $on, string $reason, string $userId): FeeChargeAdjustment
     {
-        return $this->all([$adjustment], $on, $reason, $userId)[0];
+        Transactions::requireTransaction('ReverseAdjustment::handle()');
+        AccessContext::requireAny(FeesPermission::CHARGE_ADJUST, FeesPermission::CANCELLATION_APPROVE);
+
+        return $this->reverseWithin($adjustment, $on, $reason, $userId);
+    }
+
+    /**
+     * $adjustment reversed (its reversing row and the mirror of its journal, on $on) with no permission check of its
+     * own (pilot plan F2.3, N11, R30): SettlePlanDiscount's taking back of a plan discount, which a void by a holder of
+     * fees.payment.void alone may need. Inside the caller's transaction and locks, as all().
+     */
+    public function reverseWithin(FeeChargeAdjustment $adjustment, CarbonImmutable $on, string $reason, string $userId): FeeChargeAdjustment
+    {
+        return $this->reverseEach([$adjustment], $on, $reason, $userId)[0];
     }
 
     /**
@@ -47,6 +60,17 @@ final readonly class ReverseAdjustment
     {
         Transactions::requireTransaction('ReverseAdjustment::handle()');
         AccessContext::requireAny(FeesPermission::CHARGE_ADJUST, FeesPermission::CANCELLATION_APPROVE);
+
+        return $this->reverseEach($adjustments, $on, $reason, $userId);
+    }
+
+    /**
+     * @param  list<FeeChargeAdjustment>  $adjustments
+     * @return list<FeeChargeAdjustment>
+     */
+    private function reverseEach(array $adjustments, CarbonImmutable $on, string $reason, string $userId): array
+    {
+        Transactions::requireTransaction('ReverseAdjustment::reverseWithin()');
         $journals = $this->journals->journals(AdjustmentJournal::SOURCE_TYPE, array_map(fn (FeeChargeAdjustment $adjustment): string => $adjustment->id, $adjustments), AdjustmentJournal::EVENT);
 
         $reversals = [];

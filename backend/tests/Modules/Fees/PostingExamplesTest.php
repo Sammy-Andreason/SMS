@@ -48,6 +48,8 @@ it('shows every recipe\'s journal at the school\'s own accounts', function (): v
             ['P1', 'A charge issued', '1 Mar 2027: Tuition, March 2027', 'fees.charge, issued', false, ['1200 Fees receivable | the student | Nu. 14,000.00 | ', '4010 Tuition fees |  |  | Nu. 14,000.00']],
             ['P2', 'Opening arrears', '1 Jan 2027: Opening balance: owed on 1 January 2027', 'fees.charge, issued', true, ['1200 Fees receivable | the student | Nu. 28,000.00 | ', '3900 Opening balance equity |  |  | Nu. 28,000.00']],
             ['P3', 'A concession', '1 Mar 2027: Concession: Tuition, March 2027', 'fees.adjustment, applied', false, ['4100 Fee concessions and scholarships |  | Nu. 1,400.00 | ', '1200 Fees receivable | the student |  | Nu. 1,400.00']],
+            // Pilot plan F2.2: a plan discount earned by paying the year's tuition in time (5% of Nu. 1,68,000).
+            ['P23', 'A discount earned by paying in time', '31 Mar 2027: Discount for paying in time: Tuition, March 2027 to February 2028', 'fees.adjustment, applied', false, ['4100 Fee concessions and scholarships |  | Nu. 8,400.00 | ', '1200 Fees receivable | the student |  | Nu. 8,400.00']],
             ['P4', 'A charge cancelled', '20 Mar 2027: Cancelled: Tuition, March 2027', 'fees.adjustment, applied', false, ['4010 Tuition fees |  | Nu. 14,000.00 | ', '1200 Fees receivable | the student |  | Nu. 14,000.00']],
             ['P4', 'An opening charge cancelled', '20 Mar 2027: Cancelled: Opening balance', 'fees.adjustment, applied', false, ['3900 Opening balance equity |  | Nu. 14,000.00 | ', '1200 Fees receivable | the student |  | Nu. 14,000.00']],
             ['P5', 'A charge written off', '20 Mar 2027: Written off: Tuition, March 2027', 'fees.adjustment, applied', false, ['5500 Bad debts written off |  | Nu. 14,000.00 | ', '1200 Fees receivable | the student |  | Nu. 14,000.00']],
@@ -56,6 +58,15 @@ it('shows every recipe\'s journal at the school\'s own accounts', function (): v
             ['P8', 'Advance applied', '1 Apr 2027: Advance applied: Tuition, April 2027', 'fees.allocation, applied', false, ['2100 Fees received in advance | the student | Nu. 6,000.00 | ', '1200 Fees receivable | the student |  | Nu. 6,000.00']],
             ['P9', 'An allocation released', '20 Mar 2027: Released: Tuition, March 2027', 'fees.allocation, released', false, ['1200 Fees receivable | the student | Nu. 14,000.00 | ', '2100 Fees received in advance | the student |  | Nu. 14,000.00']],
             ['P10', 'A refund paid', '26 Mar 2027: Refund RFD-2027-000001', 'fees.refund, paid', false, ['2100 Fees received in advance | the student | Nu. 6,000.00 | ', '1100 Bank of Bhutan |  |  | Nu. 6,000.00']],
+            // Pilot plan B2.2a: shown when the school has the fees.deposit mapping (ruling R88).
+            ['P24', 'A security deposit received', '12 Mar 2027: Security deposit DEP-2027-000001', 'fees.deposit, recorded', false, ['1100 Bank of Bhutan |  | Nu. 12,500.00 | ', '2400 Security deposits held | the student |  | Nu. 12,500.00']],
+            // Pilot plan B2.3: a deposit held at the switch-over, against opening balance equity.
+            ['P25', 'A security deposit held at the switch-over', '1 Jan 2027: Opening balance: security deposit OPN-2027-000002', 'fees.deposit, recorded', true, ['3900 Opening balance equity |  | Nu. 12,500.00 | ', '2400 Security deposits held | the student |  | Nu. 12,500.00']],
+            // Pilot plan B2.4b: a release's part kept for damages, and its part used for fees.
+            ['P21', 'A security deposit kept for damages', '1 Jun 2027: Security deposit kept for damages', 'fees.deposit_release, kept', false, ['2400 Security deposits held | the student | Nu. 2,500.00 | ', '4295 Deposits kept for damages |  |  | Nu. 2,500.00']],
+            ['P22', 'A security deposit used for fees', '1 Jun 2027: Security deposit used for fees, DEP-2027-000002', 'fees.payment, recorded', false, ['2400 Security deposits held | the student | Nu. 2,000.00 | ', '2100 Fees received in advance | the student |  | Nu. 2,000.00']],
+            // Pilot plan B2.5: its refund part paid back from the bank.
+            ['P20', 'A security deposit refunded', '5 Jun 2027: Security deposit refund RF-2027-000002', 'fees.deposit_release, paid', false, ['2400 Security deposits held | the student | Nu. 8,000.00 | ', '1100 Bank of Bhutan |  |  | Nu. 8,000.00']],
         ]);
     // Every example has its explanation (a missing key would show the key itself).
     foreach ($contents['examples'] as $example) {

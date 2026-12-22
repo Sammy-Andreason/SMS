@@ -72,7 +72,7 @@ it('reads each opening credit number in the year it was handed out in (review N4
     Transactions::run(fn (): int => app(Numbering::class)->next(RecordOpeningCredit::COUNTER, '2027'));
 
     expect(FeeDocumentChecks::numberProblems())->toBe([
-        'The opening credit numbers of 2027 read [], not 1 to 2.',
+        'The opening document numbers of 2027 read [], not 1 to 2.',
     ]);
 });
 
@@ -93,7 +93,7 @@ it('finds a receipt number, an opening credit number or a refund voucher number 
 
     expect(FeeDocumentChecks::numberProblems())->toBe([
         'The receipts of 2026 are not whole: {"issued":2,"listed":1,"missing":1,"duplicated":0,"unread":0}.',
-        'The opening credit numbers of 2026 read [], not 1 to 1.',
+        'The opening document numbers of 2026 read [], not 1 to 1.',
         'The refund voucher numbers of 2026 read [], not 1 to 1.',
     ]);
 });

@@ -20,11 +20,13 @@ use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\People\Models\Student;
 use App\Platform\Authorization\Role;
 use App\Platform\Money\Money;
+use App\Platform\Reporting\PdfRenderer;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Tests\Support\ActsInSchool;
+use Tests\Support\DepositReleases;
 use Tests\Support\FeeCancellations;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
@@ -264,4 +266,22 @@ it('dates a void the day voided, and warns, when the books give no reversal day 
         'The fee statement found no reversal journal for a void; it is dated the day voided, and the tie-out will differ.',
         ['source_type' => 'fees.payment', 'source_id' => $payment->id],
     );
+});
+
+it('prints "Security deposit held: Nu. 12,500" under the totals of the fee statement, outside the balance', function (): void {
+    ['student' => $studentId] = DepositReleases::school();
+    $student = Student::query()->findOrFail($studentId);
+    $contents = app(StatementPdf::class)->contents(StudentStatement::for($student, null, null));
+
+    // She owes Nu. 12,500 of March: the deposit is not in the balance, nor in the tie-out.
+    expect($contents['deposit'])->toBe(__('fees.statement.deposit', ['amount' => 'Nu. 12,500.00']))
+        ->and($contents['closing'])->toBe('Nu. 12,500.00')
+        ->and($contents['ledger'])->toBe('Nu. 12,500.00')
+        ->and($contents['difference'])->toBe('Nu. 0.00')
+        ->and(app(PdfRenderer::class)->html(StatementPdf::VIEW, $contents))->toContain('Security deposit held: Nu. 12,500.00');
+
+    // To a day before it was received, and for a student with none: no line.
+    expect(app(StatementPdf::class)->contents(StudentStatement::for($student, null, CarbonImmutable::parse('2026-03-11')))['deposit'])->toBeNull();
+    ['pema' => $other] = FeePayments::school();
+    expect(app(StatementPdf::class)->contents(StudentStatement::for(Student::query()->findOrFail($other->student_id), null, null))['deposit'])->toBeNull();
 });

@@ -15,12 +15,14 @@ use App\Modules\Fees\RefundMethod;
 use App\Modules\Fees\RefundStatus;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
+use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Platform\Approvals\ApprovalRefused;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
+use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -29,6 +31,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
+use Tests\Support\FeeCancellations;
 use Tests\Support\FeeConcessions;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
@@ -37,6 +40,7 @@ use Tests\Support\FeeRefunds;
 use Tests\Support\LedgerChart;
 use Tests\Support\LockOrder;
 use Tests\Support\Periods;
+use Tests\Support\Postings;
 
 /*
  * Refunds of advance (design 3.6, 4.4 P10, 6.3; D25, D28, D34): only money held in advance is paid back, always
@@ -174,6 +178,8 @@ it('refuses to mark a refund paid on a closed, future or early day, from an acco
         ->and(DB::table('document_counters')->where('counter_key', 'refund')->count())->toBe(0);
 
     // Cash carries no reference: one typed is dropped.
+    // The cash is in the box before it is paid out (the cash guard).
+    Postings::cashReceived(6_000, '2026-11-14');
     FeeRefunds::markPaid($refund, RefundMethod::Cash, reference: 'ignored');
     expect([$refund->refresh()->method, $refund->paid_from_account_id, $refund->reference])->toBe([RefundMethod::Cash, FeePayments::account('1010'), null]);
 });
@@ -348,6 +354,8 @@ it('an account a refund was paid from is in use', function (): void {
     expect(app(FeesAccountUsage::class)->usesAccount($cash))->toBeFalse();
 
     // Paid in cash from cash on hand (the payment came into the bank): ArchiveAccount must refuse cash on hand now.
+    // The cash is in the box before it is paid out (the cash guard).
+    Postings::cashReceived(6_000, '2026-11-14');
     FeeRefunds::markPaid(FeeRefunds::approve($school, FeeRefunds::request($line), $principal, $accountant), RefundMethod::Cash, reference: null);
     expect(app(FeesAccountUsage::class)->usesAccount($cash))->toBeTrue();
 });
@@ -379,4 +387,39 @@ it('the database names a refund of a voided payment apart from one beyond the li
 
     // As sms_app, round the Action (review M5): RequestRefund answers this name with `line|fees.refund.payment_voided`.
     expectViolation(fn () => FeeRefund::factory()->create(['student_id' => $pema->student_id, 'fee_payment_line_id' => $line->id, 'amount' => Money::chhetrum(1)]), 'fee_refunds_of_standing_payment');
+});
+
+it('a refund paid in cash may not take cash on hand below nothing, and the refusal says what it holds (full test walk 2, Major 1)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'line' => $line] = FeeRefunds::school();
+    $refund = FeeRefunds::approve($school, FeeRefunds::request($line), $principal, $accountant);
+    $refusal = function () use ($refund): ?array {
+        try {
+            FeeRefunds::markPaid($refund, RefundMethod::Cash, reference: null);
+        } catch (FieldError $e) {
+            return [$e->field.'|'.$e->messageKey, $e->replace, str_contains((string) __($e->messageKey, $e->replace), 'Nu. ')];
+        }
+
+        return null;
+    };
+
+    // The fees were paid into the bank: the cash box is empty, then Nu. 1 short of the Nu. 6,000.
+    expect($refusal())->toBe(['paid_from_account_id|fees.refund.cash_overdrawn', ['available' => 'Nu. 0.00'], true]);
+    Postings::post(Postings::request([Postings::line('1010', Side::Debit, 5_999_00), Postings::line('4290', Side::Credit, 5_999_00)], '2026-11-14'));
+    expect($refusal())->toBe(['paid_from_account_id|fees.refund.cash_overdrawn', ['available' => 'Nu. 5,999.00'], true])
+        ->and($refund->refresh()->status)->toBe(RefundStatus::Approved)
+        ->and(DB::table('document_counters')->where('counter_key', 'refund')->count())->toBe(0);
+
+    Postings::post(Postings::request([Postings::line('1010', Side::Debit, 1_00), Postings::line('4290', Side::Credit, 1_00)], '2026-11-15'));
+    // The cash balance lock is taken, after the refund's rows and before the month (review M5).
+    $refused = [];
+    $locks = LockOrder::record(function () use ($refusal, &$refused): void {
+        $refused = $refusal();
+    }, balances: true);
+    $balance = array_search('cash balance', $locks, true);
+    expect($refused)->toBeNull()
+        ->and($balance)->toBeInt()
+        ->and(array_slice($locks, 0, 2))->toBe(['students key share', 'fee_enrolments update'])
+        ->and(array_slice($locks, (int) $balance - 1, 3))->toBe(['fee_payments update', 'cash balance', 'fiscal_periods share'])
+        ->and($refund->refresh()->status)->toBe(RefundStatus::Paid)
+        ->and(FeeCancellations::net(FeePayments::account('1010')))->toBe('Nu. 0.00');
 });

@@ -43,10 +43,15 @@ final readonly class RenderReceipt
     /**
      * The payment's stored receipt, rendered and stored now when it has none. $payment is told its file, so a second
      * call on the same model renders nothing. A voided payment with none stays without one (null): an unmarked
-     * receipt rendered after its void would be no original (N4); its copy is the VOID one, on demand.
+     * receipt rendered after its void would be no original (N4); its copy is the VOID one, on demand. A payment that is
+     * no money received (an opening credit, a payment from the security deposit: FeePayment::hasReceipt()) has no
+     * receipt, so none is rendered or stored (null).
      */
     public function store(FeePayment $payment): ?StoredFile
     {
+        if (! $payment->hasReceipt()) {
+            return null;
+        }
         if ($payment->receipt_file_id !== null) {
             return StoredFile::query()->findOrFail($payment->receipt_file_id);
         }

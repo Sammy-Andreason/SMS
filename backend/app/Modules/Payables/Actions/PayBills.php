@@ -129,11 +129,22 @@ final readonly class PayBills
             throw new FieldError('paid_from_account_id', 'payables.payment.line_bank_fixed');
         }
 
+        // Step 5: cash on hand (or a float) the payment leaves waits on its balance lock; a bank takes none.
+        $fromCash = $this->accounts->lockCash($in->paidFromAccountId);
+
         $this->checkBills($bills, $in);
         $this->checkFacts($bills, $in);
         // The paid date, or today's when its month is closed and the accountant asked (design 5.4), its month locked
         // open (step 6) before the voucher number (step 7).
         [$entryDate, $year] = $this->periods->lockOpenOrToday($in->paidOn, $in->postToday, 'paid_on', self::PERIOD_CLOSED, self::PERIOD_MISSING);
+        // The cash guard (full test walk 2, Major 1): what leaves the cash box, the amount less the tax deducted, may
+        // not take any day from the entry date on below nothing.
+        if ($fromCash) {
+            $available = $this->accounts->canLeave($in->paidFromAccountId, $entryDate);
+            if ($in->amount()->compare($available) > 0) {
+                throw new FieldError('paid_from_account_id', 'payables.payment.cash_overdrawn', ['available' => $available->format()]);
+            }
+        }
         $voucherNo = $this->numbering->formatted(self::COUNTER, self::FORMAT, $year)->number;
         // Asked under the voucher counter's lock, so payments of the same financial year wait for each other (review minor 1).
         self::checkReferenceFree($in);

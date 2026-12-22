@@ -17,6 +17,7 @@ use App\Modules\Fees\FeeAppliesTo;
 use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\PeriodKind;
+use App\Modules\Fees\Support\DiscountRate;
 use App\Modules\People\EnrolmentStatus;
 use App\Platform\Money\Money;
 use App\Platform\Money\RoundingMode;
@@ -44,6 +45,16 @@ use Carbon\CarbonImmutable;
  *   is one charge, priced at its price × months × (1 − the plan's rate), rounded once (InstalmentAmount, ruling M2);
  *   nothing after rounding, no charge. So an instalment a price change falls inside is two charges of it, and a
  *   half-yearly or annual payer pays what a monthly payer pays for the same months.
+ * - A discount to earn (pilot plan F2.1, R29): where the plan's rate is above nothing and its term has pay-by days,
+ *   the run is charged at the full price (no rate) and carries the discount as an offer (InstalmentAmount::discount,
+ *   the rate, the days), unless nothing would be left to pay net of it (ExpectedCharge::offerStands, R43). A run
+ *   also ends where the pay-by days in force change, so each charge has one offer.
+ *   Where the school has a fixed last day (EnrolmentFacts::$offerLastDay), it governs every plan discount, whether
+ *   the plan's term has days or none (review I3): nothing comes off when the charge is made, and the offer ends on
+ *   that day. What decides the offer is whether the student is billed from on or before the day, not the day the
+ *   charge happens to be made (review I2): a charge made after it still carries the offer, its last day already past
+ *   (so only money received by the day earns it), and a student billed from a later month (a late joiner) pays the
+ *   full price with no offer. The days in force then end no run.
  * - Once heads, with the first instalment: the instalment, of the plan in force in the first billable month, that
  *   covers it, once it is due to be charged. `once_per_year` once per enrolment, `once_on_admission` once per student and on
  *   the first enrolment only (D10); both only for a student who joined on or after the fees start month (design
@@ -96,6 +107,9 @@ final class ExpectedCharges
         $planOf = self::plansByMonth($plans, $billable);
         $existingOf = self::byHead($existing);
         $anchor = self::anchor($calendar, $period->first, $planOf[$period->first->toDateString()]);
+        // The school's fixed last day, and whether this student may earn by it: billed from on or before it.
+        $lastDay = $enrolment->offerLastDay;
+        $billedByLastDay = $lastDay !== null && ! $period->first->greaterThan($lastDay);
 
         $charges = [];
         foreach ($calendar as $instalment) {
@@ -110,7 +124,7 @@ final class ExpectedCharges
 
             foreach ($heads as $head) {
                 if ($head->basis === FeeBasis::Plan) {
-                    $charges = [...$charges, ...self::planCharges($head, $months, $enrolment->classId, $assigned, $existingOf[$head->id] ?? [], $prices, $instalment, $dates, $rounding)];
+                    $charges = [...$charges, ...self::planCharges($head, $months, $enrolment->classId, $assigned, $existingOf[$head->id] ?? [], $prices, $instalment, $dates, $rounding, $lastDay, $billedByLastDay)];
                 }
             }
 
@@ -128,8 +142,9 @@ final class ExpectedCharges
     {
         $to = match ($enrolment->status) {
             EnrolmentStatus::Void => null,
-            EnrolmentStatus::Left => min($fees->billingTo, $enrolment->leftOn ?? $fees->billingTo),
-            EnrolmentStatus::Active, EnrolmentStatus::Completed => $fees->billingTo,
+            // An active enrolment has a leaving day only when one is recorded in advance: billed as a leaver from then.
+            EnrolmentStatus::Left, EnrolmentStatus::Active => min($fees->billingTo, $enrolment->leftOn ?? $fees->billingTo),
+            EnrolmentStatus::Completed => $fees->billingTo,
         };
         if ($to === null || $fees->kind === PeriodKind::NotBilled) {
             return [];
@@ -202,29 +217,57 @@ final class ExpectedCharges
      * @param  list<ExistingCharge>  $existing  this head's
      * @return list<ExpectedCharge>
      */
-    private static function planCharges(HeadFacts $head, array $months, string $classId, array $assigned, array $existing, PriceBook $prices, InstalmentFacts $instalment, ChargeDates $dates, RoundingMode $rounding): array
+    private static function planCharges(HeadFacts $head, array $months, string $classId, array $assigned, array $existing, PriceBook $prices, InstalmentFacts $instalment, ChargeDates $dates, RoundingMode $rounding, ?CarbonImmutable $offerLastDay, bool $billedByLastDay): array
     {
         $chargeable = [];
         $priced = [];
         // A run ends where the price or the plan's rate in force changes (phase C review I2, ruled: split), so each
-        // charge is priced alike in all its months, as a monthly payer pays them.
+        // charge is priced alike in all its months, as a monthly payer pays them; and where the pay-by days in force
+        // change (pilot plan F2.1), so each charge carries one offer ('-' is none, never read as 0 days). With a fixed
+        // last day the days are not read, so they end no run.
         $alike = [];
         foreach ($months as $month) {
             $price = $prices->unitPrice($head->id, $classId, $month);
             if ($price !== null && self::applies($head, $month, $assigned) && ! self::charged($month, $existing)) {
                 $chargeable[] = $month;
                 $priced[$month->toDateString()] = $price;
-                $alike[$month->toDateString()] = InstalmentAmount::alike($price->amount, $prices->discountRate($instalment->plan, $month));
+                $alike[$month->toDateString()] = InstalmentAmount::alike($price->amount, $prices->discountRate($instalment->plan, $month)).'|'.($offerLastDay !== null ? '-' : ($prices->payByDays($instalment->plan, $month) ?? '-'));
             }
         }
 
         $charges = [];
         foreach (MonthRange::runs($chargeable, $alike) as $run) {
             $price = $priced[$run->first->toDateString()];
-            $amount = InstalmentAmount::of($price->amount, $run->months, $prices->discountRate($instalment->plan, $run->first), $rounding);
-            if ($amount->isPositive()) {
-                $charges[] = self::charge($head, $run, $run->months, $instalment, $price, $amount, $dates);
+            $rate = $prices->discountRate($instalment->plan, $run->first);
+            $payBy = $prices->payByDays($instalment->plan, $run->first);
+            $amount = InstalmentAmount::of($price->amount, $run->months, $rate, $rounding);
+            // Nothing after rounding, no charge, the discount to earn or not (F2.1 review F2).
+            if (! $amount->isPositive()) {
+                continue;
             }
+            $full = InstalmentAmount::of($price->amount, $run->months, '0', $rounding);
+            // No discount; or, at a school with no fixed last day, one with no days: taken now, as the plan's rate.
+            if (DiscountRate::isNone($rate) || ($offerLastDay === null && $payBy === null)) {
+                $charges[] = self::charge($head, $run, $run->months, $instalment, $price, $amount, $dates);
+
+                continue;
+            }
+            // The school's fixed last day stands in place of the days, and of a discount taken at once: a student billed
+            // from after it pays the full price with no offer; any other has until that day, which is before the issue
+            // day (days below nothing) on a charge made after it.
+            if ($offerLastDay !== null) {
+                if (! $billedByLastDay) {
+                    $charges[] = self::charge($head, $run, $run->months, $instalment, $price, $full, $dates);
+
+                    continue;
+                }
+                $payBy = (int) $dates->issuedOn->diffInDays($offerLastDay);
+            }
+            // Issued in full, the discount to earn by paying within $payBy days (R29). A discount that rounds to
+            // nothing is no offer (ExpectedCharge::offerStands), so the charge is the full price, as without days.
+            $charges[] = new ExpectedCharge($head->id, $head->basis, $run->first, $run->coversTo(), $run->months, $instalment->id, $price->lineId, $price->amount,
+                $full, $dates->issuedOn, $dates->dueOn, [],
+                InstalmentAmount::discount($price->amount, $run->months, $rate, $rounding), $rate, $payBy);
         }
 
         return $charges;

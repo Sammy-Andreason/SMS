@@ -108,7 +108,7 @@ function dbkWithoutStatistics(): void
 
 /**
  * What $school's reports show: the month-end pack of its latest closed month (every report in it, read as its
- * accountant) and the payables reports, as one string; its suppliers' names; its Bank of Bhutan balance; its debits
+ * accountant) and the payables reports, as one string; its suppliers' names; its first bank's balance; its debits
  * in all; and how many journal lines of another school it reads when it asks for them by school.
  *
  * @return array{text: string, suppliers: list<string>, bank: string, debits: mixed, foreign: mixed}
@@ -128,7 +128,7 @@ function dbkReports(School $school): array
         }
         $text[] = dbkReportText(OwedBySupplier::KEY, []);
         $text[] = dbkReportText(ExpensesBySupplier::KEY, ['from' => '2026-03-01', 'to' => '2026-11-18']);
-        $bank = LedgerAccount::query()->where('name', 'Bank of Bhutan')->sole();
+        $bank = LedgerAccount::query()->where('code', '1100')->sole();
 
         return [
             'text' => implode(' | ', $text),

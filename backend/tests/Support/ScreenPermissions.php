@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Modules\Fees\Livewire\Refunds\DepositReleases;
+use App\Modules\Payables\Livewire\Approvals\Bills as BillApprovals;
+use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
+use App\Platform\Authorization\RoleRules;
 use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\CurrentSchool;
@@ -37,15 +41,33 @@ final class ScreenPermissions
 
     /**
      * The setup permissions whose screens, lists included, open to their holders only (Fees setup, design 7.1; the
-     * Fees approvals screens, plan N5, C10a and C10b, whose decisions are their route's permission; the refunds list,
-     * C10b, the accountant's alone, whose Mark paid and Void are its route's permission; the concessions list, whose End is
+     * Fees approvals screens, plan N5, C10a, C10b and pilot plan B2.4b, whose decisions are their route's permission; the refunds list,
+     * C10b, the accountant's alone, whose Mark paid and Void are its route's permission; the deposit releases list, pilot
+     * plan B2.6, the accountant's (and the principal's on their own route), whose Mark paid and Void are fees.deposit.record;
+     * the concessions list, whose End is
      * the proposer's own permission; the manual journal approvals, L3, the principal's; the bills, E2a, the accountant's, and their approvals the
      * principal's; the budget approvals, G3, the principal's; the website screens, which only their editors open, website
      * plan N22; the leave types, Stage 2 part 2 L1, whose Archive and Restore are the route's leave.types.manage): a
      * row action there may need the route's own permission (ScreenPermissionsTest). Pinned: a permission joins this
      * list only for a screen no viewer should open.
      */
-    public const array SETUP_SCREEN_PERMISSIONS = ['fees.setup.manage', 'fees.concession.approve', 'fees.cancellation.approve', 'fees.refund.approve', 'fees.refund.request', 'fees.concession.manage', 'fees.charge.adjust', 'ledger.control.override', 'payables.supplier.manage', 'payables.bill.manage', 'payables.bill.approve', 'ledger.budget.approve', 'school.roles.manage', 'website.manage', 'leave.types.manage'];
+    public const array SETUP_SCREEN_PERMISSIONS = ['fees.setup.manage', 'fees.concession.approve', 'fees.cancellation.approve', 'fees.refund.approve', 'fees.deposit.approve', 'fees.deposit.record', 'fees.refund.request', 'fees.concession.manage', 'fees.charge.adjust', 'ledger.control.override', 'payables.supplier.manage', 'payables.bill.manage', 'payables.bill.approve', 'ledger.budget.approve', 'school.roles.manage', 'website.manage', 'leave.types.manage'];
+
+    /**
+     * The screens on routes of more than one permission, each with exactly those permissions, its own first (pilot plan
+     * B1.3, B2.6): the bill approvals page lists and decides the standard tier on `payables.approvals` and, told its tier by
+     * the route's default, the bills above the principal's limit on `payables.approvals.high`. Its own permission is the
+     * one a mount with no route default reads (the walks mount it so); every route is probed with its own permission.
+     * Pinned: any other screen on routes of different permissions is refused, as before.
+     *
+     * @var array<class-string<Component>, list<string>>
+     */
+    public const array MULTI_ROUTE_SCREENS = [
+        BillApprovals::class => ['payables.bill.approve', 'payables.bill.approve_high'],
+        // The deposit releases (pilot plan B2.6, ruling R132): the accountant's list on fees.refunds.deposits, and the
+        // same list on fees.approvals.deposits.all for the principal, who voids a release decided or paid on an earlier day.
+        DepositReleases::class => ['fees.deposit.record', 'fees.deposit.approve'],
+    ];
 
     /**
      * The probeable web school routes that render $component.
@@ -118,9 +140,20 @@ final class ScreenPermissions
             self::routesOf($component),
         )));
 
-        return count($permissions) === 1 && $permissions[0] !== ''
-            ? $permissions[0]
-            : throw new LogicException("[{$component}] has no route, or routes with different permissions.");
+        if (count($permissions) === 1 && $permissions[0] !== '') {
+            return $permissions[0];
+        }
+        $pinned = self::MULTI_ROUTE_SCREENS[$component] ?? null;
+        if ($pinned !== null) {
+            $sorted = $pinned;
+            sort($sorted);
+            sort($permissions);
+            if ($sorted === $permissions) {
+                return $pinned[0];
+            }
+        }
+
+        throw new LogicException("[{$component}] has no route, or routes with different permissions.");
     }
 
     /**
@@ -202,6 +235,12 @@ final class ScreenPermissions
      */
     public static function roleWith(string $permission): Role
     {
+        return self::roleWithOrNull($permission) ?? throw new LogicException("No role holds [{$permission}].");
+    }
+
+    /** roleWith(), or null when no built-in role is granted $permission. */
+    public static function roleWithOrNull(string $permission): ?Role
+    {
         $registry = app(PermissionRegistry::class);
 
         foreach ([Role::SchoolAdmin, ...Role::staff(), Role::Parent, Role::Student] as $role) {
@@ -210,7 +249,32 @@ final class ScreenPermissions
             }
         }
 
-        throw new LogicException("No role holds [{$permission}].");
+        return null;
+    }
+
+    /**
+     * A user of $school who holds $permission, for a walk's positive control: of the built-in role that holds it
+     * (roleWith), else, for a permission no built-in role grants but a school may tick on a role of its own
+     * (RoleRules::offeredKeys; payables.bill.approve_high, pilot plan B1.3), a staff member whose custom role holds
+     * exactly it. A permission neither holds is refused, as roleWith() refuses it.
+     */
+    public static function holderOf(School $school, string $permission): User
+    {
+        $role = self::roleWithOrNull($permission);
+        if ($role !== null) {
+            return ActsInSchool::userWithRole($school, $role);
+        }
+        if (! in_array($permission, app(RoleRules::class)->offeredKeys(new SchoolRole), true)) {
+            throw new LogicException("No role holds [{$permission}].");
+        }
+
+        return ActsInSchool::userWithCustomRole($school, [$permission], 'Holder of '.$permission);
+    }
+
+    /** What holderOf() makes a user as, to make one per school: the built-in role's key, or the permission. */
+    public static function holderKey(string $permission): string
+    {
+        return self::roleWithOrNull($permission)->value ?? 'custom '.$permission;
     }
 
     /**

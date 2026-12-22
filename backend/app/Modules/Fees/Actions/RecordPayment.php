@@ -56,9 +56,12 @@ use Illuminate\Database\QueryException;
  * payment (design 5.3). Opened from a bank statement line ($fromLine), that line's bank row next (Banking's lock order
  * step 5, through the Platform's BankLines): a line matched or set aside already is refused (`form|ui.bank_line.done`),
  * and so is another account than its bank (`deposit_account_id|fees.payment.line_bank_fixed`); the payment is matched
- * to the line before the transaction ends (live re-test N9). Then the month locked open, then the receipt number,
- * before the journal's (Counter order).
- * The new payment's own row is locked by the allocations' line check (its own, seen by nobody else).
+ * to the line before the transaction ends (live re-test N9). For a number that is not a cheque's, the number's lock
+ * next (FeeEnrolmentLocks::bankReference(), step 6a: a deposit of another student with the same number waits here,
+ * B2.2a review F1). Then the month locked open, then the receipt number, before the journal's (Counter order).
+ * The new payment's own row is locked by the allocations' line check (its own, seen by nobody else). A plan discount
+ * the payment earns (SettlePlanDiscount, pilot plan F2.2) is given after its journal, on the entry date, and takes no
+ * lock of its own: its P23 posts in the month already held, numbered after the payment's journal.
  *
  * The duplicate index is the real check of a reference: one saved at the same moment by another clerk makes the
  * insert fail, answered after the rollback as DuplicateBankReference with that receipt. That answer needs the
@@ -89,6 +92,7 @@ final readonly class RecordPayment
         private Poster $poster,
         private AuditWriter $audit,
         private BankLines $bankLines,
+        private SettlePlanDiscount $discounts,
     ) {}
 
     /** $fromLine: the bank statement line the form was opened from, held and matched here (live re-test N9). */
@@ -135,12 +139,17 @@ final readonly class RecordPayment
         if ($lineBank !== null && $payment->depositAccountId !== $lineBank) {
             throw new FieldError('deposit_account_id', 'fees.payment.line_bank_fixed');
         }
+        // Step 6a (B2.2a review F1): the number's lock before any read of where it stands, so a deposit of another
+        // student with the same number, saved at the same moment, is seen once it commits.
+        if ($payment->bankRefKey !== null && $payment->method !== PaymentMethod::Cheque) {
+            FeeEnrolmentLocks::bankReference($this->current->require()->id, $payment->depositAccountId, $payment->bankRefKey);
+        }
         $this->checkFacts($payment);
 
         $allocations = [];
         $open = Outstanding::openCharges($studentIds);
         foreach ($payment->lines as $line) {
-            $allocations[$line->studentId] = Allocator::allocate($line->amount, $open[$line->studentId] ?? [], $line->manualSplit, $payment->field($line->studentId, 'allocation'));
+            $allocations[$line->studentId] = Allocator::allocate($line->amount, $open[$line->studentId] ?? [], $payment->receivedOn, $line->manualSplit, $payment->field($line->studentId, 'allocation'));
         }
 
         // The bank's date, or today's when its month is closed and the clerk asked (D19), its month locked open (step 7);
@@ -172,9 +181,18 @@ final readonly class RecordPayment
         ConstraintMode::check('fee_payment_lines_sum');
 
         $this->poster->post(PaymentRecorded::request($record->id, $payment->depositAccountId, $record->amount, $entryDate, (string) __('fees.payment.journal', ['receipt' => $receiptNo]), $allocations));
+        // A plan discount earned by this money (pilot plan F2.2: P23 on the entry date, under the locks held here), on the
+        // charges it placed money on and every charge of its students with an offer (F2.2 review I1).
+        $placed = [];
+        foreach ($allocations as $result) {
+            array_push($placed, ...array_column($result->allocations, 'chargeId'));
+        }
+        $this->discounts->handleForStudents(array_keys($allocations), $placed, $entryDate, $userId);
         $this->audit->record(self::AUDIT, $record, after: [
             'receipt_no' => $receiptNo, 'amount' => $record->amount->chhetrum, 'method' => $payment->method->value, 'received_on' => $payment->receivedOn->toDateString(), 'entry_date' => $entryDate->toDateString(),
             'students' => count($payment->lines), 'advance' => Money::sum(array_map(fn (AllocationResult $result): Money => $result->advance, $allocations))->chhetrum,
+            // The clerk's "the same transfer" (R22): the payment has no column for it (R91), so its audit keeps it.
+            'same_transfer' => $payment->sameTransfer,
         ]);
         $this->bankLines->match($fromLine, PaymentRecorded::SOURCE_TYPE, $record->id, $entryDate, $record->amount);
 
@@ -203,6 +221,10 @@ final readonly class RecordPayment
             $first = DuplicateReference::standing($payment->depositAccountId, $payment->bankRefKey);
             if ($first !== null) {
                 throw DuplicateBankReference::of($first);
+            }
+            $deposit = $payment->sameTransfer ? null : DuplicateReference::standingDeposits($payment->depositAccountId, $payment->bankRefKey)->first();
+            if ($deposit !== null) {
+                throw new FieldError('bank_ref', 'fees.payment.reference_on_deposit', DuplicateReference::depositDetails($deposit));
             }
         }
     }
@@ -250,7 +272,7 @@ final readonly class RecordPayment
                     'fees.start.not_started' => new FieldError($field, 'fees.payment.fees_not_started'),
                     // Voided while this waited for its share lock: no enrolment to take fees for now.
                     'fees.enrolment.void' => new FieldError($field, 'fees.payment.student_not_enrolled'),
-                ]);
+                ], $field);
             }
         }
     }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Platform\Audit;
 
+use Closure;
 use Illuminate\Contracts\Queue\Job;
 use Illuminate\Queue\Events\JobExceptionOccurred;
 use Illuminate\Queue\Events\JobFailed;
@@ -25,6 +26,9 @@ final class AuditContext
     /** @var array<int, true> running jobs, by object id */
     private static array $jobs = [];
 
+    /** How deep in asSystem() the code is running. */
+    private static int $system = 0;
+
     public static function listen(): void
     {
         Event::listen(JobProcessing::class, fn (JobProcessing $event) => self::started($event->job));
@@ -38,6 +42,31 @@ final class AuditContext
     public static function inJob(): bool
     {
         return self::$jobs !== [];
+    }
+
+    /**
+     * Runs $work as the system: what it audits has no actor and no role, whoever's request it happens to run in (a
+     * change that falls due by the calendar, such as a leaving day that has passed, is nobody's act). Nests.
+     *
+     * @template TReturn
+     *
+     * @param  Closure(): TReturn  $work
+     * @return TReturn
+     */
+    public static function asSystem(Closure $work): mixed
+    {
+        self::$system++;
+
+        try {
+            return $work();
+        } finally {
+            self::$system--;
+        }
+    }
+
+    public static function isSystem(): bool
+    {
+        return self::$system > 0;
     }
 
     private static function started(Job $job): void

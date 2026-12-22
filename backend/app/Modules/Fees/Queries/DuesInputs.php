@@ -15,8 +15,10 @@ use App\Modules\Fees\Calculation\Input\FeesStart;
 use App\Modules\Fees\Calculation\Input\HeadFacts;
 use App\Modules\Fees\Calculation\Input\InstalmentFacts;
 use App\Modules\Fees\Calculation\Input\PlanFrom;
+use App\Modules\Fees\Calculation\LeaverSettlement;
 use App\Modules\Fees\Calculation\PriceBook;
 use App\Modules\Fees\FeeBasis;
+use App\Modules\Fees\LeaverChargedThrough;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeConcession;
 use App\Modules\Fees\Models\FeeEnrolment;
@@ -70,7 +72,20 @@ final readonly class DuesInputs
         public FeesStart $start,
         public RoundingMode $rounding,
         public array $concessions,
+        public bool $onDefaults = false,
     ) {}
+
+    /**
+     * Whether these are the defaults of an enrolment with no fee enrolment yet whose default plan has no row in the
+     * year's calendar (pilot plan R41): EnsureFeeEnrolment refuses to make it, so generation is asked to try, and its
+     * refusal is counted, rather than charges() finding nothing to make and nothing said.
+     */
+    public function defaultPlanNotInCalendar(): bool
+    {
+        $plan = $this->plans[0]->plan ?? null;
+
+        return $this->onDefaults && ! array_any($this->calendar, fn (InstalmentFacts $row): bool => $row->plan === $plan);
+    }
 
     /**
      * The inputs of each of $enrolments (their academic years loaded), by enrolment id: from its fee enrolment, or,
@@ -93,13 +108,16 @@ final readonly class DuesInputs
     /**
      * The inputs of $enrolment's fee enrolment $fees, read under GenerateDues' locks: the year's calendar rows FOR
      * SHARE until the transaction ends (so none moves before its charge points at it), and the start month as
-     * committed now.
+     * committed now. $replaced: charges cancelled in full in this transaction whose months are to be charged again
+     * (MoveToYearlyPlan, review I1); they are left out of the charges that exist.
+     *
+     * @param  list<string>  $replaced
      */
-    public static function read(Enrolment $enrolment, FeeEnrolment $fees, DuesContext $context): self
+    public static function read(Enrolment $enrolment, FeeEnrolment $fees, DuesContext $context, array $replaced = []): self
     {
         $start = app(Settings::class)->fresh(FeesStartState::START_MONTH)->dateOrNull(FeesStartState::START_MONTH);
 
-        return self::build(new Collection([$enrolment]), [$enrolment->id => $fees], $context, DuesContext::calendarRows($enrolment->academic_year_id, lock: true), $start)[$enrolment->id]
+        return self::build(new Collection([$enrolment]), [$enrolment->id => $fees], $context, DuesContext::calendarRows($enrolment->academic_year_id, lock: true), $start, $replaced)[$enrolment->id]
             ?? throw new LogicException('A fee enrolment exists, so fees are started.');
     }
 
@@ -170,9 +188,10 @@ final readonly class DuesInputs
      * @param  Collection<int, Enrolment>  $enrolments
      * @param  array<string, FeeEnrolment>  $fees  by enrolment id
      * @param  list<InstalmentFacts>|null  $calendar  the one enrolment's calendar as read under the lock, or null for the context's
+     * @param  list<string>  $replaced  charges left out of those that exist (read())
      * @return array<string, self|null>
      */
-    private static function build(Collection $enrolments, array $fees, DuesContext $context, ?array $calendar, ?CarbonImmutable $start): array
+    private static function build(Collection $enrolments, array $fees, DuesContext $context, ?array $calendar, ?CarbonImmutable $start, array $replaced = []): array
     {
         if ($start === null) {
             $none = [];
@@ -188,7 +207,7 @@ final readonly class DuesInputs
         // Approved, and so ended ones too, for the months they were in force (D13), oldest start first.
         $concessions = FeeConcession::query()->whereIn('fee_enrolment_id', $feeIds)->where('decision', ApprovalDecision::Approved)
             ->orderBy('from_month')->orderBy('id')->get()->groupBy('fee_enrolment_id');
-        $existing = self::existing($enrolments);
+        $existing = self::existing($enrolments, $replaced);
         $first = self::firstEnrolments($enrolments, $context);
         $feesStart = new FeesStart($start, $context->lateIssueDueDays());
 
@@ -216,18 +235,21 @@ final readonly class DuesInputs
                 $heads = [];
             }
 
+            $yearCalendar = $calendar ?? $context->calendar($enrolment->academic_year_id);
             $inputs[$enrolment->id] = new self(
-                self::facts($enrolment, $first[$enrolment->id] ?? true),
+                self::facts($enrolment, $first[$enrolment->id] ?? true, $context->leaverRule(), $yearCalendar,
+                    $context->offerLastDay(CarbonImmutable::parse($enrolment->academicYear->starts_on->toDateString()))),
                 $facts,
                 $planRows,
                 $heads,
                 $context->heads(),
                 $context->prices($enrolment->academic_year_id),
-                $calendar ?? $context->calendar($enrolment->academic_year_id),
+                $yearCalendar,
                 $existing[$enrolment->id] ?? [],
                 $feesStart,
                 $context->rounding(),
                 $approved,
+                $fe === null,
             );
         }
 
@@ -238,15 +260,17 @@ final readonly class DuesInputs
      * The existing charges of each enrolment: its own, and its student's under a head charged on admission.
      *
      * @param  Collection<int, Enrolment>  $enrolments
+     * @param  list<string>  $replaced  charge ids left out
      * @return array<string, list<ExistingCharge>>
      */
-    private static function existing(Collection $enrolments): array
+    private static function existing(Collection $enrolments, array $replaced): array
     {
         $studentIds = array_values(array_unique($enrolments->map(fn (Enrolment $enrolment): string => $enrolment->student_id)->all()));
         $admissionHeads = FeeHead::query()->where('basis', FeeBasis::OnceOnAdmission)->select('id');
         $charges = FeeCharge::query()
             ->where(fn (Builder $query) => $query->whereIn('enrolment_id', $enrolments->modelKeys())
                 ->orWhere(fn (Builder $query) => $query->whereIn('student_id', $studentIds)->whereIn('fee_head_id', $admissionHeads)))
+            ->whereNotIn('id', $replaced)
             ->with('head:id,basis')
             ->get(['id', 'enrolment_id', 'student_id', 'fee_head_id', 'covers_from', 'covers_to']);
 
@@ -286,14 +310,23 @@ final readonly class DuesInputs
         return $first;
     }
 
-    private static function facts(Enrolment $enrolment, bool $isFirst): EnrolmentFacts
+    /**
+     * The enrolment's facts, its leaving day given as the day it is charged through (pilot plan F3.1, N12, R34): under
+     * the half-year rule generation keeps issuing a leaver's instalments, every plan head, through the half-year they
+     * left in, the half-years read from $calendar (the year's rows as this run reads them). $offerLastDay: the
+     * school's fixed last day to earn a discount in the enrolment's year, if it has one.
+     *
+     * @param  list<InstalmentFacts>  $calendar
+     */
+    private static function facts(Enrolment $enrolment, bool $isFirst, LeaverChargedThrough $rule, array $calendar, ?CarbonImmutable $offerLastDay): EnrolmentFacts
     {
         return new EnrolmentFacts(
             $enrolment->status,
             CarbonImmutable::parse($enrolment->joined_on->toDateString()),
-            $enrolment->left_on === null ? null : CarbonImmutable::parse($enrolment->left_on->toDateString()),
+            LeaverCharges::throughOf(LeaverCharges::leavingDay($enrolment), $rule, fn (): array => LeaverSettlement::halfYears($calendar)),
             $enrolment->class_id,
             $isFirst,
+            $offerLastDay,
         );
     }
 }

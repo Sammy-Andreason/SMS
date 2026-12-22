@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Actions\CreateFeeCalendar;
 use App\Modules\Fees\Actions\SwitchFeesOn;
 use App\Modules\Fees\Livewire\ConcessionTypes\Form as ConcessionTypeForm;
 use App\Modules\Fees\Livewire\FeeHeads\Form as FeeHeadForm;
@@ -10,9 +11,11 @@ use App\Modules\Fees\Livewire\StartFees;
 use App\Modules\Fees\Models\FeeConcessionType;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Ledger\Livewire\BooksSetup;
+use App\Modules\School\Models\SchoolClass;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Settings\Actions\SwitchModule;
+use App\Platform\Settings\Livewire\Modules;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Settings\Settings;
 use App\Platform\Ui\Navigation;
@@ -21,6 +24,10 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
+use Tests\Support\FeeCalendars;
+use Tests\Support\FeeConcessions;
+use Tests\Support\FeeDues;
+use Tests\Support\FeeEnrolments;
 use Tests\Support\LedgerChart;
 
 beforeEach(function (): void {
@@ -194,4 +201,71 @@ it('adds a concession type on its screen', function (): void {
     $created->assertRedirect(route('fees.concession-types', ['school' => $a]));
 
     expect(FeeConcessionType::query()->where('name', 'Merit')->exists())->toBeTrue();
+});
+
+it('sets the default plan on the start page once fees are started, refusing a plan that is none (pilot browser test, minor 21)', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    Livewire::test(StartFees::class)->assertDontSee(__('fees.start.default_plan'));
+    Livewire::test(StartFees::class)->set('startMonth', '2026-12-01')->call('save')->assertHasNoErrors();
+
+    $page = Livewire::test(StartFees::class)->assertSee(__('fees.start.default_plan'))->assertSet('defaultPlan', 'monthly');
+    $page->set('defaultPlan', 'weekly')->call('saveDefaultPlan')->assertHasErrors('defaultPlan');
+    expect(app(Settings::class)->fresh('fees.default_plan')->string('fees.default_plan'))->toBe('monthly');
+
+    $page->set('defaultPlan', 'quarterly')->call('saveDefaultPlan')->assertHasNoErrors();
+    $page->assertSee(__('fees.start.default_plan_saved'));
+    expect(app(Settings::class)->fresh('fees.default_plan')->string('fees.default_plan'))->toBe('quarterly');
+});
+
+it('lists what is still to do once fees are switched on, and never says all is set up before it is (full test walk 2, Major 7)', function (): void {
+    $setup = FeeCalendars::year();
+    $todo = fn (string $step): string => (string) __("fees.start.todo.{$step}");
+
+    // Switched on, with no calendar, no prices and no student set up: the page says so, each step with its page.
+    $page = Livewire::test(StartFees::class);
+    $page->assertSee(__('fees.start.started_title'))->assertSee(__('fees.start.todo_title'))
+        ->assertSee($todo('calendar'))->assertSee($todo('schedule'))->assertSee($todo('students'))
+        ->assertSee(route('fees.calendar', ['school' => $setup['school']]))->assertSee(route('fees.schedule', ['school' => $setup['school']]))
+        ->assertDontSee(__('fees.start.todo_done'))->assertDontSee('Fees are set up');
+    expect(__('fees.start.saved'))->not->toContain('set up');
+
+    // Each step leaves the list as it is done.
+    app(CreateFeeCalendar::class)->handle($setup['year'], null);
+    Livewire::test(StartFees::class)->assertDontSee($todo('calendar'))->assertSee($todo('schedule'))->assertSee($todo('students'));
+    FeeDues::publish($setup['year']);
+    Livewire::test(StartFees::class)->assertDontSee($todo('schedule'))->assertSee($todo('students'))->assertDontSee(__('fees.start.todo_done'));
+    FeeEnrolments::ensure(FeeEnrolments::enrol(sectionIn($setup['year'], SchoolClass::query()->where('name', 'V')->sole(), 'A')));
+    Livewire::test(StartFees::class)->assertDontSee(__('fees.start.todo_title'))->assertDontSee($todo('students'))->assertSee(__('fees.start.todo_done'));
+});
+
+it('tells the school admin who does a module\'s first setup, and links only a page they can open (walk 1 M4, walk 2 Major 7)', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::setupAdmin($a);
+    $who = __('settings.modules.done_by', ['roles' => 'Accountant']);
+    $books = route('ledger.books.setup', ['school' => $a]);
+    $start = route('fees.start', ['school' => $a]);
+
+    // Books not set up: the admin cannot do it, so the message names the role that can and links nothing.
+    Livewire::test(Modules::class)->assertDontSee($who)
+        ->call('switch', 'ledger', true)->assertSee(__('ledger.books.not_set_up'))->assertSee($who)->assertDontSee($books)->assertDontSee(__('settings.modules.open_start'));
+
+    // Books set up by the accountant, fees not started: the same for Fees, and no word of a page the admin cannot open.
+    feesBooksOf($a);
+    ActsInSchool::setupAdmin($a);
+    Livewire::test(Modules::class)->call('switch', 'fees', true)
+        ->assertSee(__('fees.start.not_started'))->assertSee($who)->assertDontSee($start)->assertDontSee('Open Fees');
+    expect(__('fees.start.not_started'))->not->toContain('Open ');
+
+    // A refusal that is not about setup says nothing of who; nor does a switch that works.
+    Livewire::test(Modules::class)->call('switch', 'ledger', false)->assertDontSee($who);
+    Livewire::test(Modules::class)->call('switch', 'fees', true)->assertSee(__('settings.module.requires'))->assertDontSee($who);
+    $switched = Livewire::test(Modules::class)->call('switch', 'ledger', true);
+    $switched->assertHasNoErrors();
+    $switched->assertDontSee($who);
+
+    // Someone who may also open the start page gets the link to it, and no "ask someone else".
+    $both = FeeConcessions::userWith($a, Role::SchoolAdmin, Role::Accountant);
+    ActsInSchool::signedIn($a, $both);
+    Livewire::test(Modules::class)->call('switch', 'fees', true)->assertSee($start)->assertSee(__('settings.modules.open_start'))->assertDontSee($who);
 });

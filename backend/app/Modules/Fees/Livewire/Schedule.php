@@ -18,6 +18,7 @@ use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\Support\DiscountRate;
 use App\Modules\Fees\Support\FeesTemplate;
 use App\Modules\Fees\Support\FeeYear;
+use App\Modules\Fees\Support\PlanDiscountLastDay;
 use App\Modules\Fees\Support\SchedulePrices;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
@@ -41,7 +42,8 @@ use Livewire\Component;
 /**
  * `/fees/schedule?year=&version=`: one academic year's fee schedule (design 7.1). The year's draft is a grid of the
  * generated heads by class (every class, then each class overriding it), each a money field holding the monthly
- * price of a plan head or the whole of a once head, and the three plans' discounts in percent; the plans'
+ * price of a plan head or the whole of a once head, and each plan's discount in percent with, beside it, the days
+ * within which it must be paid to be earned (pilot plan F2.1; blank: taken when the charge is issued); the plans'
  * instalments and year totals are shown as calculated (InstalmentAmount, with the template's instalments and months
  * per plan). Save draft keeps it (SaveScheduleDraft). Publish asks for the effective month (one of the year's twelve
  * fee months, the first no published version has by default) and confirms; then PublishSchedule writes the grid
@@ -74,6 +76,9 @@ class Schedule extends Component
 
     /** @var array<string, string> FeePlan value => the discount as typed, in percent (the Action's plan_rates) */
     public array $planRates = [];
+
+    /** @var array<string, string> FeePlan value => the days to pay within as typed, blank for none (the Action's plan_pay_by) */
+    public array $planPayBy = [];
 
     /** The effective month chosen for publishing (Y-m-d, a first of month). */
     public string $effectiveFrom = '';
@@ -112,7 +117,7 @@ class Schedule extends Component
     {
         $this->requirePermission(FeesPermission::SETUP);
 
-        if ($this->draftId !== null && $this->submit(fn (array $lines, array $rates) => app(SaveScheduleDraft::class)->handle($this->draft(), $lines, $rates))) {
+        if ($this->draftId !== null && $this->submit(fn (array $lines, array $rates, array $payBy) => app(SaveScheduleDraft::class)->handle($this->draft(), $lines, $rates, $payBy))) {
             $this->showSaved(__('fees.schedule.saved'));
         }
     }
@@ -138,11 +143,12 @@ class Schedule extends Component
         }
         $this->confirming = false;
 
-        $published = $this->submit(fn (array $lines, array $rates) => app(PublishSchedule::class)->handle(
+        $published = $this->submit(fn (array $lines, array $rates, array $payBy) => app(PublishSchedule::class)->handle(
             $this->draft(),
             FieldInput::isDate($this->effectiveFrom) ? CarbonImmutable::parse($this->effectiveFrom) : throw new FieldError('effective_from', 'fees.schedule.month_outside_year'),
             $lines,
             $rates,
+            $payBy,
         ));
 
         if ($published) {
@@ -174,6 +180,11 @@ class Schedule extends Component
             'classes' => $classes,
             'publishedLines' => $shown !== null && ! $shown->isDraft() ? self::linesOf($shown, $heads, $classes) : [],
             'publishedRates' => $shown !== null && ! $shown->isDraft() ? self::ratesOf($shown) : [],
+            'publishedPayBy' => $shown !== null && ! $shown->isDraft() ? $shown->payBy() : [],
+            // The plans of the version shown whose discount is above nothing: with a fixed last day, each is earned by it.
+            'discounted' => $shown === null ? [] : array_keys(array_filter($shown->rates(), fn (string $rate): bool => ! DiscountRate::isNone($rate))),
+            // The school's fixed last day, "31 March", when it has one: it stands in place of each plan's days.
+            'lastDay' => ($stored = PlanDiscountLastDay::stored()) === null ? null : PlanDiscountLastDay::label($stored),
             'planLabels' => Options::fromEnum(FeePlan::class, 'fees.plan.'),
             'totals' => $shown === null ? [] : $this->totals($shown, $versions, $year, $heads, $classes),
             'effectiveLabel' => $shown === null ? '' : ($shown->isDraft()
@@ -187,7 +198,7 @@ class Schedule extends Component
      * Runs $action with the grid as the Actions take it, each line keyed by its cell, so a refusal shows under its
      * cell (or field); true when it went through.
      *
-     * @param  \Closure(array<string, array{head_id: string, class_id: string|null, amount: Money}>, array<string, string>): mixed  $action
+     * @param  \Closure(array<string, array{head_id: string, class_id: string|null, amount: Money}>, array<string, string>, array<string, string|null>): mixed  $action
      */
     private function submit(\Closure $action): bool
     {
@@ -208,7 +219,14 @@ class Schedule extends Component
                 $rates[$plan->value] = DiscountRate::fromPercent($this->planRates[$plan->value] ?? '') ?? throw new FieldError("plan_rates.{$plan->value}", 'fees.schedule.rate_invalid');
             }
 
-            $action($lines, $rates);
+            // Blank is none; anything else goes to the Action as typed, which checks it.
+            $payBy = [];
+            foreach (FeePlan::cases() as $plan) {
+                $typed = trim($this->planPayBy[$plan->value] ?? '');
+                $payBy[$plan->value] = $typed === '' ? null : $typed;
+            }
+
+            $action($lines, $rates, $payBy);
         }, fields: function (): array {
             // A cell keeps its name (a head's id is no camelCase); `plan_rates.x` is `planRates.x` as it is.
             $cells = [];
@@ -232,7 +250,7 @@ class Schedule extends Component
         $this->draftId = $shown !== null && $shown->isDraft() ? $shown->id : null;
         $this->confirming = false;
         $this->resetErrorBag();
-        $this->amounts = $this->planRates = [];
+        $this->amounts = $this->planRates = $this->planPayBy = [];
 
         if ($year === null || $shown === null) {
             return;
@@ -247,8 +265,10 @@ class Schedule extends Component
             $this->amounts[$line['head_id']][$line['class_id'] ?? self::EVERY_CLASS] = $line['amount']->formatPlain();
         }
         $rates = $shown->rates();
+        $payBy = $shown->payBy();
         foreach (FeePlan::cases() as $plan) {
             $this->planRates[$plan->value] = DiscountRate::toPercent($rates[$plan->value] ?? '0');
+            $this->planPayBy[$plan->value] = (string) ($payBy[$plan->value] ?? '');
         }
 
         $this->effectiveFrom = self::defaultMonth($year, $versions)->toDateString();
@@ -395,13 +415,17 @@ class Schedule extends Component
      *                                          is shown as it is charged (phase C review I2, ruled: split): its months before the month at the earlier
      *                                          version's price and rate, the rest at the shown one's (InstalmentAmount::over, as ExpectedCharges splits it).
      * @param  list<FeeScheduleVersion>  $versions  the year's
-     * @return list<array{label: string, plans: array<string, array{count: int, each: string, year: string, split: list<array{month: string, amount: string}>}>}>
+     *                                              Under pay-by days (pilot plan F2.1) an instalment is shown at the full price it is issued at, with what paying in
+     *                                              time takes off the year ("less").
+     * @return list<array{label: string, plans: array<string, array{count: int, each: string, year: string, less: string|null, split: list<array{month: string, amount: string}>}>}>
      */
     private function totals(FeeScheduleVersion $shown, array $versions, ?AcademicYear $year, array $heads, array $classes): array
     {
         $amounts = $this->amounts;
         $planRates = $this->planRates;
+        $payBy = array_map(self::readDays(...), $this->planPayBy);
         if (! $shown->isDraft()) {
+            $payBy = $shown->payBy();
             $amounts = [];
             foreach ($shown->priceLines() as $line) {
                 $amounts[$line['head_id']][$line['class_id'] ?? self::EVERY_CLASS] = $line['amount']->formatPlain();
@@ -420,8 +444,10 @@ class Schedule extends Component
             ? (FieldInput::isDate($this->effectiveFrom) ? CarbonImmutable::parse($this->effectiveFrom)->startOfMonth() : null)
             : CarbonImmutable::parse($shown->effective_from->toDateString());
         // [the prices from the month, the month, the year's fee months], when a version comes before it.
-        $book = $effective === null || $year === null ? null : self::bookUpTo($effective, $shown, $versions, $amounts, $rates);
+        $book = $effective === null || $year === null ? null : self::bookUpTo($effective, $shown, $versions, $amounts, $rates, $payBy);
         $splitting = $book === null ? null : [$book, $effective, FeeYear::months($year)];
+        // With a fixed last day every plan discount is one to earn, days or none (review I3).
+        $fixedDay = PlanDiscountLastDay::stored() !== null;
 
         $totals = [];
         foreach ($heads as $head) {
@@ -438,9 +464,11 @@ class Schedule extends Component
                     [$count, $months] = $plans[$plan->value];
                     $rate = $rates[$plan->value];
                     if ($rate !== null) {
-                        $each = InstalmentAmount::of($monthly, $months, $rate, $rounding);
-                        $split = $splitting === null ? [] : self::split(...$splitting, months: $months, headId: $head->id, classKey: $classKey, plan: $plan, rounding: $rounding);
-                        $row['plans'][$plan->value] = ['count' => $count, 'each' => $each->format(), 'year' => $each->times($count)->format(), 'split' => $split];
+                        $earned = ($fixedDay || ($payBy[$plan->value] ?? null) !== null) && ! DiscountRate::isNone($rate);
+                        $each = InstalmentAmount::of($monthly, $months, $earned ? '0' : $rate, $rounding);
+                        $less = $earned ? InstalmentAmount::discount($monthly, $months, $rate, $rounding)->times($count)->format() : null;
+                        $split = $splitting === null ? [] : self::split(...$splitting, months: $months, headId: $head->id, classKey: $classKey, plan: $plan, rounding: $rounding, fixedDay: $fixedDay);
+                        $row['plans'][$plan->value] = ['count' => $count, 'each' => $each->format(), 'year' => $each->times($count)->format(), 'less' => $less, 'split' => $split];
                     }
                 }
                 $totals[] = $row;
@@ -458,8 +486,9 @@ class Schedule extends Component
      * @param  list<FeeScheduleVersion>  $versions
      * @param  array<string, array<string, string>>  $amounts
      * @param  array<string, string|null>  $rates
+     * @param  array<string, int|null>  $payBy
      */
-    private static function bookUpTo(CarbonImmutable $effective, FeeScheduleVersion $shown, array $versions, array $amounts, array $rates): ?PriceBook
+    private static function bookUpTo(CarbonImmutable $effective, FeeScheduleVersion $shown, array $versions, array $amounts, array $rates, array $payBy): ?PriceBook
     {
         $earlier = [];
         foreach ($versions as $version) {
@@ -481,7 +510,7 @@ class Schedule extends Component
             }
         }
 
-        return new PriceBook([...$earlier, new PriceVersion($effective, $lines, array_map(fn (?string $rate): string => $rate ?? '0', $rates))]);
+        return new PriceBook([...$earlier, new PriceVersion($effective, $lines, array_map(fn (?string $rate): string => $rate ?? '0', $rates), $payBy)]);
     }
 
     /**
@@ -491,7 +520,7 @@ class Schedule extends Component
      * @param  list<CarbonImmutable>  $yearMonths
      * @return list<array{month: string, amount: string}>
      */
-    private static function split(PriceBook $book, CarbonImmutable $effective, array $yearMonths, int $months, string $headId, string $classKey, FeePlan $plan, RoundingMode $rounding): array
+    private static function split(PriceBook $book, CarbonImmutable $effective, array $yearMonths, int $months, string $headId, string $classKey, FeePlan $plan, RoundingMode $rounding, bool $fixedDay): array
     {
         // The every-class row is priced by the every-class line: no class has the empty id.
         $classId = $classKey === self::EVERY_CLASS ? '' : $classKey;
@@ -507,7 +536,9 @@ class Schedule extends Component
                 foreach ($instalment as $month) {
                     $line = $book->unitPrice($headId, $classId, $month);
                     if ($line !== null) {
-                        $priced[] = [$month, $line->amount, $book->discountRate($plan, $month)];
+                        // A discount to earn (days on the term, or the school's fixed last day) is charged in full (pilot
+                        // plan F2.1), so the split shows the full price.
+                        $priced[] = [$month, $line->amount, ! $fixedDay && $book->payByDays($plan, $month) === null ? $book->discountRate($plan, $month) : '0'];
                     }
                 }
                 $split[] = ['month' => $instalment[0]->translatedFormat('F Y'), 'amount' => InstalmentAmount::over($priced, $rounding)->format()];
@@ -515,6 +546,14 @@ class Schedule extends Component
         }
 
         return $split;
+    }
+
+    /** Typed days that read as a whole number from 0 to 366, or null (blank, or not yet days). */
+    private static function readDays(string $typed): ?int
+    {
+        $typed = trim($typed);
+
+        return preg_match('/^\d{1,3}$/', $typed) === 1 && (int) $typed <= SaveScheduleDraft::MAX_PAY_BY_DAYS ? (int) $typed : null;
     }
 
     /** A typed amount above zero, or null when blank or not yet an amount. */

@@ -62,10 +62,10 @@ class Adjustments extends Component
         return [
             RowAction::make('approve_request', 'fees.approvals.approve')->permission(FeesPermission::CANCELLATION_APPROVE)
                 ->confirm('fees.approvals.approve_request_confirm')->warning(fn (FeeAdjustmentRequest $row): string => (string) __($row->kind === AdjustmentKind::WriteOff ? 'fees.approvals.write_off_warning' : 'fees.approvals.cancellation_warning'))
-                ->handle(fn (FeeAdjustmentRequest $row) => app(ApproveAdjustmentRequest::class)->handle($row)),
+                ->handle(fn (FeeAdjustmentRequest $row) => app(ApproveAdjustmentRequest::class)->handle($row))->done('ui.table.approved'),
             RowAction::make('reject_request', 'fees.approvals.reject')->permission(FeesPermission::CANCELLATION_APPROVE)
                 ->confirm('fees.approvals.reject_request_confirm', reason: true)->tone('danger')
-                ->handle(fn (FeeAdjustmentRequest $row, ?string $reason) => app(RejectAdjustmentRequest::class)->handle($row, $reason)),
+                ->handle(fn (FeeAdjustmentRequest $row, ?string $reason) => app(RejectAdjustmentRequest::class)->handle($row, $reason))->done('ui.table.rejected'),
         ];
     }
 

@@ -742,7 +742,7 @@ it('serves the template with the exact header row', function (): void {
         'admission_no', 'first_name', 'last_name', 'date_of_birth', 'gender', 'cid', 'nationality', 'emis_code',
         'passport_no', 'previous_school', 'previous_grade',
         'present_village', 'present_gewog', 'present_dzongkhag', 'permanent_village', 'permanent_gewog', 'permanent_dzongkhag',
-        'application_date', 'application_no', 'class', 'section',
+        'application_date', 'application_no', 'class', 'section', 'joining_date',
         'emergency_name', 'emergency_relationship', 'emergency_phone',
         'father_name', 'father_relationship', 'father_cid', 'father_occupation', 'father_phone', 'father_email',
         'mother_name', 'mother_relationship', 'mother_cid', 'mother_occupation', 'mother_phone', 'mother_email',
@@ -1285,4 +1285,62 @@ it('reads a text formula with a long result as its text (F2 fix round 3, I-C)', 
     $import = inSchool($a, fn (): StudentImport => app(StartStudentImport::class)->handle(new UploadedFile($path, 'students.xlsx', null, null, true), $user->id)->refresh());
     expect(strlen($name))->toBeGreaterThan(64)
         ->and(importErrors($import))->toBe([]);
+});
+
+it('takes each student\'s joining day from the joining_date column, and today\'s when it is blank or left out (full test walk 1 M5)', function (): void {
+    [$a] = twoSchools();
+    importSetup($a);
+
+    // Y-m-d, DD/MM/YYYY and an Excel date cell are read; a blank cell keeps the day of the import.
+    $import = uploadImport($a, [
+        importRow(['admission_no' => 'J-1', 'joining_date' => '2026-02-02']),
+        importRow(['admission_no' => 'J-2', 'joining_date' => '15/06/2026']),
+        importRow(['admission_no' => 'J-3', 'joining_date' => new DateTimeImmutable('2026-03-09')]),
+        importRow(['admission_no' => 'J-4', 'joining_date' => '']),
+        // The year's first day and the school's today are the two ends.
+        importRow(['admission_no' => 'J-5', 'joining_date' => '2026-01-01']),
+        importRow(['admission_no' => 'J-6', 'joining_date' => '2026-11-14']),
+    ]);
+    expect(importErrors($import))->toBe([]);
+    commitImport($a, $import);
+
+    $joined = inSchool($a, fn (): array => Enrolment::query()->with(['student', 'placements'])->get()
+        ->mapWithKeys(fn (Enrolment $enrolment): array => [$enrolment->student->admission_no => [$enrolment->joined_on->toDateString(), $enrolment->placements->sole()->starts_on->toDateString()]])->all());
+    expect($joined)->toBe([
+        'J-1' => ['2026-02-02', '2026-02-02'], 'J-2' => ['2026-06-15', '2026-06-15'], 'J-3' => ['2026-03-09', '2026-03-09'],
+        'J-4' => ['2026-11-14', '2026-11-14'], 'J-5' => ['2026-01-01', '2026-01-01'], 'J-6' => ['2026-11-14', '2026-11-14'],
+    ]);
+
+    // A file made from the older template, with no such column, imports as before.
+    $header = array_values(array_diff(ImportTemplate::columns(), ['joining_date']));
+    $old = uploadImport($a, [importRow(['admission_no' => 'J-7'])], $header);
+    expect(importErrors($old))->toBe([]);
+    commitImport($a, $old);
+    expect(inSchool($a, fn () => Enrolment::query()->whereHas('student', fn ($student) => $student->where('admission_no', 'J-7'))->sole()->joined_on->toDateString()))->toBe('2026-11-14');
+});
+
+it('reports a joining date that is not a date, is after today or is outside the current year as a row error, and saves nothing', function (): void {
+    [$a] = twoSchools();
+    importSetup($a);
+
+    $import = uploadImport($a, [
+        importRow(['joining_date' => 'last spring']),
+        importRow(['joining_date' => '2026-11-15']),
+        importRow(['joining_date' => '2025-12-31']),
+        importRow(['joining_date' => '31/02/2026']),
+        importRow(),
+    ]);
+
+    expect(importErrors($import))->toBe([
+        2 => [columnError('joining_date', 'people.import.joining_date_invalid')],
+        3 => [columnError('joining_date', 'people.import.joining_date_future')],
+        4 => [columnError('joining_date', 'people.enrolment.date_outside_year')],
+        5 => [columnError('joining_date', 'people.import.joining_date_invalid')],
+    ])->and($import->isReady())->toBeFalse()
+        ->and(inSchool($a, fn () => Student::query()->count()))->toBe(0);
+    foreach (['people.import.joining_date_invalid', 'people.import.joining_date_future'] as $key) {
+        expect(__($key))->not->toBe($key);
+    }
+    // The help text names the column and what a blank cell means.
+    expect(__('people.import.template_hint', ['max' => 5]))->toContain('joining_date');
 });

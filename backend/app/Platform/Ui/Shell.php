@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Platform\Ui;
 
-use App\Platform\Approvals\ApprovalQueues;
 use App\Platform\Approvals\Livewire\Inbox;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\Contracts\StaffNames;
@@ -29,7 +28,7 @@ final readonly class Shell
         private StaffNames $names,
         private StaffSchools $staffSchools,
         private Request $request,
-        private ApprovalQueues $queues,
+        private ApprovalsCount $approvalsCount,
     ) {}
 
     public function current(): ShellView
@@ -45,8 +44,9 @@ final readonly class Shell
         $items = [];
         foreach ($this->navigation->for($access) as $item) {
             $items[] = [
-                // The approvals entry says how many wait (ApprovalQueues, counted once per request).
-                'label' => __($item->labelKey, $item->route === Inbox::ROUTE ? ['count' => $this->queues->total($access)] : []),
+                // The approvals entry says how many wait (ApprovalQueues, counted once per request), and listens for a new count.
+                'label' => $item->route === Inbox::ROUTE ? $this->approvalsCount->label($access) : (string) __($item->labelKey),
+                'counts' => $item->route === Inbox::ROUTE,
                 'url' => $item->url($school),
                 'icon' => $item->icon,
                 'active' => $this->request->routeIs(...$item->active),

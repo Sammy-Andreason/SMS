@@ -11,12 +11,16 @@ use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
+use App\Modules\Fees\Queries\FeeEnrolmentLocks;
+use App\Modules\Fees\Support\CalendarPlans;
 use App\Modules\People\Models\Enrolment;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Collection;
+use LogicException;
 
 /**
  * Puts a student on $plan from $fromMonth (design 3.5, D6): the plan row of that month is written (made, or its
@@ -27,16 +31,23 @@ use Carbon\CarbonImmutable;
  *
  * Refused: a month that is not a first of month (`from_month`, `fees.enrolment.not_first_of_month`), is after the
  * billing period (`from_month`, `fees.enrolment.month_after_period`), or is already charged for a plan head
- * (`from_month`, `fees.enrolment.month_charged`, D6; the month as taken, from the first billed one). Needs
+ * (`from_month`, `fees.enrolment.month_charged`, D6; the month as taken, from the first billed one), and a plan the
+ * enrolment's year has no fee calendar rows of (`plan`, `fees.enrolment.plan_not_in_calendar`, naming the year and
+ * the plan: AddPlanToCalendar adds them; pilot plan R41), which would bill the student nothing. Needs
  * fees.enrolment.manage. In one transaction: the enrolment's fee enrolment, made with the defaults if it has none
  * (EnsureFeeEnrolment), locked FOR UPDATE, changed and confirmed (confirmed_by_user_id); a refusal makes nothing.
  * Once it commits, the enrolment's dues are generated (GenerateDues, after commit).
+ *
+ * To the yearly plan at a school with a fixed last day for its pay-in-time discount (MoveToYearlyPlan::open(); review
+ * I1), a month already charged is not refused out of hand: MoveToYearlyPlan cancels the year's unpaid instalments and
+ * charges the year whole, or refuses saying why. That change takes the student and the People enrolment's locks
+ * first and every fee enrolment of the student, as a settlement does.
  */
 final readonly class SetFeePlan
 {
     use ChangesFeeEnrolment;
 
-    public function __construct(private CurrentSchool $current, private EnsureFeeEnrolment $ensure) {}
+    public function __construct(private CurrentSchool $current, private EnsureFeeEnrolment $ensure, private MoveToYearlyPlan $yearly) {}
 
     public function handle(Enrolment $enrolment, FeePlan $plan, CarbonImmutable $fromMonth): void
     {
@@ -45,9 +56,37 @@ final readonly class SetFeePlan
         $fromMonth = self::firstOfMonth($fromMonth, 'from_month');
 
         Transactions::run(function () use ($enrolment, $plan, $fromMonth, $userId): void {
-            $locked = self::lockFeeEnrolment($this->ensure->handle($enrolment));
-            self::applyLocked($locked, $plan, $fromMonth, $userId, self::planCovers([$locked->enrolment_id])[$locked->enrolment_id] ?? []);
+            $yearly = MoveToYearlyPlan::open($plan);
+            if ($yearly) {
+                MoveToYearlyPlan::lockFirst(new Collection([$enrolment]));
+            }
+            $feeEnrolment = $this->ensure->handle($enrolment);
+            $locked = $yearly
+                ? FeeEnrolmentLocks::feeEnrolmentsOf([$enrolment->student_id])->firstWhere('id', $feeEnrolment->id) ?? throw new LogicException('The fee enrolment just ensured is the student\'s.')
+                : self::lockFeeEnrolment($feeEnrolment);
+            // R41: a plan the year's calendar has no rows of would bill nothing, silently.
+            CalendarPlans::assertHas($enrolment->academic_year_id, $plan);
+            $covers = self::planCovers([$locked->enrolment_id])[$locked->enrolment_id] ?? [];
+            if ($yearly && self::charged($locked, $fromMonth, $covers)) {
+                $this->yearly->handle($enrolment, $locked, $fromMonth, $userId);
+
+                return;
+            }
+            self::applyLocked($locked, $plan, $fromMonth, $userId, $covers);
         });
+    }
+
+    /**
+     * Whether $fromMonth, as taken (from the first billed month), is already charged for a plan head (D6), given the
+     * months the enrolment's plan charges cover (planCovers).
+     *
+     * @param  list<array{string, string}>  $covers
+     */
+    public static function charged(FeeEnrolment $locked, CarbonImmutable $fromMonth, array $covers): bool
+    {
+        $month = max($fromMonth, $locked->billing_from)->toDateString();
+
+        return array_any($covers, fn (array $cover): bool => $cover[0] <= $month && $cover[1] >= $month);
     }
 
     /**
@@ -83,7 +122,7 @@ final readonly class SetFeePlan
         }
         $month = max($fromMonth, $locked->billing_from)->toDateString();
         // D6: a plan applies to months not yet charged.
-        if (array_any($covers, fn (array $cover): bool => $cover[0] <= $month && $cover[1] >= $month)) {
+        if (self::charged($locked, $fromMonth, $covers)) {
             throw new FieldError('from_month', 'fees.enrolment.month_charged');
         }
 

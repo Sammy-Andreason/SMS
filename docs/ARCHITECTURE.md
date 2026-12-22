@@ -356,6 +356,8 @@ No generic `lookups` table.
 
 **Plain settings.** `school_settings (school_id, key, value jsonb)`. Each module registers its keys with a type, default and validator in `module.php`; reading an unregistered key throws. Changes are audited. Use for switches and simple values: period attendance on/off, diary release time, loan period, expense approval threshold.
 
+**Setting guards** (pilot plan B1.2, ruling R14). A setting's own validator sees one value; a rule across settings needs more. A module may name guards in its manifest (`settingGuards`, each a `Settings\Contracts\SettingGuard`). `SaveSetting::many()` calls every guard of a module whose settings the save changes, inside its transaction, under `Settings::lockWrites()` and before anything is written, for every caller (a screen, a seeder, a test). A refusal is a `FieldError` named by a setting key, and nothing of the save is written. Saving an empty value for a setting never set is no change. In use: Payables' `BillLimitsGuard` (the principal's limit stays above the approval limit; raising or removing it needs `payables.bill.approve_high`, and it cannot be set or moved while no live staff member holds that permission, R49, R18a) and Fees' `DefaultPlanGuard` (`fees.default_plan` may not name a plan a running year's calendar has no rows for). The Money settings page takes a money setting that may be empty.
+
 **Module switches.** `school_modules (school_id, module_key, enabled_at)`, a tenant table, with a `module:fees` route middleware. Introduced on the first day of Stage 1's fees and accounting plan, with `school_settings` (O26).
 
 **Effective-dated rules.** Never in `school_settings`. One pattern, reused:
@@ -440,6 +442,8 @@ Expenses, leave, payroll, term results, admissions and manual journals all follo
 - **Check:** a discovered test dataset runs every approvable model through "maker cannot approve own", "threshold" and "permission", and checks the `{table}_decided` trigger is there, naming the amount's columns when the rule has an amount. An architecture test requires every class that writes a decision to reference the guard.
 - **The principal's inbox** is a read-only query over the registered approvable types, not a table.
 - **Multi-step approval chains are not supported.** If a school ever needs them, that is when to build an engine.
+- **A document's rule may depend on its own data** (pilot plan B1.1). A bill carries `approval_tier` (`standard` or `high`), fixed by amount when it is submitted against `payables.bill.principal_limit`, and frozen with the rest of a decided bill (R13, R18). `Bill::approvalRule()` answers `payables.bill.approve` for a standard bill and `payables.bill.approve_high` for a high one, as `FeeAdjustmentRequest`'s rule reads its own kind; the guard is unchanged. Either director may decide a high bill alone (R1). Every door a director walks through (the bill page, its photo, `VoidBill`, `ConfirmOpeningBill`, the approvals list's row actions) takes either tier's permission first and then asks the tier's own (R50).
+- **One model may feed two queues when it is split by tier** (R15). Bills feed the principal's queue and "Bills above the principal's limit", each filtered to the tier its decider may decide. Every other approvable model belongs to exactly one queue; `ApprovalQueuesTest` pins `Bill` as the one exception, by name.
 - **Leave requests are approvable** (Stage 2 Part 2, L5). `leave_requests` carries the approvable columns, and its queue `leave.requests` (page `leave.approvals`) counts in the principal's inbox. The rule is `leave.request.decide` (the principal and the school admin by default), with no amount threshold, and nobody decides their own request, so the principal's own leave goes to the school admin (T27). Rejecting needs a reason; approving takes an optional note (T28). Approving checks the balance again under the staff member's row lock and writes the `taken` line and today's leave mark in the same transaction. Leave is outside the money control pairs, because leave days are not money (T160, waiting for the owner).
 
 ### 3.14 Groups of schools (not built now)
@@ -580,6 +584,12 @@ Each operational module keeps its own documents (it needs due dates, allocations
 | Payroll: salaries paid | Net pay payable (staff) | Bank |
 | Payroll: statutory remittance | Deduction payable | Bank |
 | Opening balances | per account | per account (`kind = opening`, balancing to an opening equity account) |
+
+| Fees: security deposit received, or opening deposit (pilot plan B2.2a, B2.3) | Bank or cash; Opening balance equity for an opening deposit | Security deposits held (student) |
+| Fees: deposit released, each part on its own (pilot plan B2.4b, B2.5) | Security deposits held (student) | Bank or cash (refund, when paid); Deposits kept for damages (on approval); Fees received in advance (student), through a fee payment "From the security deposit" (on approval) |
+| Fees: plan discount given for paying in time (pilot plan F2.2) | Concession account of the fee head | Fees receivable (student) |
+
+**Fees posts to a third student control account** (pilot plan B2.1, B2.2a). Beside Fees receivable (`fees.receivable`) and Fees received in advance (`fees.advance`), the chart's 2400 is "Security deposits held", a student control account mapped by `fees.deposit`; a second mapping, `fees.deposit_kept`, points at the income account 4295 "Deposits kept for damages" (R46). Each existing school's 2400 was converted by a data migration where it had no lines; a school whose 2400 had lines keeps it and gets the first free code of 2410 to 2499 through `php artisan ledger:security-deposits --school=<slug>` (R24). Two per-student control mappings may not share an account (C-6). `ledger:verify` ties deposits held per student to the account per student, the third per-student tie, only in a school with the mapping.
 
 A parent's "claimed payment" posts nothing. It is not money until an accountant confirms it.
 
@@ -986,6 +996,8 @@ Speed: migrate once into a template database, clone it per parallel process, wra
 | Livewire | Persistent middleware re-check; locked properties | Tenant or role bypass on update requests |
 | Job context | Jobs run in the dispatching school and leave the worker clean | Cross-tenant jobs |
 
+**Edits for the pilot school's rules** (pilot plan B1.1, B1.3). The approvals suite signs in a decider holding exactly the permission a document asks for, through a custom role, so a permission no built-in role holds (`payables.bill.approve_high`) is tested the same way (R16). The queue suite allows one model in two queues, `Bill`, named in the test (R15). The money controls suite holds the new maker and approver pairs: `payables.bill.approve` with `payables.bill.approve_high`, and `fees.deposit.record` with `fees.deposit.approve` (R49).
+
 A new module passes or fails these without anyone writing a test for it. That is the main protection against an AI session that "forgets" a convention.
 
 ### 10.3 Money integrity
@@ -1026,7 +1038,7 @@ CI runs everything on every push; nothing merges red. That includes **Larastan (
   - **O12:** no delete button for anything; mistakes are voided (§3.4). A voided enrolment does not count towards one enrolment per student per year, so the student can be enrolled again that year.
   - **O13:** a leaver who already has an enrolment in the coming year: the leave screen offers to close it (`left`) or void it.
   - **O14:** a student who left and returns is re-admitted by a school admin, keeping history: the student becomes active again, the same year's enrolment returns to `active`, and a new placement starts on the return date. The gap between placements and the audit trail keep the leaving on record.
-  - **O15:** `ChangeClass` may also move a student to another section of the same class. Leaving dates are not limited (future or after year end are accepted).
+  - **O15:** `ChangeClass` may also move a student to another section of the same class. Leaving dates are not limited (future or after year end are accepted). Narrowed on 2026-12-21: a leaving day after today is recorded in advance (`enrolments.leaving_on`; the student stays active until it has passed) and must fall within the current academic year; a day that has come is still not limited.
   - **O16:** the production check that `CID_HMAC_KEY` is set applies to console commands too. CI and deploys must provide the key (and `APP_ENV`) before `composer install`.
   - **O17 (2026-11-14):** an archive can be undone. Archived staff, classes and subjects get a Restore action on their lists, under the same manage permission as Archive and behind a confirm (with a reason for staff). It clears `archived_at`, is audited as `.restored`, and a restored staff member's login is bound again, so their roles answer on their next request.
   - **O18 (2026-11-14):** the sections of a closed academic year can be renamed, given another class facilitator or voided by a school admin only (permission `school.section.edit_closed`, not support's, like O11 and O14). The Actions refuse anyone else, and a caller with no signed-in access; the screens show those rows read-only. Adding a section to a closed year stays refused for everyone.
@@ -1167,6 +1179,7 @@ Where the two independent proposals differed, what was decided, and what would r
 | 20 | Soft deletes | Avoid by default | Banned by architecture test | **B** | — |
 | 21 | Polymorphic relations | Not covered | Banned except two value-reference logs | **B** | — |
 | 22 | Late offline attendance | Later-recorded wins | Same, but events older than 7 days or in a finalised month are held for review | **B** | Built in Stage 2 as 7 school days, a setting, and a first roll call is not held for its age (§6.2) |
+| 23 | A second bill approver above the principal (pilot plan 2026-12-15) | Not covered | Not covered | **A tier on the document**, fixed by amount at submit, decided by a permission no built-in role holds, with a setting guard so the principal cannot lift the limit above himself (R1, R13 to R18, R49) | A school needing both directors to sign: a second decision per document |
 
 Both proposals already agreed on: modular monolith, Postgres row-level security, composite foreign keys, UUIDv7 keys, integer chhetrum, UTC instants with local business dates, insert-only ledger behind one posting contract, effective-dated payroll rules with snapshots and no formula language, Postgres in tests, object storage, point-in-time recovery, Docker Compose for portability to a Bhutan host.
 

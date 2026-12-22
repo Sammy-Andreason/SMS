@@ -123,7 +123,7 @@ final readonly class FeeRace
         $owner->transaction(function () use ($owner, $school): void {
             FactPurge::on($owner);
             $owner->select("select set_config('app.school_id', ?, true)", [$school->id]);
-            foreach (['fee_reminders', 'fee_refunds', 'fee_allocations', 'fee_payment_lines', 'fee_payment_claims', 'fee_payments', 'fee_class_acceptances', 'fee_charge_reissues', 'fee_charge_adjustments', 'fee_adjustment_requests', 'fee_concessions', 'fee_concession_types', 'fee_charges'] as $table) {
+            foreach (['fee_reminders', 'fee_deposit_releases', 'fee_deposits', 'fee_refunds', 'fee_allocations', 'fee_payment_lines', 'fee_payment_claims', 'fee_payments', 'fee_class_acceptances', 'fee_charge_reissues', 'fee_charge_adjustments', 'fee_adjustment_requests', 'fee_concessions', 'fee_concession_types', 'fee_charges'] as $table) {
                 $owner->table($table)->delete();
             }
             $owner->statement('alter table fee_schedule_lines disable trigger fee_schedule_lines_published');

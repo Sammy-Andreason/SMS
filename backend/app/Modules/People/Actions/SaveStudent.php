@@ -53,6 +53,15 @@ use LogicException;
  * with no such enrolment the key is ignored. Making a left student active again reopens nothing: that is
  * ReadmitStudent (owner decision O14).
  *
+ * A leaving day after the school's today is recorded in advance (the accountant, 2026-12-21): the student stays
+ * active, their enrolment active and their placement open, and the day is kept on the enrolment (`leaving_on`) until
+ * it has passed (SettleLeavingDays then closes it, as a leaving on that day). Such a day must fall within the
+ * enrolment's academic year (FieldError on left_on: a student who finishes the year has not left during it; this
+ * narrows owner decision O15, which still holds for today and past days), and the student must be in a class this
+ * year (there is nowhere else to keep the day). The coming-year choice is asked and applied at once, as for any
+ * leaver. Saving it again with another day changes the day (today or earlier: they leave at once); CancelLeavingDay
+ * takes it away.
+ *
  * Every refusal is a FieldError naming the field, thrown before anything is written. None carries the CID. The
  * student given is changed only once the save has committed: a refused one leaves it as it was.
  */
@@ -199,21 +208,31 @@ final readonly class SaveStudent
 
         // Checked and locked before the student is touched, so a refused leaving date changes nothing.
         $leaving = $student->exists && ($attributes['status'] ?? null) === StudentStatus::Left && $student->status !== StudentStatus::Left;
-        $leavingOn = $leftOn ?? $this->clock->today()->toDateString();
+        $today = $this->clock->today()->toDateString();
+        $leavingOn = $leftOn ?? $today;
+        // A day that has not come: recorded on the enrolment, and the student stays as they are until it has passed.
+        $ahead = $leaving && $leavingOn > $today;
 
         if ($leaving) {
             // The student row first (Student::lockForRelatedWrite): an enrolment saved at the same moment is waited
             // for, and then closed below.
             Student::lockForRelatedWrite($student->id);
         }
-        $closing = $leaving ? $this->enrolmentToClose($student, $leavingOn) : null;
+        $closing = $leaving ? $this->enrolmentToClose($student, $leavingOn, $ahead) : null;
         [$choice, $upcoming] = $leaving ? $this->upcomingEnrolments($student, $upcomingChoice) : [null, []];
 
+        if ($ahead) {
+            unset($attributes['status']);
+        }
         $student->fill($attributes)->save();
 
         if ($closing !== null) {
             [$enrolment, $placements, $on] = $closing;
-            self::close($enrolment, $placements, $on);
+            if ($ahead) {
+                $enrolment->fill(['leaving_on' => $on])->save();
+            } else {
+                self::close($enrolment, $placements, $on);
+            }
         }
 
         foreach ($upcoming as [$enrolment, $placements, $earliest]) {
@@ -239,17 +258,18 @@ final readonly class SaveStudent
     }
 
     /**
-     * Ends the placements on $on and closes the enrolment as left on that day.
+     * Ends the placements on $on and closes the enrolment as left on that day (a day kept in advance is used up).
+     * For SaveStudent and SettleLeavingDays, under their locks.
      *
      * @param  list<EnrolmentPlacement>  $placements
      */
-    private static function close(Enrolment $enrolment, array $placements, string $on): void
+    public static function close(Enrolment $enrolment, array $placements, string $on): void
     {
         foreach ($placements as $placement) {
             $placement->fill(['ends_on' => $on])->save();
         }
 
-        $enrolment->fill(['status' => EnrolmentStatus::Left, 'left_on' => $on])->save();
+        $enrolment->fill(['status' => EnrolmentStatus::Left, 'left_on' => $on, 'leaving_on' => null])->save();
     }
 
     /**
@@ -295,11 +315,12 @@ final readonly class SaveStudent
 
     /**
      * The leaving student's active enrolment in the current year, locked, with its open placements and the
-     * date to close them on; null when there is none. Enrolment first, then placements: PromoteYear's order.
+     * date to close them on; null when there is none. Enrolment first, then placements: PromoteYear's order. A day
+     * $ahead (after today) needs that enrolment, and must fall within its year.
      *
      * @return array{0: Enrolment, 1: list<EnrolmentPlacement>, 2: string}|null
      */
-    private function enrolmentToClose(Student $student, string $on): ?array
+    private function enrolmentToClose(Student $student, string $on, bool $ahead): ?array
     {
         $enrolment = Enrolment::query()
             ->where('student_id', $student->id)
@@ -309,7 +330,17 @@ final readonly class SaveStudent
             ->first();
 
         if ($enrolment === null) {
-            return null;
+            return $ahead ? throw new FieldError('left_on', 'people.student.left_on_ahead_no_class') : null;
+        }
+
+        // A day recorded in advance that has passed is the day the student left, even while it waits to be completed
+        // (SettleLeavingDays, at the next entry into the school): it is not moved forward.
+        if ($ahead && $enrolment->leaving_on !== null && $enrolment->leaving_on->toDateString() < $this->clock->today()->toDateString()) {
+            throw new FieldError('left_on', 'people.student.leaving_day_passed');
+        }
+
+        if ($ahead && $on > $enrolment->academicYear->ends_on->toDateString()) {
+            throw new FieldError('left_on', 'people.student.left_on_after_year');
         }
 
         $open = array_values(EnrolmentPlacement::query()->where('enrolment_id', $enrolment->id)->whereNull('ends_on')->lockForUpdate()->get()->all());

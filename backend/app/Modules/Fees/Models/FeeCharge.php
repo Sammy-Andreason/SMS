@@ -33,6 +33,16 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  * Auditable; its journal (P1, `fees.charge`, its id, `issued`) is its record. What is still owed on it is computed
  * (Queries\Outstanding), never stored. Written by GenerateDues (C5b).
  *
+ * A plan charge whose plan term asks for payment in time (pilot plan F2.1, R29) is issued at the full price and carries
+ * the offer it was issued with: `plan_discount_amount`, `plan_discount_rate` and `plan_discount_by` (its issue day plus
+ * the term's days). The columns are written once, like the rest of the row; whether the offer can still be earned,
+ * and the net price it is earned at, follow the charge's adjustments in force (a concession lowers the net price, a
+ * cancellation or a write-off ends the offer: R31). All three null when there is none: the discount was taken at
+ * issue, nothing is left to earn (R43), or the charge is no plan charge from the schedule.
+ *
+ * `replaces_cancelled` (review I1): true on a plan charge made in place of instalments cancelled in the same step, when
+ * a family moves to the yearly plan (MoveToYearlyPlan). Such a charge may cover months a cancelled charge still names.
+ *
  * @property string $id
  * @property string $school_id
  * @property string $student_id
@@ -52,12 +62,16 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  * @property string $description
  * @property string|null $origin_type
  * @property string|null $origin_id
+ * @property Money|null $plan_discount_amount
+ * @property string|null $plan_discount_rate
+ * @property CarbonImmutable|null $plan_discount_by
+ * @property bool $replaces_cancelled made in place of charges cancelled in the same step (MoveToYearlyPlan)
  * @property-read FeeHead $head
  * @property-read Enrolment $enrolment
  * @property-read Student $student
  * @property-read FeeScheduleLine|null $scheduleLine
  */
-#[Fillable(['student_id', 'enrolment_id', 'fee_head_id', 'source', 'basis', 'covers_from', 'covers_to', 'months', 'fee_plan_instalment_id', 'fee_schedule_line_id', 'unit_amount', 'amount', 'issued_on', 'due_on', 'description', 'origin_type', 'origin_id'])]
+#[Fillable(['student_id', 'enrolment_id', 'fee_head_id', 'source', 'basis', 'covers_from', 'covers_to', 'months', 'fee_plan_instalment_id', 'fee_schedule_line_id', 'unit_amount', 'amount', 'issued_on', 'due_on', 'description', 'origin_type', 'origin_id', 'plan_discount_amount', 'plan_discount_rate', 'plan_discount_by', 'replaces_cancelled'])]
 #[Classified(DataClass::Fact)]
 #[UseFactory(FeeChargeFactory::class)]
 class FeeCharge extends Model
@@ -148,6 +162,10 @@ class FeeCharge extends Model
             'amount' => MoneyCast::class,
             'issued_on' => 'immutable_date',
             'due_on' => 'immutable_date',
+            'plan_discount_amount' => MoneyCast::class,
+            'plan_discount_rate' => 'decimal:6',
+            'plan_discount_by' => 'immutable_date',
+            'replaces_cancelled' => 'boolean',
         ];
     }
 }

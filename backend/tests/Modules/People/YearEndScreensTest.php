@@ -23,8 +23,11 @@ use App\Modules\School\Actions\VoidSection;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
+use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Http\FieldError;
+use App\Platform\Settings\Models\SchoolModule;
+use App\Platform\Settings\SchoolModules;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Ui\Table\TableView;
 use Carbon\CarbonImmutable;
@@ -120,13 +123,22 @@ it('marks a student as left from the record, closing the enrolment and placement
     // No coming-year enrolment: nothing to ask about it.
     expect($screen->viewData('upcoming'))->toBe([]);
 
+    // A day that has not come is recorded in advance (the accountant, 2026-12-21): the confirm step says what will
+    // happen; a day that has come gets the usual words, today included.
+    $ahead = __('people.leave.warning_ahead', ['day' => '20 Nov 2026']);
+    $screen->set('leftOn', '2026-11-20')->call('askLeave')->assertSet('asking', 'leave')->assertSee($ahead)->assertDontSee(__('people.leave.warning'))
+        ->assertSee(__('people.leave.confirm_ahead', ['name' => 'Pema Dorji', 'day' => '20 Nov 2026']))->assertSee(__('people.leave.submit_ahead'));
+    $screen->call('stopAsking')->set('leftOn', '2026-11-14')->call('askLeave')->assertSee(__('people.leave.warning'))->assertDontSee(__('people.leave.warning_ahead', ['day' => '14 Nov 2026']));
+    $screen->call('stopAsking');
+    expect($ahead)->not->toBe('people.leave.warning_ahead')->and(Student::query()->findOrFail($pema->id)->status)->toBe(StudentStatus::Active);
+
     // A save the confirm dialog did not ask for does nothing.
     $screen->set('leftOn', '2026-10-31')->call('save')->assertNoRedirect();
     expect(Student::query()->findOrFail($pema->id)->status)->toBe(StudentStatus::Active);
 
     // The confirm step names the student, the class and the day.
     $screen->call('askLeave')->assertSet('asking', 'leave')
-        ->assertSee(__('people.leave.confirm', ['name' => 'Pema Dorji', 'class' => 'V', 'day' => '2026-10-31']))
+        ->assertSee(__('people.leave.confirm', ['name' => 'Pema Dorji', 'class' => 'V', 'day' => '31 Oct 2026']))
         ->call('save')
         ->assertRedirect(route('people.students.show', ['school' => $a, 'student' => $pema, 'tab' => 'office']));
 
@@ -137,7 +149,7 @@ it('marks a student as left from the record, closing the enrolment and placement
 
     // The record now shows the leaving day, and offers re-admission instead of leaving or enrolling.
     Livewire::test(StudentShow::class, ['student' => $pema->refresh()])
-        ->assertSee(__('people.students.left_on', ['day' => '2026-10-31']))
+        ->assertSee(__('people.students.left_on', ['day' => '31 Oct 2026']))
         ->assertDontSee(yearEndPath($a, $pema, 'leave'))
         ->assertDontSee(yearEndPath($a, $pema, 'enrol'))
         ->assertSee(yearEndPath($a, $pema, 'readmit'));
@@ -145,6 +157,88 @@ it('marks a student as left from the record, closing the enrolment and placement
     // The screen for a student who has left says so, and has nothing to save.
     Livewire::test(MarkLeftScreen::class, ['student' => $pema])->assertOk()->assertSee(__('people.leave.already_left'))
         ->call('askLeave')->assertSet('asking', '');
+});
+
+it('records a leaving day in advance from the record, shows it while it is to come, and changes or cancels it', function (): void {
+    [$a] = twoSchools();
+    $s = yearEndSetup($a);
+    $pema = inSchool($a, fn (): Student => yearEndStudent('Pema', $s['va']));
+    $admin = ActsInSchool::setupAdmin($a);
+    $record = route('people.students.show', ['school' => $a, 'student' => $pema, 'tab' => 'office']);
+    $leavingOn = fn (): ?string => yearEndEnrolment($pema, $s['year'])?->leaving_on?->toDateString();
+
+    // A day after the year's last is refused under the field, in plain words; nothing is kept.
+    $refused = Livewire::test(MarkLeftScreen::class, ['student' => $pema])->set('leftOn', '2027-01-05')->call('askLeave')->call('save');
+    $refused->assertHasErrors(['leftOn']);
+    $refused->assertSee(__('people.student.left_on_after_year'))->assertNoRedirect();
+    expect($leavingOn())->toBeNull();
+
+    // 20 November, six days ahead: recorded, and the student stays active in their section.
+    Livewire::test(MarkLeftScreen::class, ['student' => $pema])->set('leftOn', '2026-11-20')->call('askLeave')->call('save')->assertRedirect($record);
+    expect(session('status'))->toBe(__('people.leave.saved_ahead', ['name' => 'Pema Dorji', 'day' => '20 Nov 2026']))
+        ->and(Student::query()->findOrFail($pema->id)->status)->toBe(StudentStatus::Active)
+        ->and($leavingOn())->toBe('2026-11-20')
+        ->and(yearEndPlacements(yearEndEnrolment($pema, $s['year']) ?? throw new LogicException('no enrolment')))->toBe([[$s['va']->id, '2026-03-01', null]]);
+
+    // The record and the list say so, plainly; re-admission is not offered, the leave screen is (to change the day).
+    Livewire::test(StudentShow::class, ['student' => $pema->refresh()])
+        ->assertSee(__('people.students.status.active'))->assertSee(__('people.students.leaving_on', ['day' => '20 Nov 2026']))
+        ->assertSee(__('people.students.leaving_button'))->assertSee(yearEndPath($a, $pema, 'leave'))->assertDontSee(yearEndPath($a, $pema, 'readmit'));
+    Livewire::test(StudentIndex::class)->assertSee(__('people.students.status.leaving', ['day' => '20 Nov 2026']))->assertSee('V');
+    Livewire::test(ReadmitScreen::class, ['student' => $pema])->assertSee(__('people.readmit.not_left'));
+
+    // The leave screen shows the day, and the form changes it.
+    $screen = Livewire::test(MarkLeftScreen::class, ['student' => $pema])
+        ->assertSet('leftOn', '2026-11-20')
+        ->assertSee(__('people.leave.pending', ['name' => 'Pema Dorji', 'day' => '20 Nov 2026']))
+        ->assertSee(__('people.leave.change_submit'))->assertSee(__('people.leave.cancel_button'));
+    $screen->set('leftOn', '2026-12-04')->call('askLeave')->call('save')->assertRedirect($record);
+    expect($leavingOn())->toBe('2026-12-04');
+
+    // Cancel leaving day: asked first, then the student simply stays.
+    $screen = Livewire::test(MarkLeftScreen::class, ['student' => $pema]);
+    $screen->call('cancelLeaving')->assertNoRedirect();
+    expect($leavingOn())->toBe('2026-12-04');
+    $screen->call('askCancel')->assertSet('asking', 'cancel')
+        ->assertSee(__('people.leave.cancel_confirm', ['name' => 'Pema Dorji', 'day' => '4 Dec 2026']))->assertSee(__('people.leave.cancel_warning'))
+        ->call('cancelLeaving')->assertRedirect($record);
+    expect(session('status'))->toBe(__('people.leave.cancelled', ['name' => 'Pema Dorji']))
+        ->and($leavingOn())->toBeNull()
+        ->and(Student::query()->findOrFail($pema->id)->status)->toBe(StudentStatus::Active);
+    Livewire::test(StudentShow::class, ['student' => $pema->refresh()])->assertDontSee(__('people.students.leaving_on', ['day' => '4 Dec 2026']))->assertSee(__('people.students.leave_button'));
+    // With no day recorded there is nothing to cancel, and the screen does not offer it.
+    Livewire::test(MarkLeftScreen::class, ['student' => $pema])->assertDontSee(__('people.leave.cancel_button'))->call('askCancel')->assertSet('asking', '');
+
+    // A user who may not manage students can do none of it.
+    ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, Role::Facilitator));
+    Livewire::test(MarkLeftScreen::class, ['student' => $pema])->assertForbidden();
+    ActsInSchool::signedIn($a, $admin);
+});
+
+it('writes the settling of a leaving day that has passed as nobody\'s act, whoever enters the school first', function (): void {
+    [$a] = twoSchools();
+    $s = yearEndSetup($a);
+    $pema = inSchool($a, fn (): Student => yearEndStudent('Pema', $s['va']));
+    ActsInSchool::setupAdmin($a);
+    app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-11-20'], $pema);
+    $facilitator = ActsInSchool::userWithRole($a, Role::Facilitator);
+    ActsInSchool::none();
+
+    // 21 November: a facilitator's request is the first to enter the school.
+    http()->travelTo(CarbonImmutable::parse('2026-11-21 08:00:00', 'Asia/Thimphu'));
+    http()->actingAs($facilitator, 'web')->get("/s/{$a->slug}/students")->assertOk();
+
+    inSchool($a, function () use ($pema, $facilitator): void {
+        expect(Student::query()->findOrFail($pema->id)->status)->toBe(StudentStatus::Left);
+        $events = AuditEvent::query()->where('subject_id', $pema->id)->where('occurred_at', '>=', '2026-11-20 18:00:00')->get();
+        expect($events)->not->toBeEmpty()
+            ->and($events->pluck('actor_user_id')->unique()->all())->toBe([null])
+            ->and($events->pluck('actor_role')->unique()->all())->toBe([null])
+            // Nor the address and request of whoever opened the page.
+            ->and($events->pluck('ip')->unique()->all())->toBe([null])
+            ->and($events->pluck('request_id')->unique()->all())->toBe([null])
+            ->and(AuditEvent::query()->where('actor_user_id', $facilitator->id)->count())->toBe(0);
+    });
 });
 
 it('asks what to do with a coming-year enrolment only when there is one, and does it', function (): void {
@@ -177,8 +271,8 @@ it('asks what to do with a coming-year enrolment only when there is one, and doe
         ->and(yearEndEnrolment($close, $s['year'])?->status)->toBe(EnrolmentStatus::Left);
     // The record shows the day they left, not the day the coming-year enrolment was closed on.
     Livewire::test(StudentShow::class, ['student' => $close->refresh()])
-        ->assertSee(__('people.students.left_on', ['day' => '2026-11-14']))
-        ->assertDontSee(__('people.students.left_on', ['day' => '2027-01-01']));
+        ->assertSee(__('people.students.left_on', ['day' => '14 Nov 2026']))
+        ->assertDontSee(__('people.students.left_on', ['day' => '1 Jan 2027']));
 
     // Void: the 2027 enrolment is voided.
     Livewire::test(MarkLeftScreen::class, ['student' => $void])
@@ -212,6 +306,11 @@ it('shows the leaving refusals under their fields, the fees refusal to void amon
         public function refusalToVoid(Enrolment $enrolment): FieldError
         {
             return new FieldError('enrolment', 'fees.enrolment.has_money');
+        }
+
+        public function refusalToMoveJoiningDay(Enrolment $enrolment, CarbonImmutable $to): ?FieldError
+        {
+            return null;
         }
     });
     $screen->set('leftOn', '2026-10-31')->set('upcomingEnrolment', 'void')->call('askLeave')->call('save')
@@ -475,7 +574,28 @@ it('links each skipped student on the promotion screen to enrol in a year', func
         ->and($html)->toContain(e($link($students['top'])))
         // A leaver cannot be enrolled, and the promoted are enrolled already: no link.
         ->and($html)->not->toContain(e($link($students['gone'])))
-        ->and($html)->not->toContain(e($link($students['moves'])));
+        ->and($html)->not->toContain(e($link($students['moves'])))
+        // A school that does not use Fees is told nothing about payment plans.
+        ->and($html)->not->toContain(e(__('people.promotion.done_fees')));
+});
+
+it('says after a promotion that every promoted student starts on the default plan, where the school uses Fees', function (): void {
+    [$a] = twoSchools();
+    $s = yearEndSetup($a);
+    inSchool($a, function () use ($s): void {
+        yearEndStudent('Moves', $s['va']);
+        SchoolModule::query()->updateOrCreate(['module_key' => 'fees'], ['enabled_at' => now()]);
+    });
+    app()->forgetInstance(SchoolModules::class);
+    ActsInSchool::setupAdmin($a);
+    $note = (string) __('people.promotion.done_fees');
+    expect($note)->toContain('default payment plan')->toContain('no extra fees');
+
+    // One promoted: the result says it, once the run is done and not before.
+    $page = Livewire::test(PromoteScreen::class)->call('next')->call('next')
+        ->set("map.{$s['va']->id}", $s['nextVia']->id)->set("map.{$s['vb']->id}", '')->set("map.{$s['via']->id}", '')->call('next')->call('next');
+    $page->assertSet('step', 4)->assertDontSee($note)->call('save')->assertSet('step', 5)
+        ->assertSee(trans_choice('people.promotion.done', 1))->assertSee($note);
 });
 
 it('lists the new routes in the screen permissions map', function (): void {
@@ -525,6 +645,11 @@ it('leaves the caller\'s student as it was when SaveStudent refuses after fillin
         public function refusalToVoid(Enrolment $enrolment): FieldError
         {
             return new FieldError('enrolment', 'fees.enrolment.has_money');
+        }
+
+        public function refusalToMoveJoiningDay(Enrolment $enrolment, CarbonImmutable $to): ?FieldError
+        {
+            return null;
         }
     });
 

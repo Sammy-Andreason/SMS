@@ -52,12 +52,19 @@ interface MoneyAccounts
     public function lockBalance(string $accountId): void;
 
     /**
-     * Refused with $refused unless $amount can come out of $accountId on $from without any day from $from onward ending
-     * below nothing: the lowest end-of-day balance from $from on (AccountTotals::dailyMovements()->lowest(), the balance
-     * the day before $from included) is at least $amount (plan E4, M7: the float never ends a day below nothing). Asked
-     * under lockBalance(), so what it reads cannot move meanwhile.
-     *
-     * @throws FieldError
+     * The cash guard's lock (full test walk 2, Major 1; the owner's ruling, which widens the ruling over plan note M7
+     * from the petty cash floats to cash on hand): lockBalance() on $accountId when it is a live cash on hand or petty
+     * cash account, the accounts money may not leave beyond what they hold; whether it is one. A bank account takes no
+     * lock and is never checked (an overdraft is real).
      */
-    public function assertHolds(string $accountId, CarbonImmutable $from, Money $amount, FieldError $refused): void;
+    public function lockCash(string $accountId): bool;
+
+    /**
+     * What can leave $accountId on $from without any day from $from onward ending below nothing: the lowest end-of-day
+     * balance from $from on (AccountTotals::dailyMovements()->lowest(), the balance the day before $from included; plan
+     * E4, M7: a float never ends a day below nothing), and nothing when that is below nothing already. Asked under
+     * lockCash() or lockBalance(), so what it reads cannot move meanwhile, by a writer that names the figure in its
+     * refusal (a petty cash voucher, a transfer and its void, a cash bill payment, a cash refund).
+     */
+    public function canLeave(string $accountId, CarbonImmutable $from): Money;
 }

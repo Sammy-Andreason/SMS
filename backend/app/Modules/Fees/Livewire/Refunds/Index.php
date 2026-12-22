@@ -7,17 +7,13 @@ namespace App\Modules\Fees\Livewire\Refunds;
 use App\Modules\Fees\Actions\MarkRefundPaid;
 use App\Modules\Fees\Actions\VoidRefund;
 use App\Modules\Fees\FeesPermission;
+use App\Modules\Fees\Livewire\Refunds\Concerns\MarksPaid;
 use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\RefundMethod;
 use App\Modules\Fees\RefundStatus;
-use App\Modules\Fees\Support\DepositAccounts;
-use App\Platform\Http\FieldError;
-use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
-use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
-use App\Platform\Ui\Forms\Options;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
 use App\Platform\Ui\Table\RowAction;
@@ -41,16 +37,9 @@ use Livewire\Component;
 #[Layout('ui::layouts.school')]
 class Index extends Component
 {
-    use AsksToConfirm, HandlesFieldErrors, RequiresPermission, WithDataTable;
-
-    /** The Mark paid dialog: the method (a RefundMethod value), the account (an id among the method's), the reference and the day, as typed. */
-    public string $payMethod = '';
-
-    public string $payAccount = '';
-
-    public string $payReference = '';
-
-    public string $payOn = '';
+    use AsksToConfirm, HandlesFieldErrors, MarksPaid, RequiresPermission, WithDataTable {
+        MarksPaid::seedAsking insteadof AsksToConfirm;
+    }
 
     /** @return Builder<FeeRefund> */
     protected function query(): Builder
@@ -109,15 +98,6 @@ class Index extends Component
         return ['id', 'desc'];
     }
 
-    /** The Mark paid dialog opens on a transfer from the method's first account (render() picks it), today, with no reference. */
-    protected function seedAsking(string $question): void
-    {
-        $this->payMethod = RefundMethod::BankTransfer->value;
-        $this->payAccount = '';
-        $this->payReference = '';
-        $this->payOn = app(SchoolClock::class)->today()->toDateString();
-    }
-
     /**
      * Marks the refund the dialog is open for paid (MarkRefundPaid). A refusal that is not one of the dialog's fields
      * (the refund voided or paid meanwhile, in another tab: review M1) closes the dialog and shows above the table.
@@ -131,45 +111,20 @@ class Index extends Component
         }
         $refund = FeeRefund::query()->findOrFail($refundId);
 
-        $paid = $this->attempt(function () use ($refund): void {
-            $method = RefundMethod::tryFrom($this->payMethod) ?? throw new FieldError('method', 'fees.refund.method_invalid');
-            if (! FieldInput::isDate($this->payOn)) {
-                throw new FieldError('paid_on', 'fees.refund.paid_on_invalid');
-            }
-            app(MarkRefundPaid::class)->handle($refund, $method, $this->payAccount, $this->payReference, CarbonImmutable::parse($this->payOn));
-        }, fields: ['method' => 'payMethod', 'paid_from_account_id' => 'payAccount', 'reference' => 'payReference', 'paid_on' => 'payOn']);
-
-        if ($paid) {
-            $this->stopAsking();
+        if ($this->payFromDialog(fn (RefundMethod $method, string $account, string $reference, CarbonImmutable $on) => app(MarkRefundPaid::class)->handle($refund, $method, $account, $reference, $on))) {
             session()->flash('status', __('fees.refunds.paid_now', ['voucher' => $refund->voucher_no, 'amount' => $refund->amount->format()]));
-        } elseif ($this->refusedField === 'formError') {
-            // Not one of the dialog's fields: shown where the kit table shows a row action's refusal, as the Action
-            // worded it (its placeholders filled; C10b re-review N1), not its bare key.
-            $this->stopAsking();
-            $this->addError('rowAction', (string) $this->refusedMessage);
         }
     }
 
     public function render(): View
     {
         $asked = $this->asking === 'pay' ? FeeRefund::query()->with('student')->find($this->askingAbout) : null;
-        $accounts = [];
-        $method = RefundMethod::tryFrom($this->payMethod);
-        if ($asked !== null && $method !== null) {
-            // The accounts the method takes, read once a render; another method's account gives way to this one's first.
-            $accounts = app(DepositAccounts::class)->forRefund($method);
-            if (! isset($accounts[$this->payAccount])) {
-                $this->payAccount = (string) array_key_first($accounts);
-            }
-        }
 
         return view('fees::livewire.refunds', [
             'tab' => 'refunds',
             'table' => $this->table(),
             'asked' => $asked === null ? null : ['amount' => $asked->amount->format(), 'student' => $asked->student->fullName()],
-            'methodOptions' => Options::fromEnum(RefundMethod::class, 'fees.refund.method.'),
-            'accountOptions' => $accounts,
-            'needsReference' => $method?->needsReference() ?? true,
+            ...$this->payOptions($asked !== null),
         ])->title(__('fees.refunds.title'));
     }
 }

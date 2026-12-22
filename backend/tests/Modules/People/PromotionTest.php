@@ -314,6 +314,9 @@ it('returns the students it promoted and the ones it skipped, each with the reas
         $unplaced = enrolIn($s['va']);
         EnrolmentPlacement::query()->where('enrolment_id', enrolmentOf($unplaced, $s['y26'])?->id)->firstOrFail()->forceFill(['ends_on' => '2026-10-31'])->save();
         $repeater = enrolIn($s['va']);
+        // Leaving on a day recorded in advance, within the year: still here, and not going on to the next.
+        $leaving = enrolIn($s['va']);
+        Enrolment::query()->findOrFail(enrolmentOf($leaving, $s['y26'])?->id)->forceFill(['leaving_on' => '2026-12-10'])->save();
         // Left the school: their enrolment is closed, so they are not this year's to promote, nor skipped.
         $left = enrolIn($s['va']);
         app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-05-31'], $left);
@@ -329,6 +332,7 @@ it('returns the students it promoted and the ones it skipped, each with the reas
             $ahead->id => PromotionSkip::AlreadyEnrolled,
             $gone->id => PromotionSkip::NotActive,
             $unplaced->id => PromotionSkip::NotPlaced,
+            $leaving->id => PromotionSkip::Leaving,
         ];
         ksort($expected);
         expect($skipped)->toBe($expected);
@@ -341,7 +345,10 @@ it('returns the students it promoted and the ones it skipped, each with the reas
         // Run again: those promoted are done, the others are still skipped for the same reasons.
         $again = app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s), [$repeater->id]);
         expect($again->count())->toBe(0)
-            ->and(count($again->skipped))->toBe(4);
+            ->and(count($again->skipped))->toBe(5)
+            // Left where they were: still active in the old year, with their day.
+            ->and(enrolmentOf($leaving, $s['y26'])?->status)->toBe(EnrolmentStatus::Active)
+            ->and(enrolmentOf($leaving, $s['y27']))->toBeNull();
     });
 });
 

@@ -21,6 +21,8 @@ use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\StudentLinks;
+use App\Platform\Ui\Table\Column;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Collection;
 use Livewire\Attributes\Layout;
@@ -195,7 +197,7 @@ class Show extends Component
             ->whereNotIn('id', Enrolment::query()->where('student_id', $studentId)->closedAhead()->select('id'))
             ->max('left_on');
 
-        return is_string($day) ? substr($day, 0, 10) : null;
+        return is_string($day) ? CarbonImmutable::parse(substr($day, 0, 10))->translatedFormat(Column::DATE_FORMAT) : null;
     }
 
     private function record(): Student
@@ -236,6 +238,8 @@ class Show extends Component
             'enrolUrl' => $managers && $active && YearsToEnrol::hasFree($student->id) ? route('people.students.enrol', ['school' => $school, 'student' => $student]) : null,
             'readmitUrl' => ! $active && $this->may('people.student.readmit') ? route('people.students.readmit', ['school' => $school, 'student' => $student]) : null,
             'leftOn' => $active ? null : self::leavingDay($student->id),
+            // A leaving day recorded in advance: still here until then, and the leave screen changes or cancels it.
+            'leavingOn' => $active ? $student->leavingOn()?->translatedFormat(Column::DATE_FORMAT) : null,
             // A section change for a manager, when the student is in a section they may change (a closed year's: O18).
             'changeSectionUrl' => $managers && $enrolments !== null && ($changeable = ChangeableEnrolment::among($enrolments)) !== null && app(ChangeSection::class)->mayChangeIn($changeable)
                 ? route('people.students.change-section', ['school' => $school, 'student' => $student]) : null,

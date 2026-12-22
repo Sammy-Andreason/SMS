@@ -44,6 +44,15 @@ final readonly class PriceBook
         return DiscountRate::normalise($this->inForce($month)?->rate($plan) ?? '0');
     }
 
+    /**
+     * The plan's pay-by days in $month (pilot plan F2.1): set, a charge of the plan is issued at the full price and
+     * carries its discount as an offer; null (no version in force, no term, or none set), the discount is taken at issue.
+     */
+    public function payByDays(FeePlan $plan, CarbonImmutable $month): ?int
+    {
+        return $this->inForce($month)?->payByDays($plan);
+    }
+
     private function inForce(CarbonImmutable $month): ?PriceVersion
     {
         foreach ($this->versions as $version) {

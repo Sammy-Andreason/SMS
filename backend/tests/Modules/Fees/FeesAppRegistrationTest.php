@@ -46,9 +46,11 @@ it('declares part 3\'s permissions with their default grants', function (): void
         }
     }
 
-    // No new money control pair (P19, P39): the parent is no staff maker.
+    // No new money control pair (P19, P39): the parent is no staff maker. Six: the pilot plan's deposit pair (B2.4b) is
+    // the sixth, none of part 3's.
     $pairs = app(ModuleList::class)->manifest('fees')->roleRules['moneyControls'] ?? [];
-    expect($pairs)->toHaveCount(5);
+    expect($pairs)->toHaveCount(6)
+        ->and(array_filter($pairs, fn (array $pair): bool => array_intersect($pair, [FeesPermission::CHILD_VIEW, FeesPermission::CLAIM_CREATE, FeesPermission::CLAIM_VERIFY]) !== []))->toBe([]);
 });
 
 it('registers the four new notification types with their channels and keeps fees.overdue_reminder on sms', function (): void {

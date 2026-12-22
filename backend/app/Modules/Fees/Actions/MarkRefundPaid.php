@@ -49,8 +49,9 @@ use LogicException;
  * refund paid with exactly these details and does nothing; paid with others, it is `form`, `fees.refund.paid_changed`.
  *
  * Lock order (design 5.5): the student FOR KEY SHARE, their fee enrolments FOR UPDATE, the refund and its line's
- * payment FOR UPDATE (Concerns\HandlesRefunds::lockRefund()), the month of $paidOn FOR SHARE (Periods::lockOpen), then
- * the voucher number before the journal's (counter order).
+ * payment FOR UPDATE (Concerns\HandlesRefunds::lockRefund()), the balance lock of the account paid from when it is
+ * cash on hand (MoneyAccounts::lockCash(), before the month, as every other writer of that balance), the month of
+ * $paidOn FOR SHARE (Periods::lockOpen), then the voucher number before the journal's (counter order).
  */
 final readonly class MarkRefundPaid
 {
@@ -110,7 +111,16 @@ final readonly class MarkRefundPaid
         }
         $this->accounts->assertTakes($accountId, $method->accountKind(),
             new FieldError('paid_from_account_id', 'fees.refund.account_invalid'), new FieldError('paid_from_account_id', 'fees.refund.account_kind'));
+        // The cash guard: a refund in cash may not take cash on hand below nothing on any day from $paidOn on. Its
+        // balance lock is taken before the month, the figure read after it.
+        $fromCash = $this->accounts->lockCash($accountId);
         $year = $this->lockMonth($paidOn);
+        if ($fromCash) {
+            $available = $this->accounts->cashToGive($accountId, $paidOn);
+            if ($locked->amount->compare($available) > 0) {
+                throw new FieldError('paid_from_account_id', 'fees.refund.cash_overdrawn', ['available' => $available->format()]);
+            }
+        }
         $voucherNo = $this->numbering->formatted(self::COUNTER, self::FORMAT, $year)->number;
 
         $locked->forceFill([

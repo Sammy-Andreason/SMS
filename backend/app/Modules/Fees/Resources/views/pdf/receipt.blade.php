@@ -39,6 +39,9 @@
                     <tr><td>{{ __('fees.receipt.advance') }}</td><td class="num">{{ $student['advance'] }}</td></tr>
                 @endif
                 <tr><td><strong>{{ __('fees.receipt.still_owed') }}</strong></td><td class="num"><strong>{{ $student['stillOwed'] }}</strong></td></tr>
+                @if (($student['offer'] ?? null) !== null)
+                    <tr><td colspan="2">{{ $student['offer'] }}</td></tr>
+                @endif
             </tbody>
         </table>
     @endforeach

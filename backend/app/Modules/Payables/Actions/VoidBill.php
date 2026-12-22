@@ -8,6 +8,7 @@ use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Payables\Actions\Concerns\LocksBills;
+use App\Modules\Payables\BillApprovalTier;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\PayablesPermission;
@@ -26,7 +27,8 @@ use LogicException;
 /**
  * Voids a supplier's bill, with a reason (design 3.14; plan E2b, A4). Who, by what the bill is when it is locked
  * (decide(), the one rule, which allows() asks too):
- * - approved (posted; an opening bill too): a holder of payables.bill.approve who is none of its makers
+ * - approved (posted; an opening bill too): a holder of its tier's permission (payables.bill.approve, or
+ *   payables.bill.approve_high for a high bill: pilot plan B1.1, asked under the bill's lock) who is none of its makers
  *   (Bill::makers(): its author, every editor, its submitter; `decision|approvals.refused.maker`), since a void moves
  *   money as an approval does. Its P11 (or P12) journal is reversed under `voided`, dated the journal's day while its
  *   month is open, else today (design 3.14, A4, as VoidPayment; for an opening bill once the switch-over month is
@@ -72,7 +74,8 @@ final readonly class VoidBill
 
     public function handle(Bill $bill, ?string $reason): Bill
     {
-        $access = AccessContext::requireAny(PayablesPermission::BILL_MANAGE, PayablesPermission::BILL_APPROVE);
+        // The door takes a decider of either tier (pilot plan B1.1): the bill's own tier is asked under its lock (decide()).
+        $access = AccessContext::requireAny(PayablesPermission::BILL_MANAGE, ...BillApprovalTier::permissions());
         $this->current->require();
         $reason = FieldInput::requiredText($reason, new FieldError('reason', 'payables.bill.void_reason_required'), FieldInput::MAX_LONG_TEXT);
 
@@ -101,7 +104,7 @@ final readonly class VoidBill
 
         switch ($bill->status) {
             case BillStatus::Approved:
-                if (! $access->can(PayablesPermission::BILL_APPROVE)) {
+                if (! $access->can($bill->approval_tier->permission())) {
                     throw new AuthorizationException;
                 }
                 if ($maker) {

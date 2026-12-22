@@ -16,6 +16,8 @@ use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeClassAcceptance;
 use App\Modules\Fees\Models\FeeConcession;
 use App\Modules\Fees\Models\FeeConcessionType;
+use App\Modules\Fees\Models\FeeDeposit;
+use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentHead;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
@@ -85,6 +87,8 @@ class FeesServiceProvider extends ServiceProvider
             'fees.adjustment_request' => FeeAdjustmentRequest::class,
             'fees.refund' => FeeRefund::class,
             'fees.class_acceptance' => FeeClassAcceptance::class,
+            'fees.deposit' => FeeDeposit::class,
+            'fees.deposit_release' => FeeDepositRelease::class,
             FeePaymentClaim::TARGET_KIND => FeePaymentClaim::class,
         ]);
     }

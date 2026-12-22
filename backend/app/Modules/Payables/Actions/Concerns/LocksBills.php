@@ -29,7 +29,8 @@ use Illuminate\Database\Eloquent\Collection;
  * 5. the money account's balance lock (Ledger MoneyAccounts::lockBalance(), a transaction advisory lock keyed by the
  *    Ledger, E4; phase E review I2): every voucher of a float and every cash count of the account takes it before it
  *    reads the balance, so two vouchers never overdraw the float between them (Banking's transfer out of a float takes
- *    the same lock); no supplier or bill is locked with it (a voucher has neither), and a voucher's void takes only
+ *    the same lock, and so does anything that takes money out of cash on hand: a bill paid in cash, PayBills, after
+ *    its bills; MoneyAccounts::lockCash()); no supplier or bill is locked with it (a voucher has neither), and a voucher's void takes only
  *    step 4 (its own row) and 6, since it puts money back (the bank account rows are F3a's, here too);
  * 5a. an account the user chose, FOR SHARE (ChartAccounts::lockPostable()): a bill line's or a
  *    voucher's expense account, at submit, approval and record, before the month (review m7); the Poster takes each

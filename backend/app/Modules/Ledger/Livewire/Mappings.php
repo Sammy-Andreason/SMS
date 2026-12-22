@@ -123,7 +123,8 @@ class Mappings extends Component
     }
 
     /**
-     * The accounts $key may point at, by SetMapping's own rule (fits()).
+     * The accounts $key may point at, by SetMapping's own rules: fits(), and for a per-party key none another such key
+     * points at (sharedWith()).
      *
      * @return array<string, string>
      */
@@ -132,7 +133,7 @@ class Mappings extends Component
         [$type, $partyKind, $systemKey] = SetMapping::keys()[$key];
         $options = [];
         foreach (LedgerAccount::query()->postable()->where('type', $type)->orderBy('code')->get() as $account) {
-            if (SetMapping::fits($account, $type, $partyKind, $systemKey)) {
+            if (SetMapping::fits($account, $type, $partyKind, $systemKey) && ($partyKind === null || SetMapping::sharedWith($key, $account->id) === null)) {
                 $options[$account->id] = $account->label();
             }
         }

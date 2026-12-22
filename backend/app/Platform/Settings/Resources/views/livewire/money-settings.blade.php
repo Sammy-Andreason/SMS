@@ -1,5 +1,6 @@
 {{--
-    The money settings ($groups: each module's name and fields, each with its name, type and label), saved together;
+    The money settings ($groups: each module's name and fields, each with its name, type, label and whether it may be
+    left blank, not set), saved together;
     and $links, the modules' own screens for money settings that need more checks (each a url and a label).
 --}}
 <div class="flex flex-col gap-5">
@@ -30,7 +31,11 @@
                     @foreach ($group['fields'] as $field)
                         @switch($field['type'])
                             @case('money')
-                                <x-ui::field.money :name="$field['name']" :label="$field['label']" required />
+                                @if ($field['nullable'])
+                                    <x-ui::field.money :name="$field['name']" :label="$field['label']" :placeholder="__('settings.money.not_set')" />
+                                @else
+                                    <x-ui::field.money :name="$field['name']" :label="$field['label']" required />
+                                @endif
                                 @break
                             @case('bool')
                                 <x-ui::field.toggle :name="$field['name']" :label="$field['label']" />

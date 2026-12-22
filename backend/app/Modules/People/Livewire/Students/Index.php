@@ -114,7 +114,10 @@ class Index extends Component
             ->badge(fn (Student $row): ?string => $row->hasAllergyNote() ? 'warn' : null);
 
         $columns[] = Column::make('status', 'people.students.status_col')
-            ->format(fn (Student $row): string => (string) __('people.students.status.'.$row->status->value))
+            // A leaving day recorded in advance shows beside the status (the year's enrolments are loaded above).
+            ->format(fn (Student $row): string => $row->relationLoaded('enrolments') && ($leaving = $row->leavingOn()) !== null
+                ? (string) __('people.students.status.leaving', ['day' => $leaving->translatedFormat(Column::DATE_FORMAT)])
+                : (string) __('people.students.status.'.$row->status->value))
             ->badge(fn (Student $row): string => $row->status === StudentStatus::Active ? 'good' : 'mute');
 
         return $columns;

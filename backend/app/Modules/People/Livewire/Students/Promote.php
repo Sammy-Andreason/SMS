@@ -15,6 +15,7 @@ use App\Modules\School\Models\Section;
 use App\Modules\School\SectionStatus;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
+use App\Platform\Settings\SchoolModules;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -217,7 +218,9 @@ class Promote extends Component
             'sections', 'map' => ['fromSections' => $this->sectionLabels($this->fromYear), 'toSections' => $this->sectionLabels($this->toYear)],
             'exceptions' => ['candidates' => $this->candidates()],
             'confirm' => ['preview' => ($preview = $this->previewOrNull(true)) === null ? null : $this->summarise($preview)],
-            default => [],
+            // After the run: where the school charges fees, plans and extra fees are chosen again each year (the
+            // accountant, 2026-12-21), so the outcome says each promoted student starts on the default plan.
+            'done' => ['feesNote' => ($this->outcome['count'] ?? 0) > 0 && app(SchoolModules::class)->isOn('fees')],
         };
 
         return view('people::livewire.promotion', $data)->title(__('people.promotion.title'));

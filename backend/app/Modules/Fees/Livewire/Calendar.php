@@ -4,19 +4,24 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Livewire;
 
+use App\Modules\Fees\Actions\AddPlanToCalendar;
 use App\Modules\Fees\Actions\CreateFeeCalendar;
 use App\Modules\Fees\Actions\RecreateFeeCalendar;
 use App\Modules\Fees\Actions\SaveInstalment;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\FeesPermission;
+use App\Modules\Fees\LeaverChargedThrough;
 use App\Modules\Fees\Models\FeePlanInstalment;
+use App\Modules\Fees\Support\CalendarPlans;
 use App\Modules\Fees\Support\CalendarUse;
 use App\Modules\Fees\Support\DefaultCalendar;
 use App\Modules\Fees\Support\FeeYear;
 use App\Modules\Fees\Support\MonthLabels;
+use App\Modules\Fees\Support\PlanDiscountLastDay;
 use App\Modules\School\Models\AcademicYear;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
+use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\Settings;
 use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
@@ -37,7 +42,12 @@ use Livewire\Component;
  * with the instalment of the year's last month in session (December), then "Create default calendar"
  * (CreateFeeCalendar, which saves the choice as `fees.calendar.last_issue_month`). Once made: per plan its rows,
  * each row's issue and due dates editable (SaveInstalment, the public save()) until a charge uses it, and
- * "Recreate" from the template and the choice (RecreateFeeCalendar, confirmed) while no row is used.
+ * "Recreate" from the template and the choice (RecreateFeeCalendar, confirmed) while no row is used, and for a plan
+ * with no rows in the year (one made before quarterly existed), "Add the plan to this year" (AddPlanToCalendar,
+ * confirmed; pilot plan F1.2), used or not. Below, whatever the year, the school's leaver rule (pilot plan F3.1:
+ * `fees.leaver.charged_through`, the month they leave or the half-year they leave in) and its fixed last day to
+ * earn a discount by paying in time (`fees.plan_discount.last_day`, a month and a day, or none), each saved with
+ * SaveSetting.
  * fees.setup.manage, re-checked on every write.
  */
 #[Layout('ui::layouts.school')]
@@ -46,7 +56,7 @@ class Calendar extends Component
     use AsksToConfirm, HandlesFieldErrors, RequiresPermission;
 
     /** Action fields shown under another name here. */
-    private const array FIELDS = ['issue_on' => 'issueOn', 'due_on' => 'dueOn', DefaultCalendar::LAST_ISSUE_MONTH => 'lastIssueMonth'];
+    private const array FIELDS = ['issue_on' => 'issueOn', 'due_on' => 'dueOn', DefaultCalendar::LAST_ISSUE_MONTH => 'lastIssueMonth', LeaverChargedThrough::SETTING => 'leaverChargedThrough', PlanDiscountLastDay::SETTING => 'lastDayDay'];
 
     /** The year shown: URL state, checked against the school's own years. */
     #[Url]
@@ -63,10 +73,48 @@ class Calendar extends Component
 
     public string $dueOn = '';
 
+    /** How far a student who leaves is charged (`fees.leaver.charged_through`, pilot plan F3.1): the school's, every year. */
+    public string $leaverChargedThrough = '';
+
+    /**
+     * The school's fixed last day to earn a discount by paying in time (`fees.plan_discount.last_day`): its month, '01'
+     * to '12', or '' for none, and its day of the month as typed.
+     */
+    public string $lastDayMonth = '';
+
+    public string $lastDayDay = '';
+
     public function mount(): void
     {
         $this->requirePermission(FeesPermission::SETUP);
         $this->load();
+        $this->leaverChargedThrough = app(Settings::class)->string(LeaverChargedThrough::SETTING);
+        [$this->lastDayMonth, $day] = explode('-', PlanDiscountLastDay::stored() ?? '-');
+        $this->lastDayDay = $day === '' ? '' : (string) (int) $day;
+    }
+
+    /** Saves the fixed last day, or none when no month is chosen (SaveSetting checks the value and fees.setup.manage). */
+    public function saveLastDay(): void
+    {
+        $this->requirePermission(FeesPermission::SETUP);
+        $value = $this->lastDayMonth === '' ? '' : $this->lastDayMonth.'-'.str_pad(trim($this->lastDayDay), 2, '0', STR_PAD_LEFT);
+
+        if ($this->attempt(fn () => app(SaveSetting::class)->handle(PlanDiscountLastDay::SETTING, $value), fields: self::FIELDS)) {
+            if ($value === '') {
+                $this->lastDayDay = '';
+            }
+            $this->showSaved(__('fees.calendar.last_day.saved'));
+        }
+    }
+
+    /** Saves the leaver rule (SaveSetting checks the value and fees.setup.manage). */
+    public function saveLeaverRule(): void
+    {
+        $this->requirePermission(FeesPermission::SETUP);
+
+        if ($this->attempt(fn () => app(SaveSetting::class)->handle(LeaverChargedThrough::SETTING, $this->leaverChargedThrough), fields: self::FIELDS)) {
+            $this->showSaved(__('fees.calendar.leaver.saved'));
+        }
     }
 
     public function updatedYear(): void
@@ -106,6 +154,32 @@ class Calendar extends Component
         if ($year !== null && $this->attempt(fn () => app(RecreateFeeCalendar::class)->handle($year, $this->choice($year)), fields: self::FIELDS)) {
             $this->load();
             $this->showSaved(__('fees.calendar.recreated'));
+        }
+    }
+
+    /** Opens the confirm dialog for adding $plan's rows to the year shown (a plan with none there). */
+    public function askAddPlan(string $plan): void
+    {
+        $this->requirePermission(FeesPermission::SETUP);
+        abort_if(FeePlan::tryFrom($plan) === null, 404);
+        $this->ask('add-plan', $plan);
+    }
+
+    /** Adds the plan the dialog was opened for (AddPlanToCalendar); only from the confirm dialog. */
+    public function addPlan(): void
+    {
+        $this->requirePermission(FeesPermission::SETUP);
+
+        $plan = FeePlan::tryFrom((string) $this->asked('add-plan'));
+        if ($plan === null) {
+            return;
+        }
+        $this->stopAsking();
+        $year = $this->yearModel();
+
+        if ($year !== null && $this->attempt(fn () => app(AddPlanToCalendar::class)->handle($year, $plan), fields: self::FIELDS)) {
+            $this->load();
+            $this->showSaved(__('fees.calendar.plan_added', ['plan' => CalendarPlans::name($plan)]));
         }
     }
 
@@ -153,7 +227,7 @@ class Calendar extends Component
 
         $plans = [];
         foreach (Options::fromEnum(FeePlan::class, 'fees.plan.') as $plan => $label) {
-            $plans[$plan] = ['label' => $label, 'rows' => []];
+            $plans[$plan] = ['value' => $plan, 'label' => $label, 'name' => CalendarPlans::name(FeePlan::from($plan)), 'rows' => []];
         }
         foreach ($rows as $row) {
             $plans[$row->plan->value]['rows'][] = [
@@ -177,7 +251,23 @@ class Calendar extends Component
             'preview' => $preview,
             'choices' => $year === null ? [] : self::choices($year),
             'endsOn' => $year?->ends_on->translatedFormat('j F Y'),
+            'leaverChoices' => Options::fromEnum(LeaverChargedThrough::class, 'fees.calendar.leaver.'),
+            'lastDayMonths' => self::monthNames(),
+            // Under the half-year rule, a year whose calendar is made with no half-yearly rows charges by the month.
+            'noHalfYears' => $year !== null && $rows !== [] && app(Settings::class)->fresh(LeaverChargedThrough::SETTING)->string(LeaverChargedThrough::SETTING) === LeaverChargedThrough::HalfYear->value
+                && ! in_array(FeePlan::HalfYearly, array_map(fn (FeePlanInstalment $row): FeePlan => $row->plan, $rows), true),
         ])->title(__('fees.calendar.title'));
+    }
+
+    /** @return array<int|string, string> '01' to '12' => the month's name (PHP keeps '10' to '12' as integers) */
+    private static function monthNames(): array
+    {
+        $names = [];
+        foreach (range(1, 12) as $month) {
+            $names[sprintf('%02d', $month)] = CarbonImmutable::parse(sprintf('2026-%02d-01', $month))->translatedFormat('F');
+        }
+
+        return $names;
     }
 
     /**

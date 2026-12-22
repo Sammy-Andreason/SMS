@@ -59,6 +59,12 @@ final class FeesPermission
      */
     public const string REMINDER_SCHEDULE = 'fees.reminder.schedule';
 
+    /** Recording a student's security deposit received (pilot plan B2.2a, spec 4.4): the accountant's. */
+    public const string DEPOSIT_RECORD = 'fees.deposit.record';
+
+    /** Approving a release of a security deposit (spec 4.1, 4.4): the principal's, never the maker's. */
+    public const string DEPOSIT_APPROVE = 'fees.deposit.approve';
+
     /** The fee reports (design 8.1, D33; C14): on screen and exported. The accountant's, the principal's, the school admin's and support's. */
     public const string REPORT_VIEW = 'fees.report.view';
 
@@ -78,5 +84,5 @@ final class FeesPermission
      *
      * @var list<string>
      */
-    public const array APPROVE = [self::CONCESSION_APPROVE, self::CANCELLATION_APPROVE, self::WRITEOFF_APPROVE, self::REFUND_APPROVE];
+    public const array APPROVE = [self::CONCESSION_APPROVE, self::CANCELLATION_APPROVE, self::WRITEOFF_APPROVE, self::REFUND_APPROVE, self::DEPOSIT_APPROVE];
 }

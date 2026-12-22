@@ -116,12 +116,12 @@ it('switching fees on starts a draft with Nu. 14,000 for every class', function 
     [$a] = twoSchools();
     ['year' => $year, 'five' => $five, 'draft' => $draft, 'tuition' => $tuition] = scheduleSchool($a);
 
-    // D1 and D2: one line, tuition for every class at Nu. 14,000 a month; the three plans with no discount. A draft,
+    // D1 and D2: one line, tuition for every class at Nu. 14,000 a month; every plan with no discount. A draft,
     // dated from the year's first month until it is published.
     expect($draft->status)->toBe(ScheduleStatus::Draft)
         ->and($draft->effective_from->toDateString())->toBe('2026-03-01')
         ->and(scheduleLines($draft))->toBe([['TUI', null, 'Nu. 14,000.00']])
-        ->and(scheduleRates($draft))->toBe(['annual' => '0.000000', 'half_yearly' => '0.000000', 'monthly' => '0.000000'])
+        ->and(scheduleRates($draft))->toBe(['annual' => '0.000000', 'half_yearly' => '0.000000', 'monthly' => '0.000000', 'quarterly' => '0.000000'])
         ->and(auditTextIn($a, $draft->id)[0])->toStartWith('fees.schedule.created ');
 
     // A draft prices nothing: nothing is charged until it is published (R2).
@@ -167,7 +167,7 @@ it('saves a draft: a class price over every class, the plan discounts, and refus
 
     saveDraft($draft, [$line($tuition, null, 14_000), $line($tuition, $five, 15_000), $line($development, null, 3_000)], ['half_yearly' => '0.05', 'annual' => '0.1']);
     expect(scheduleLines($draft))->toBe([['DEV', null, 'Nu. 3,000.00'], ['TUI', null, 'Nu. 14,000.00'], ['TUI', 'V', 'Nu. 15,000.00']])
-        ->and(scheduleRates($draft))->toBe(['annual' => '0.100000', 'half_yearly' => '0.050000', 'monthly' => '0.000000']);
+        ->and(scheduleRates($draft))->toBe(['annual' => '0.100000', 'half_yearly' => '0.050000', 'monthly' => '0.000000', 'quarterly' => '0.000000']);
 
     // The list is the whole price list: a line left out is removed (audited), one changed is updated.
     $classLine = FeeScheduleLine::query()->where('class_id', $five->id)->sole();
@@ -272,6 +272,7 @@ it('a published version cannot be changed', function (): void {
     expectViolation(fn () => FeeScheduleLine::query()->create(['fee_schedule_version_id' => $draft->id, 'fee_head_id' => $tuition->id, 'class_id' => $five->id, 'amount' => Money::ngultrum(1)]), 'fee_schedule_lines_published');
 
     expectViolation(fn () => $term->forceFill(['discount_rate' => '0.5'])->save(), 'fee_schedule_plan_terms_published');
+    expectViolation(fn () => $term->forceFill(['pay_by_days' => 30])->save(), 'fee_schedule_plan_terms_published');
     expectViolation(fn () => $term->delete(), 'fee_schedule_plan_terms_published');
     expectViolation(fn () => FeeSchedulePlanTerm::query()->create(['fee_schedule_version_id' => $draft->id, 'plan' => FeePlan::Annual, 'discount_rate' => '0.5']), 'fee_schedule_plan_terms_published');
 
@@ -356,4 +357,19 @@ it('refuses a second published version with the same effective month', function 
         // And a new year's first draft starts from the last published prices, from its own first month.
         ->and(scheduleLines($next = app(StartScheduleDraft::class)->handle(AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-03-01', 'ends_on' => '2027-12-15']))))->toBe([['TUI', null, 'Nu. 15,000.00']])
         ->and($next->effective_from->toDateString())->toBe('2027-03-01');
+});
+
+it('keeps a plan term\'s pay-by days within 0 to 366 and on a discount, in the database too (pilot plan F2.1)', function (): void {
+    [$a] = twoSchools();
+    ['draft' => $draft] = scheduleSchool($a);
+    $term = FeeSchedulePlanTerm::query()->where('fee_schedule_version_id', $draft->id)->where('plan', FeePlan::Annual)->sole();
+
+    // A writer that skipped SaveScheduleDraft meets the CHECKs.
+    expectViolation(fn () => $term->forceFill(['discount_rate' => '0.05', 'pay_by_days' => 367])->save(), 'fee_schedule_plan_terms_pay_by_days_range');
+    expectViolation(fn () => $term->forceFill(['discount_rate' => '0.05', 'pay_by_days' => -1])->save(), 'fee_schedule_plan_terms_pay_by_days_range');
+    expectViolation(fn () => $term->forceFill(['discount_rate' => '0', 'pay_by_days' => 30])->save(), 'fee_schedule_plan_terms_pay_by_needs_rate');
+
+    // Through the Action, the change is audited with the term.
+    app(SaveScheduleDraft::class)->handle($draft, [], ['annual' => '0.05'], ['annual' => 30]);
+    expect(auditTextIn($a, $term->id)[1] ?? '')->toContain('"pay_by_days":30');
 });

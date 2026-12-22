@@ -42,12 +42,15 @@ use Illuminate\Support\Carbon;
  * @property EnrolmentStatus $status
  * @property Carbon $joined_on
  * @property Carbon|null $left_on
+ * @property Carbon|null $leaving_on a leaving day recorded in advance: set only while the enrolment is active and the
+ *                                   day has not passed (SaveStudent sets it, CancelLeavingDay clears it, SettleLeavingDays
+ *                                   turns it into left_on once it has passed)
  * @property-read Student $student
  * @property-read AcademicYear $academicYear
  * @property-read EnrolmentPlacement|null $currentPlacement
  * @property-read Collection<int, EnrolmentPlacement> $placements
  */
-#[Fillable(['student_id', 'academic_year_id', 'class_id', 'roll_no', 'status', 'joined_on', 'left_on'])]
+#[Fillable(['student_id', 'academic_year_id', 'class_id', 'roll_no', 'status', 'joined_on', 'left_on', 'leaving_on'])]
 #[Classified(DataClass::Master)]
 #[UseFactory(EnrolmentFactory::class)]
 class Enrolment extends Model
@@ -113,6 +116,18 @@ class Enrolment extends Model
     }
 
     /**
+     * The active enrolments with a leaving day recorded in advance (`leaving_on`): the student still attends, and
+     * leaves on that day.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function leavingAhead(Builder $query): void
+    {
+        $query->where('enrolments.status', EnrolmentStatus::Active)->whereNotNull('enrolments.leaving_on');
+    }
+
+    /**
      * The left enrolments closed on or before their year's first day: a coming-year enrolment a leaving closed before
      * it started (O13's close). ReadmitStudent voids such a one on a return; the student page does not take its day
      * as the day the student left.
@@ -155,6 +170,7 @@ class Enrolment extends Model
             'status' => EnrolmentStatus::class,
             'joined_on' => 'date',
             'left_on' => 'date',
+            'leaving_on' => 'date',
         ];
     }
 }

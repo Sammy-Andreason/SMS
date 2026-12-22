@@ -2,7 +2,9 @@
     The fee calendar of one academic year. The year picker; then, before the calendar is made, the twelve fee months
     as the default would bill them (those after the year ends marked), the choice for those, and "Create default
     calendar"; once made, a table per plan with each row's months and dates (an unused row editable in place), the
-    choice again and "Recreate" while nothing is charged.
+    choice again and "Recreate" while nothing is charged; a plan with no rows in the year offers to add them. Last, the
+    school's leaver rule (pilot plan F3.1): how far a student who leaves is charged; and its one last day to earn a
+    discount by paying in time.
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('fees.setup.eyebrow')" :title="__('fees.calendar.title')" :subtitle="__('fees.calendar.subtitle')" />
@@ -53,6 +55,10 @@
             @foreach ($plans as $plan)
                 <section class="ui-panel flex flex-col gap-3" aria-labelledby="calendar-{{ $loop->index }}">
                     <h2 id="calendar-{{ $loop->index }}" class="m-0 text-[18px]">{{ $plan['label'] }}</h2>
+                    @if ($plan['rows'] === [])
+                        <p class="m-0 text-muted">{{ __('fees.calendar.no_plan_rows', ['plan' => $plan['name']]) }}</p>
+                        <div><button type="button" class="ui-btn" wire:click="askAddPlan('{{ $plan['value'] }}')">{{ __('fees.calendar.add_plan', ['plan' => $plan['name']]) }}</button></div>
+                    @else
                     <div class="overflow-x-auto">
                         <table class="ui-table">
                             <thead>
@@ -95,6 +101,7 @@
                             </tbody>
                         </table>
                     </div>
+                    @endif
                 </section>
             @endforeach
 
@@ -109,6 +116,41 @@
                 @endif
             </section>
         @endif
+    @endif
+
+    <section class="ui-panel flex flex-col gap-3" aria-labelledby="calendar-leaver">
+        <h2 id="calendar-leaver" class="m-0 text-[18px]">{{ __('fees.calendar.leaver.title') }}</h2>
+        <p class="m-0 text-muted">{{ __('fees.calendar.leaver.hint') }}</p>
+        @if ($noHalfYears)
+            {{-- The half-year rule falls back to the month rule for a year with no half-yearly rows (R210; final review C, m49). --}}
+            <p class="ui-note ui-note-warn m-0" role="status">{{ __('fees.calendar.leaver.no_half_years') }}</p>
+        @endif
+        <form wire:submit="saveLeaverRule" class="flex flex-wrap items-end gap-2" novalidate>
+            <div class="max-w-[360px]">
+                <x-ui::field.select name="leaverChargedThrough" :label="__('fees.calendar.leaver.label')" :options="$leaverChoices" :placeholder="false" />
+            </div>
+            <button type="submit" class="ui-btn ui-btn-primary">{{ __('ui.form.save') }}</button>
+        </form>
+    </section>
+
+    {{-- The school's one last day to earn a discount by paying in time (the pilot: 31 March), or none. --}}
+    <section class="ui-panel flex flex-col gap-3" aria-labelledby="calendar-last-day">
+        <h2 id="calendar-last-day" class="m-0 text-[18px]">{{ __('fees.calendar.last_day.title') }}</h2>
+        <p class="m-0 text-muted">{{ __('fees.calendar.last_day.hint') }}</p>
+        <form wire:submit="saveLastDay" class="flex flex-wrap items-end gap-2" novalidate>
+            <div class="max-w-[240px]">
+                <x-ui::field.select name="lastDayMonth" :label="__('fees.calendar.last_day.month')" :options="$lastDayMonths" :placeholder="__('fees.calendar.last_day.none')" />
+            </div>
+            <div class="max-w-[160px]">
+                <x-ui::field.text name="lastDayDay" :label="__('fees.calendar.last_day.day')" inputmode="numeric" />
+            </div>
+            <button type="submit" class="ui-btn ui-btn-primary">{{ __('ui.form.save') }}</button>
+        </form>
+    </section>
+
+    @if ($asking === 'add-plan')
+        <x-ui::confirm-dialog :message="__('fees.calendar.add_plan_confirm', ['plan' => $plans[$askingAbout]['name'] ?? ''])" :warning="__('fees.calendar.add_plan_warning')"
+            confirm="addPlan" cancel="stopAsking" :confirm-label="__('fees.calendar.add_plan', ['plan' => $plans[$askingAbout]['name'] ?? ''])" />
     @endif
 
     @if ($asking === 'recreate')

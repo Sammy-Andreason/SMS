@@ -32,6 +32,10 @@ final readonly class ReprintReceipt
             // Money these books never received has no receipt (C15 review M3).
             throw new FieldError('form', 'fees.opening.no_receipt');
         }
+        if (! $payment->hasReceipt()) {
+            // Nor has money taken from the security deposit (pilot plan B2.4a).
+            throw new FieldError('form', 'fees.payment.from_deposit.no_receipt');
+        }
         // A voided payment's copy is the VOID one, rendered from the rows and never stored (VoidReceiptPdf): audited as
         // such, with no file. store() keeps one voided meanwhile without a file too.
         $file = $payment->voided_at === null ? $this->render->store($payment) : null;

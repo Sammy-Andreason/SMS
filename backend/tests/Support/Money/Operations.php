@@ -17,20 +17,27 @@ use App\Modules\Fees\Actions\AddAdHocCharge;
 use App\Modules\Fees\Actions\ApplyAdvance;
 use App\Modules\Fees\Actions\ApproveAdjustmentRequest;
 use App\Modules\Fees\Actions\ApproveConcession;
+use App\Modules\Fees\Actions\ApproveDepositRelease;
 use App\Modules\Fees\Actions\ApproveRefund;
 use App\Modules\Fees\Actions\CancelCharge;
 use App\Modules\Fees\Actions\ConfirmPaymentClaim;
 use App\Modules\Fees\Actions\GenerateDues;
 use App\Modules\Fees\Actions\Input\PaymentLineInput;
+use App\Modules\Fees\Actions\Input\RecordDepositInput;
 use App\Modules\Fees\Actions\Input\RecordPaymentInput;
+use App\Modules\Fees\Actions\MarkDepositReleasePaid;
 use App\Modules\Fees\Actions\MarkRefundPaid;
 use App\Modules\Fees\Actions\ProposeConcession;
 use App\Modules\Fees\Actions\PublishSchedule;
+use App\Modules\Fees\Actions\RecordDeposit;
 use App\Modules\Fees\Actions\RecordOpeningArrears;
 use App\Modules\Fees\Actions\RecordOpeningCredit;
+use App\Modules\Fees\Actions\RecordOpeningDeposit;
 use App\Modules\Fees\Actions\RecordPayment;
 use App\Modules\Fees\Actions\ReissueCancelledMonths;
+use App\Modules\Fees\Actions\RejectDepositRelease;
 use App\Modules\Fees\Actions\ReleaseAllocation;
+use App\Modules\Fees\Actions\RequestDepositRelease;
 use App\Modules\Fees\Actions\RequestRefund;
 use App\Modules\Fees\Actions\RequestWriteOff;
 use App\Modules\Fees\Actions\ReverseAdjustment;
@@ -38,7 +45,10 @@ use App\Modules\Fees\Actions\SetFeePlan;
 use App\Modules\Fees\Actions\SetPlanForMany;
 use App\Modules\Fees\Actions\SettleAwayMonths;
 use App\Modules\Fees\Actions\SettleLeaver;
+use App\Modules\Fees\Actions\SettlePlanDiscount;
 use App\Modules\Fees\Actions\StartScheduleDraft;
+use App\Modules\Fees\Actions\VoidDeposit;
+use App\Modules\Fees\Actions\VoidDepositRelease;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Actions\VoidRefund;
 use App\Modules\Fees\Actions\WriteOffCharge;
@@ -46,17 +56,23 @@ use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\Calculation\CancellationPlan;
+use App\Modules\Fees\Calculation\Input\PlanDiscountFacts;
 use App\Modules\Fees\Calculation\MonthRange;
+use App\Modules\Fees\Calculation\PlanDiscountRule;
 use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\ConcessionMethod;
 use App\Modules\Fees\ConcessionStatus;
+use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\FeePlan;
+use App\Modules\Fees\LeaverChargedThrough;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeConcession;
 use App\Modules\Fees\Models\FeeConcessionType;
+use App\Modules\Fees\Models\FeeDeposit;
+use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
@@ -65,7 +81,10 @@ use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\PaymentMethod;
+use App\Modules\Fees\Posting\DepositReceived;
 use App\Modules\Fees\Queries\ChargeFactsReader;
+use App\Modules\Fees\Queries\DepositsHeld;
+use App\Modules\Fees\Queries\LeaverCharges;
 use App\Modules\Fees\Queries\NeedsAttention;
 use App\Modules\Fees\Queries\OpeningBalances;
 use App\Modules\Fees\Queries\Outstanding;
@@ -105,6 +124,7 @@ use App\Modules\Payables\Actions\SubmitBill;
 use App\Modules\Payables\Actions\VoidBill;
 use App\Modules\Payables\Actions\VoidBillPayment;
 use App\Modules\Payables\Actions\VoidPettyCashVoucher;
+use App\Modules\Payables\BillApprovalTier;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillPayment;
@@ -151,8 +171,9 @@ use Tests\Support\Pdf;
  * and returns in the month left, the month after or later; L3 a manual journal posted and reversed; L4 the opening
  * journal posted from typed figures and reversed, valid only while the switch-over month is open (with a bank's
  * outstanding items at switch-over recorded and voided, Phase F review I-3); E2a a supplier's bill
- * added (saved and submitted: at, below or above the approval limit), approved by the principal or rejected; E2b a bill
- * voided (an approved one by the principal, its journal reversed; one waiting by the accountant who made it) and a
+ * added (saved and submitted: at, below or above the approval limit), approved by the principal or rejected (by the
+ * director instead above the principal's limit, pilot plan B1.1); E2b a bill voided (an approved one by its tier's
+ * decider, its journal reversed; one waiting by the accountant who made it) and a
  * supplier's opening bill (P12), valid only while the switch-over month is open; E3 bills paid (one, several, a part,
  * with tax deducted, by transfer, cheque or cash, a closed month posted on today) and a bill payment voided (a paid
  * bill's void is then a valid refusal until its payment is voided); E4 petty cash spent (up to a little above the voucher
@@ -160,7 +181,8 @@ use Tests\Support\Pdf;
  * closed month posted on today) and a petty cash voucher voided; F1 money moved between the bank, cash on hand and the
  * petty cash float (out of the float refused when it would take any day below nothing, as a voucher is), a transfer
  * voided (a top-up already spent refused), a bank charge or interest (the default counter account or one chosen) and
- * its void; Stage 2 part 3 F5 a parent's payment claim confirmed through RecordPayment.
+ * its void; pilot plan B2.2a and B2.2b a security deposit taken and voided, and B2.3 an opening deposit, valid only
+ * while the switch-over month is open; Stage 2 part 3 F5 a parent's payment claim confirmed through RecordPayment.
  */
 final class Operations
 {
@@ -194,6 +216,9 @@ final class Operations
     /** A payment's bank date in a closed month, without "post on today's date instead" (D19). */
     public const string PAYMENT_PERIOD_CLOSED = 'received_on|'.RecordPayment::PERIOD_CLOSED;
 
+    /** A deposit's bank date in a closed month, without "post on today's date instead" (pilot plan B2.2a). */
+    public const string DEPOSIT_PERIOD_CLOSED = 'received_on|'.RecordDeposit::PERIOD_CLOSED;
+
     /**
      * Each module's share of the steps, out of 100 (review I6 d): a step first draws its module by these shares, then an
      * operation of that module by the operations' weights, so adding operations to one module never starves another
@@ -226,6 +251,7 @@ final class Operations
                 new Operation('record a payment for a closed month on today\'s date', RecordPayment::class, 2, self::paymentOnToday(...)),
                 new Operation('confirm a payment claim', ConfirmPaymentClaim::class, 2, self::claim(...)),
                 new Operation('apply advance', ApplyAdvance::class, 2, self::applyAdvance(...)),
+                new Operation('pay a pay-by charge in time', SettlePlanDiscount::class, 2, self::payInTime(...)),
                 new Operation('void a payment', VoidPayment::class, 2, self::voidPayment(...)),
                 new Operation('release an allocation', ReleaseAllocation::class, 1, self::release(...)),
                 new Operation('add an ad hoc charge', AddAdHocCharge::class, 2, self::adHoc(...)),
@@ -244,6 +270,14 @@ final class Operations
                 new Operation('settle a returned student\'s months away', SettleAwayMonths::class, 3, self::settleAway(...)),
                 new Operation('record opening arrears', RecordOpeningArrears::class, 1, self::openingArrears(...)),
                 new Operation('record an opening credit', RecordOpeningCredit::class, 1, self::openingCredit(...)),
+                new Operation('take a deposit', RecordDeposit::class, 2, self::deposit(...)),
+                new Operation('void a deposit', VoidDeposit::class, 1, self::voidDeposit(...)),
+                new Operation('record an opening deposit', RecordOpeningDeposit::class, 1, self::openingDeposit(...)),
+                new Operation('ask to release a deposit', RequestDepositRelease::class, 1, self::askDepositRelease(...)),
+                new Operation('approve a deposit release', ApproveDepositRelease::class, 2, self::approveDepositRelease(...)),
+                new Operation('reject a deposit release', RejectDepositRelease::class, 1, self::rejectDepositRelease(...)),
+                new Operation('pay a deposit release', MarkDepositReleasePaid::class, 2, self::payDepositRelease(...)),
+                new Operation('void a deposit release', VoidDepositRelease::class, 1, self::voidDepositRelease(...)),
             ],
             'Ledger' => [
                 new Operation('post a manual journal', PostManualJournal::class, 2, self::manualJournal(...)),
@@ -332,6 +366,30 @@ final class Operations
         }, self::OPENING_REFUSED, $run->monthOf(CarbonImmutable::parse('2027-01-01')));
     }
 
+    /**
+     * One of the real school's students' opening deposit, entered by the accountant (pilot plan B2.3): up to
+     * Nu. 25,000 held for them from the switch-over date (P25, an opening journal; recorded by deposited(), so the
+     * tie of Security deposits held and the deposit voids pick it). Valid only while January 2027 is open. Picks a
+     * student with no standing opening deposit, whatever their arrears or credit; none when every student has one. A
+     * replay is refused as entered already.
+     */
+    private static function openingDeposit(MoneyProperty $run): ?Step
+    {
+        $held = OpeningBalances::depositsEnteredAmong(array_map(fn (Enrolment $enrolment): string => $enrolment->student_id, $run->enrolments));
+        $free = array_values(array_filter($run->enrolments, fn (Enrolment $enrolment): bool => ! isset($held[$enrolment->student_id])));
+        if ($free === []) {
+            return null;
+        }
+        $enrolment = $run->pick($free);
+        $amount = Money::chhetrum($run->rng->getInt(1, 2_500_000));
+
+        return new Step('record an opening deposit', "opening deposit of {$amount->format()} for {$enrolment->student_id}", function () use ($run, $enrolment, $amount): void {
+            $run->signInAccountant();
+            $run->deposited(app(RecordOpeningDeposit::class)->handle($enrolment->student_id, $amount));
+            $run->counts['opening deposits']++;
+        }, ['form|fees.opening.locked', 'student_id|fees.deposit.opening.already_entered'], $run->monthOf(CarbonImmutable::parse('2027-01-01')));
+    }
+
     /** One of the real school's enrolments whose student has no opening entry yet, or none (also when $notMyTurn). */
     private static function withoutOpening(MoneyProperty $run, bool $notMyTurn): ?Enrolment
     {
@@ -368,7 +426,7 @@ final class Operations
             $draft->load(['lines', 'terms']);
             $tui = FeeHead::query()->where('code', 'TUI')->sole()->id;
             $lines = array_map(fn (array $line): array => ['head_id' => $line['head_id'], 'class_id' => $line['class_id'], 'amount' => $line['head_id'] === $tui ? $tuition : $line['amount']], $draft->priceLines());
-            app(PublishSchedule::class)->handle($draft, $from, $lines, $draft->rates());
+            app(PublishSchedule::class)->handle($draft, $from, $lines, $draft->rates(), $draft->payBy());
             $run->counts['schedules published']++;
         }, ['effective_from|fees.schedule.month_taken', 'form|fees.schedule.not_draft'], null);
     }
@@ -400,6 +458,7 @@ final class Operations
             }
             $run->counts['plans set']++;
             $run->counts['plans set for two'] += count($enrolments) > 1 ? 1 : 0;
+            $run->counts['quarterly plans set'] += $plan === FeePlan::Quarterly ? 1 : 0;
         }, ['from_month|fees.enrolment.month_charged', 'from_month|fees.enrolment.month_after_period', 'from_month|fees.setup.month_charged_for', 'from_month|fees.setup.month_after_period_for'], null);
     }
 
@@ -520,6 +579,234 @@ final class Operations
     }
 
     /**
+     * What one of the run's charges with a live plan discount offer still needs to earn it, paid by the accountant
+     * for its student on a day up to a fortnight before its last day (never after today), split to that charge alone
+     * (pilot plan F2.2): its in-time room, capped at what is owed, so the payment's P6 is followed by P23 when nothing
+     * late stands in the way (recorded by paid()). None while no offer is live (an odd seed publishes no pay-by days).
+     * Its day in a closed month is a valid refusal; a replay sends the same form again and changes nothing.
+     */
+    private static function payInTime(MoneyProperty $run): ?Step
+    {
+        $live = array_values(array_filter(Outstanding::planDiscountFacts(array_keys($run->charges)), fn (PlanDiscountFacts $facts): bool => $facts->live()));
+        if ($live === []) {
+            return null;
+        }
+        $facts = $run->pick($live);
+        $by = $facts->offerBy ?? throw new LogicException('A live offer has its last day.');
+        $on = min($by->subDays($run->rng->getInt(0, 14)), CalendarDay::of(app(SchoolClock::class)->today()));
+        $owed = Outstanding::of(FeeCharge::query()->whereKey($facts->chargeId)->get())[$facts->chargeId] ?? Money::zero();
+        $pay = PlanDiscountRule::inTimeRoom($facts->amount, $facts->concessions, $facts->offer ?? Money::zero(), $facts->inTimePaid)->min($owed);
+        if (! $pay->isPositive()) {
+            return null;
+        }
+        $id = (string) Str::uuid7();
+        $in = new RecordPaymentInput($id, $on, PaymentMethod::Mbob, $run->bankAccountId, 'MB-'.strtoupper(substr(str_replace('-', '', $id), -12)), null, null,
+            [new PaymentLineInput($facts->studentId, $pay, [['chargeId' => $facts->chargeId, 'amount' => $pay]])], false);
+
+        return new Step('pay a pay-by charge in time', "pay {$pay->format()} on charge {$facts->chargeId} on {$on->toDateString()}, its offer by {$by->toDateString()}", function () use ($run, $in): void {
+            $run->signInAccountant();
+            $run->paid(app(RecordPayment::class)->handle($in));
+        }, [self::PAYMENT_PERIOD_CLOSED], $run->monthOf($on));
+    }
+
+    /**
+     * A security deposit taken by the accountant for one of the real school's students (pilot plan B2.2a, P24, recorded
+     * by deposited()), made up as the step is picked: up to Nu. 25,000, by transfer into the bank with its own journal
+     * number, or in cash; one time in four on the journal number of a standing fee payment into the bank, as "the same
+     * transfer" (R22), when there is one. On a day of the run's months up to today; its day in a closed month is a
+     * valid refusal. A replay sends the same form again and changes nothing.
+     */
+    private static function deposit(MoneyProperty $run): Step
+    {
+        $on = min($run->date(), CalendarDay::of(app(SchoolClock::class)->today()));
+        $student = $run->pick($run->enrolments)->student_id;
+        $amount = Money::chhetrum($run->rng->getInt(1, 2_500_000));
+        $id = (string) Str::uuid7();
+        $cash = $run->rng->getInt(0, 3) === 0;
+        $shared = null;
+        if (! $cash && $run->rng->getInt(1, 4) === 1) {
+            $shared = FeePayment::query()->whereKey(array_keys($run->payments))->whereNull('voided_at')->where('deposit_account_id', $run->bankAccountId)
+                ->where('method', '<>', PaymentMethod::Cheque->value)->whereNotNull('bank_ref')->orderBy('id')->value('bank_ref');
+        }
+        $ref = $cash ? null : (is_string($shared) ? $shared : 'BT-'.strtoupper(substr(str_replace('-', '', $id), -12)));
+        $in = new RecordDepositInput($id, $student, $amount, $on, $cash ? PaymentMethod::Cash : PaymentMethod::BankTransfer, $cash ? $run->cashAccountId : $run->bankAccountId, $ref, sameTransfer: is_string($shared));
+
+        return new Step('take a deposit', "deposit of {$amount->format()} for {$student} on {$on->toDateString()}".(is_string($shared) ? ", the same transfer as {$shared}" : ''), function () use ($run, $in): void {
+            $run->signInAccountant();
+            $run->deposited(app(RecordDeposit::class)->handle($in));
+            // On a fee payment's transfer, the student may hold a deposit of that transfer already.
+        }, is_string($shared) ? [self::DEPOSIT_PERIOD_CLOSED, 'bank_ref|fees.deposit.reference_used'] : [self::DEPOSIT_PERIOD_CLOSED], $run->monthOf($on));
+    }
+
+    /**
+     * One of the run's security deposits voided by the principal (pilot plan B2.2b; D20: any day), with a reason: its
+     * P24 reversed under `voided`, on its entry date while that month is open, else today, checked here (recorded by
+     * depositVoided()). Voided already (a replay, or picked again) is a valid refusal; so is today's month closed when
+     * the deposit's is too.
+     */
+    private static function voidDeposit(MoneyProperty $run): ?Step
+    {
+        if ($run->deposits === []) {
+            return null;
+        }
+        $depositId = $run->pick(array_keys($run->deposits));
+
+        return new Step('void a deposit', "void deposit {$depositId}", function () use ($run, $depositId): void {
+            $run->signInPrincipal();
+            $deposit = FeeDeposit::query()->findOrFail($depositId);
+            $expected = app(Periods::class)->isOpen($deposit->entry_date) ? $deposit->entry_date->toDateString() : app(SchoolClock::class)->today()->toDateString();
+            app(VoidDeposit::class)->handle($deposit, 'Entered twice');
+            $on = Journal::query()->where('source_type', DepositReceived::SOURCE_TYPE)->where('source_id', $depositId)->where('source_event', VoidDeposit::EVENT)->sole()->entry_date->toDateString();
+            if ($on !== $expected) {
+                throw new LogicException("Deposit {$depositId}'s void was reversed on {$on}, not {$expected}.");
+            }
+            $run->depositVoided($deposit);
+        }, [self::PERIOD_CLOSED, 'deposit|fees.deposit.void.already_voided', 'deposit|fees.deposit.void.released'], null);
+    }
+
+    /**
+     * A release of one of the run's students' security deposits asked by the accountant (pilot plan B2.4b), today,
+     * under the form's id: of what is free of the deposits, a refund, a part kept for damages and a part used for fees
+     * (up to what the student owes), each picked or left at nothing. It posts nothing and holds its parts until
+     * decided. None while no student has anything free. A replay sends the same form again and changes nothing; one
+     * already waiting for the student, or the deposit or what is owed changed meanwhile, are valid refusals.
+     */
+    private static function askDepositRelease(MoneyProperty $run): ?Step
+    {
+        $free = [];
+        foreach (array_keys(array_filter($run->subledger->held, fn (int $held): bool => $held > 0)) as $studentId) {
+            $available = DepositsHeld::available((string) $studentId)->chhetrum;
+            if ($available > 0) {
+                $free[(string) $studentId] = $available;
+            }
+        }
+        if ($free === []) {
+            return null;
+        }
+        ksort($free);
+        $studentId = $run->pick(array_keys($free));
+        $owed = max(0, (Outstanding::perStudent()[$studentId] ?? Money::zero())->chhetrum - (Outstanding::advancePerStudent()[$studentId] ?? Money::zero())->chhetrum);
+        $left = $run->rng->getInt(1, $free[$studentId]);
+        $fees = $owed > 0 && $run->rng->getInt(0, 1) === 1 ? $run->rng->getInt(1, min($left, $owed)) : 0;
+        $damages = $left > $fees && $run->rng->getInt(0, 1) === 1 ? $run->rng->getInt(1, $left - $fees) : 0;
+        $refund = $left - $fees - $damages;
+        $id = (string) Str::uuid7();
+        [$refundM, $damagesM, $feesM] = [Money::chhetrum($refund), Money::chhetrum($damages), Money::chhetrum($fees)];
+
+        return new Step('ask to release a deposit', "ask to release {$refundM->format()} refund, {$damagesM->format()} damages, {$feesM->format()} fees of {$studentId}'s deposit", function () use ($run, $studentId, $refundM, $damagesM, $feesM, $id): void {
+            $run->signInAccountant();
+            $run->depositReleases[app(RequestDepositRelease::class)->handle($studentId, $refundM, $damagesM, $feesM, 'The student has left', $id)->id] = true;
+        }, ['form|fees.deposit.release.open_request', 'form|fees.deposit.release.more_than_held', 'fees_amount|fees.deposit.release.more_than_owed'], null);
+    }
+
+    /**
+     * One of the run's deposit releases still waiting approved by the principal, today (pilot plan B2.4b): its damages
+     * part kept (P21), its fees part a payment from the deposit (P22) whose advance pays the oldest charges at once (P8),
+     * all recorded by depositReleaseApproved(). A replay, or one decided meanwhile, is a valid refusal; so is today's
+     * month closed, and a fees part now more than the student owes.
+     */
+    private static function approveDepositRelease(MoneyProperty $run): ?Step
+    {
+        $waiting = self::depositReleasesWaiting($run);
+        if ($waiting === []) {
+            return null;
+        }
+        $releaseId = $run->pick($waiting);
+        $today = CalendarDay::of(app(SchoolClock::class)->today());
+
+        return new Step('approve a deposit release', "approve deposit release {$releaseId}", function () use ($run, $releaseId): void {
+            $run->signInPrincipal();
+            $run->depositReleaseApproved(app(ApproveDepositRelease::class)->handle(FeeDepositRelease::query()->findOrFail($releaseId)));
+        }, [self::PERIOD_CLOSED, 'decision|fees.deposit.release.not_requested', 'decision|fees.deposit.release.more_than_owed_now'], $run->monthOf($today));
+    }
+
+    /**
+     * One of the run's deposit releases still waiting rejected by the principal, with a reason (pilot plan B2.4b): it
+     * posts nothing and frees its parts. A replay, or one decided meanwhile, is a valid refusal.
+     */
+    private static function rejectDepositRelease(MoneyProperty $run): ?Step
+    {
+        $waiting = self::depositReleasesWaiting($run);
+        if ($waiting === []) {
+            return null;
+        }
+        $releaseId = $run->pick($waiting);
+
+        return new Step('reject a deposit release', "reject deposit release {$releaseId}", function () use ($run, $releaseId): void {
+            $run->signInPrincipal();
+            app(RejectDepositRelease::class)->handle(FeeDepositRelease::query()->findOrFail($releaseId), 'Damages not yet assessed');
+            $run->counts['deposit releases rejected']++;
+        }, ['decision|fees.deposit.release.not_requested'], null);
+    }
+
+    /**
+     * The refund part of one of the run's approved deposit releases paid by the accountant, today (pilot plan B2.5):
+     * by transfer from the bank or in cash, under the next RF- number, P20 posted (recorded by depositReleasePaid()). A
+     * replay sends the same details and changes nothing; one voided meanwhile is a valid refusal, and so is today's
+     * month closed.
+     */
+    private static function payDepositRelease(MoneyProperty $run): ?Step
+    {
+        $approved = array_values(FeeDepositRelease::query()->whereKey(array_keys($run->depositReleases))->where('status', DepositReleaseStatus::Approved)
+            ->where('refund_amount', '>', 0)->orderBy('id')->get(['id'])->map(fn (FeeDepositRelease $release): string => $release->id)->all());
+        if ($approved === []) {
+            return null;
+        }
+        $releaseId = $run->pick($approved);
+        $cash = $run->rng->getInt(0, 2) === 0;
+        $today = CalendarDay::of(app(SchoolClock::class)->today());
+
+        return new Step('pay a deposit release', "pay deposit release {$releaseId}".($cash ? ' in cash' : ' by transfer'), function () use ($run, $releaseId, $cash, $today): void {
+            $run->signInAccountant();
+            $release = FeeDepositRelease::query()->findOrFail($releaseId);
+            app(MarkDepositReleasePaid::class)->handle($release, $cash ? RefundMethod::Cash : RefundMethod::BankTransfer, $cash ? $run->cashAccountId : $run->bankAccountId,
+                $cash ? null : 'TR-'.strtoupper(substr(str_replace('-', '', $releaseId), -10)), $today);
+            $run->depositReleasePaid($release, $cash);
+        }, ['paid_on|fees.deposit.release.period_closed', 'release|fees.deposit.release.not_approved', 'paid_from_account_id|fees.deposit.release.cash_overdrawn'], $run->monthOf($today));
+    }
+
+    /**
+     * One of the run's deposit releases not yet rejected or void, voided (pilot plan B2.5, R37): a waiting one by the
+     * accountant, an approved or paid one by the accountant where the same-day rule lets her and by the principal
+     * otherwise (any day). One waiting posts nothing; one approved or paid has P20 and P21
+     * reversed (`refund_voided`, `kept_voided`) and its payment from the deposit voided (P22 and each P8 reversed, its
+     * allocations released), recorded by depositReleaseVoided(). Voided already (a replay), a fee refund holding part of
+     * its payment (R120), and today's month closed when a reversal's own month is closed too, are valid refusals.
+     */
+    private static function voidDepositRelease(MoneyProperty $run): ?Step
+    {
+        $live = array_values(FeeDepositRelease::query()->whereKey(array_keys($run->depositReleases))->whereIn('status', DepositReleaseStatus::holdingValues())
+            ->orderBy('id')->get(['id'])->map(fn (FeeDepositRelease $release): string => $release->id)->all());
+        if ($live === []) {
+            return null;
+        }
+        $releaseId = $run->pick($live);
+
+        return new Step('void a deposit release', "void deposit release {$releaseId}", function () use ($run, $releaseId): void {
+            $release = FeeDepositRelease::query()->findOrFail($releaseId);
+            // The accountant wherever the same-day rule lets her (a waiting release; an approved one on the day it was
+            // decided; a paid one when it was also marked paid that day: C-8, C-15), so her path runs too (final review
+            // A, m27); the principal otherwise, on any day. A replay finds it void and is refused as voided already
+            // before any permission is asked (ruling C-9), whoever retries it. No draw is taken here.
+            $run->signInAccountant();
+            if (! app(VoidDepositRelease::class)->allows($release)) {
+                $run->signInPrincipal();
+            }
+            $status = $release->status;
+            $payment = $release->fee_payment_id === null ? null : FeePayment::query()->findOrFail($release->fee_payment_id);
+            $before = $payment === null || $payment->voided_at !== null ? null : $run->beforeVoid($payment);
+            app(VoidDepositRelease::class)->handle($release, 'Entered by mistake');
+            $run->depositReleaseVoided($release, $status, $before);
+        }, [self::PERIOD_CLOSED, 'release|fees.deposit.release.void.already_voided', 'release|fees.deposit.release.void.refund_held'], null);
+    }
+
+    /** @return list<string> the run's deposit releases still waiting for a decision, by id */
+    private static function depositReleasesWaiting(MoneyProperty $run): array
+    {
+        return array_values(FeeDepositRelease::query()->whereKey(array_keys($run->depositReleases))->where('status', DepositReleaseStatus::Requested)->orderBy('id')->get(['id'])->map(fn (FeeDepositRelease $release): string => $release->id)->all());
+    }
+
+    /**
      * A parent's payment proof (F5): a waiting claim made by factory for one of the real school's students, by mBoB or
      * MPay, on a day of the run's months up to today, for part of what they owe or up to half as much again (advance),
      * with a journal number of its own (all digits, so never one of payment()'s), then confirmed by the accountant into
@@ -579,7 +866,7 @@ final class Operations
             $before = $run->beforeVoid($payment);
             app(VoidPayment::class)->handle($payment, 'The transfer was reversed');
             $run->voided($before);
-        }, [self::PERIOD_CLOSED, 'payment|fees.payment.void.already_voided', 'payment|fees.payment.void.refund_held'], null);
+        }, [self::PERIOD_CLOSED, 'payment|fees.payment.void.already_voided', 'payment|fees.payment.void.refund_held', 'payment|fees.payment.void.from_deposit'], null);
     }
 
     /**
@@ -602,6 +889,9 @@ final class Operations
             $run->signInAccountant();
             app(ReleaseAllocation::class)->handle(FeeAllocation::query()->findOrFail($allocationId), 'The charge was cancelled');
             $run->released($allocationId);
+            // Its plan discount made right (pilot plan F2.3): surplus in-time money moved back, then the discount taken
+            // back, or given when late money went.
+            $run->afterUndo([]);
         }, [self::PERIOD_CLOSED, 'allocation|fees.allocation.release.not_in_force', 'allocation|fees.allocation.release.payment_voided'], $run->monthOf($today));
     }
 
@@ -834,8 +1124,8 @@ final class Operations
             $run->signInAccountant();
             app(MarkRefundPaid::class)->handle($refund, $cash ? RefundMethod::Cash : RefundMethod::BankTransfer, $cash ? $run->cashAccountId : $run->bankAccountId,
                 $cash ? null : 'TR-'.strtoupper(substr(str_replace('-', '', $refundId), -10)), $today);
-            $run->refundPaid($refundId);
-        }, ['paid_on|fees.refund.period_closed', 'refund|fees.refund.not_approved'], $run->monthOf($today));
+            $run->refundPaid($refundId, $cash);
+        }, ['paid_on|fees.refund.period_closed', 'refund|fees.refund.not_approved', 'paid_from_account_id|fees.refund.cash_overdrawn'], $run->monthOf($today));
     }
 
     /**
@@ -863,7 +1153,8 @@ final class Operations
     /**
      * One of the run's students still in the school leaves (SaveStudent), their dues first generated to today (P1, as
      * the generate operation does), on a day in the first half of the time from the start of their current placement to
-     * the end of last month: dues stop at the leaving month; the leave itself posts nothing. None while every one has left.
+     * the end of last month: dues stop at the leaving month (or, on a seed charging leavers through the half-year, pilot
+     * plan F3.1, at its end); the leave itself posts nothing. None while every one has left.
      */
     private static function leave(MoneyProperty $run): ?Step
     {
@@ -916,13 +1207,30 @@ final class Operations
 
         return new Step('settle a leaver', "settle the leaver {$enrolment->student_id}", function () use ($run, $enrolment): void {
             $before = self::inForceOf($enrolment);
+            // A charge with a plan discount in force and no concession is paid in time less the discount, which is less
+            // than any month's share, so nothing on it is owed and no month of it can go without releasing money paid: a
+            // settlement never cancels, asks or takes back anything there (F2.3 review I2, pilot plan R198), under either
+            // rule. (With a large concession a month's net can be under the discount, and R31's take-back may apply.)
+            $discounted = self::discountedOf(array_keys($before));
+            $touched = fn (): int => FeeChargeAdjustment::query()->whereIn('fee_charge_id', $discounted)->where('kind', AdjustmentKind::Cancellation)->count()
+                + FeeAdjustmentRequest::query()->whereIn('fee_charge_id', $discounted)->count();
+            $untouched = $touched();
+            // Of those, the ones the settlement reads (a month after the one charged through): only these test R198.
+            $read = array_values(array_intersect($discounted, LeaverCharges::toSettle(Enrolment::query()->findOrFail($enrolment->id))->get()->map(fn (FeeCharge $charge): string => $charge->id)->all()));
             try {
                 $run->signInAccountant();
-                app(SettleLeaver::class)->handle(FeeEnrolment::query()->where('enrolment_id', $enrolment->id)->sole(), 'Left the school');
+                $made = app(SettleLeaver::class)->handle(FeeEnrolment::query()->where('enrolment_id', $enrolment->id)->sole(), 'Left the school');
                 $run->signInPrincipal();
                 // This student's requests only: another's left waiting (stale when it was asked) is not this step's to approve.
                 foreach (FeeAdjustmentRequest::query()->whereNotNull('leaving_from')->whereIn('fee_charge_id', array_keys($before))->where('status', AdjustmentRequestStatus::Submitted)->orderBy('id')->get() as $request) {
                     app(ApproveAdjustmentRequest::class)->handle($request);
+                }
+                Assert::assertSame($untouched, $touched(), 'A leaver\'s settlement cancelled or asked to cancel on a charge whose plan discount was in force.');
+                Assert::assertSame($discounted, self::discountedOf($discounted), 'A leaver\'s settlement took back a plan discount.');
+                // Pilot plan F3.1: a settlement under the half-year rule, and a half-year leaver who keeps a discount.
+                if (app(Settings::class)->string(LeaverChargedThrough::SETTING) === LeaverChargedThrough::HalfYear->value) {
+                    $run->counts['leavers settled under the half-year rule'] += $made > 0 ? 1 : 0;
+                    $run->counts['plan discounts kept by a half-year leaver'] += $read === [] ? 0 : 1;
                 }
             } finally {
                 foreach ($before as $chargeId => $allocations) {
@@ -1052,6 +1360,21 @@ final class Operations
     }
 
     /**
+     * Of $chargeIds, those with a plan discount in force and no concession in force, in id order.
+     *
+     * @param  list<string>  $chargeIds
+     * @return list<string>
+     */
+    private static function discountedOf(array $chargeIds): array
+    {
+        $ofKind = fn (AdjustmentKind $kind): array => array_values(array_unique(Outstanding::inForce()->where('fee_charge_adjustments.kind', $kind)
+            ->whereIn('fee_charge_adjustments.fee_charge_id', $chargeIds)->orderBy('fee_charge_adjustments.fee_charge_id')->get()
+            ->map(fn (FeeChargeAdjustment $adjustment): string => $adjustment->fee_charge_id)->all()));
+
+        return array_values(array_diff($ofKind(AdjustmentKind::PlanDiscount), $ofKind(AdjustmentKind::Concession)));
+    }
+
+    /**
      * Each of $enrolment's charges the run has seen, with its allocations in force (what adjusted() is given).
      *
      * @return array<string, list<string>>
@@ -1068,7 +1391,9 @@ final class Operations
 
     /**
      * The run's charges (of $source only, when given) with something left, by id: `open` (not cancelled or written off:
-     * CancellationPlan::open) or `owed` (Queries\Outstanding); those at nothing left out.
+     * CancellationPlan::open) or `owed` (Queries\Outstanding); those at nothing left out. In the charges' id order
+     * either way, so a pick by position is the same every run: Outstanding::of() answers in no order (its read has no
+     * ORDER BY), which let seed 143 write off a different charge from one run to the next.
      *
      * @return array<string, Money>
      */
@@ -1077,7 +1402,10 @@ final class Operations
         $charges = FeeCharge::query()->whereIn('id', array_keys($run->charges))->when($source !== null, fn ($query) => $query->where('source', $source))->orderBy('id')->get();
         $left = [];
         if ($what === 'owed') {
-            $left = Outstanding::of($charges);
+            $owed = Outstanding::of($charges);
+            foreach ($charges as $charge) {
+                $left[$charge->id] = $owed[$charge->id] ?? Money::zero();
+            }
         } else {
             foreach ($charges as $charge) {
                 $left[$charge->id] = CancellationPlan::open(ChargeFactsReader::facts($charge));
@@ -1094,7 +1422,7 @@ final class Operations
      */
     private static function inForce(string $chargeId): array
     {
-        return array_values(Outstanding::allocationsInForce()->where('fee_allocations.fee_charge_id', $chargeId)->get()->map(fn (FeeAllocation $allocation): string => $allocation->id)->all());
+        return array_values(Outstanding::allocationsInForce()->where('fee_allocations.fee_charge_id', $chargeId)->orderBy('fee_allocations.id')->get()->map(fn (FeeAllocation $allocation): string => $allocation->id)->all());
     }
 
     /**
@@ -1338,7 +1666,8 @@ final class Operations
      * A supplier's bill by the accountant (E2a): one or two lines on BILL_ACCOUNTS, at the approval limit, below it or
      * above it (each a third of the time), dated in one of the run's months, with its photo; saved, then submitted. At
      * or below the limit it is approved at once (P11, on its bill date while that month is open, else today); above it,
-     * it waits for the principal. The bill is made once: a replay submits it again, refused as no longer a draft. A date
+     * it waits for the principal, or above the principal's limit (three times the approval limit in the property school,
+     * pilot plan B1.1) for the director. The bill is made once: a replay submits it again, refused as no longer a draft. A date
      * after today is a valid refusal (it then stays a draft), and so is a closed month for today too.
      */
     private static function addBill(MoneyProperty $run): Step
@@ -1380,13 +1709,13 @@ final class Operations
                 $run->counts['bills approved on submit']++;
                 self::billApproved($run, $bill);
             } else {
-                $run->counts['bills sent to the principal']++;
+                $run->counts[$bill->approval_tier === BillApprovalTier::High ? 'bills sent to a director' : 'bills sent to the principal']++;
             }
         }, [self::PERIOD_CLOSED, 'form|payables.bill.not_a_draft', 'bill_date|payables.bill.date_future'], null);
     }
 
     /**
-     * One of the run's bills waiting for the principal, approved by them (E2a): P11, on its bill date while that month
+     * One of the run's bills waiting for a decision, approved by the decider of its tier (E2a; pilot plan B1.1): P11, on its bill date while that month
      * is open, else today. None while none waits. Decided already (a replay) is a valid refusal; so is a closed month
      * for today too.
      */
@@ -1398,12 +1727,13 @@ final class Operations
         }
 
         return new Step('approve a bill', "approve bill {$billId}", function () use ($run, $billId): void {
-            $run->signInPrincipal();
-            self::billApproved($run, app(ApproveBill::class)->handle(Bill::query()->findOrFail($billId)));
+            $bill = Bill::query()->findOrFail($billId);
+            $run->signInDeciderOf($bill);
+            self::billApproved($run, app(ApproveBill::class)->handle($bill));
         }, [self::PERIOD_CLOSED, 'decision|payables.bill.not_submitted'], null);
     }
 
-    /** One of the run's bills waiting for the principal, rejected by them with a reason (E2a). Nothing posts. */
+    /** One of the run's bills waiting for a decision, rejected by the decider of its tier with a reason (E2a). Nothing posts. */
     private static function rejectBill(MoneyProperty $run): ?Step
     {
         $billId = self::billWaiting($run);
@@ -1413,13 +1743,14 @@ final class Operations
         $month = $run->monthOf(Bill::query()->findOrFail($billId)->bill_date);
 
         return new Step('reject a bill', "reject bill {$billId}", function () use ($run, $billId): void {
-            $run->signInPrincipal();
-            app(RejectBill::class)->handle(Bill::query()->findOrFail($billId), 'Not what was ordered');
+            $bill = Bill::query()->findOrFail($billId);
+            $run->signInDeciderOf($bill);
+            app(RejectBill::class)->handle($bill, 'Not what was ordered');
         }, ['decision|payables.bill.not_submitted'], $month);
     }
 
     /**
-     * One of the run's bills voided (E2b), with a reason: an approved one (an opening bill too) by the principal, none
+     * One of the run's bills voided (E2b), with a reason: an approved one (an opening bill too) by its tier's decider, none
      * of its makers, its journal reversed under `voided`, on its day while that month is open, else today (ruling I1:
      * an opening bill's too), checked here; a draft or one waiting withdrawn by the accountant who made it, posting
      * nothing (review m3). None while no bill is approved, waiting or a draft. Void already (a replay) is a valid
@@ -1436,7 +1767,7 @@ final class Operations
         return new Step('void a bill', "void bill {$billId}", function () use ($run, $billId): void {
             $bill = Bill::query()->findOrFail($billId);
             $approved = $bill->status === BillStatus::Approved;
-            $approved ? $run->signInPrincipal() : $run->signInAccountant();
+            $approved ? $run->signInDeciderOf($bill) : $run->signInAccountant();
             // Design 3.14: the reversal lands on the journal's day while its month is open, else on today.
             $original = $bill->entry_date;
             $expected = $original !== null && app(Periods::class)->isOpen($original) ? $original->toDateString() : app(SchoolClock::class)->today()->toDateString();
@@ -1484,8 +1815,9 @@ final class Operations
      * form again, the same form id, and must change nothing): one bill in full, several in full, or part of one, now and
      * then with tax deducted (below what is paid); by transfer or cheque from the bank, or in cash from cash on hand; on a
      * day of the run's months, not before the latest day its bills were entered, nor after today. A day in a closed month
-     * is refused, or (a quarter of the time) posted on today's date instead, whose month closed too is the books' own
-     * refusal. None while no supplier is owed anything.
+     * is refused, or (half the time; a quarter before pilot plan B2.4b, whose operations left it unreached in 360 seeds)
+     * posted on today's date instead, whose month closed too is the books' own refusal. None while no supplier is owed
+     * anything.
      */
     private static function payBills(MoneyProperty $run): ?Step
     {
@@ -1514,7 +1846,7 @@ final class Operations
         $today = CalendarDay::of(app(SchoolClock::class)->today());
         $latest = max(array_map(fn (array $row): string => (string) $row['bill']->entry_date?->toDateString(), $chosen));
         $on = max(min($run->date(), $today), CarbonImmutable::parse($latest));
-        $postToday = $run->rng->getInt(0, 3) === 0;
+        $postToday = $run->rng->getInt(0, 1) === 0;
         $id = (string) Str::uuid7();
         $reference = $method === PayMethod::Cash ? null : ($method === PayMethod::Cheque ? 'CHQ ' : 'FT-').strtoupper(substr(str_replace('-', '', $id), -8));
         $account = $method === PayMethod::Cash ? $run->cashAccountId : $run->bankAccountId;
@@ -1540,13 +1872,14 @@ final class Operations
             // The paid day's month closed (without the ask); with it, today's month closed too (the books' own refusal).
             // Posted on today's date, the step touches today's month, not the paid day's: the whole school is checked.
             // An opening bill above the limit not yet confirmed (review I1) is refused until the principal confirms it.
-            [self::PERIOD_CLOSED, 'paid_on|'.PayBills::PERIOD_CLOSED, 'bills|payables.payment.opening_unconfirmed'],
+            // Paid in cash beyond what cash on hand holds (the cash guard: full test walk 2, Major 1).
+            [self::PERIOD_CLOSED, 'paid_on|'.PayBills::PERIOD_CLOSED, 'bills|payables.payment.opening_unconfirmed', 'paid_from_account_id|payables.payment.cash_overdrawn'],
             $postToday ? null : $run->monthOf($on));
     }
 
     /**
      * One of the run's opening bills waiting to be confirmed (review I1: above the limit, recorded by the accountant),
-     * confirmed by the principal, none of its makers: it posts nothing, and it can be paid from then on. None while no
+     * confirmed by the decider of its tier (the principal, or the director above the principal's limit), none of its makers: it posts nothing, and it can be paid from then on. None while no
      * opening bill waits. Confirmed already (a replay) or voided meanwhile is a valid refusal.
      */
     private static function confirmOpeningBill(MoneyProperty $run): ?Step
@@ -1559,8 +1892,9 @@ final class Operations
         $billId = $run->pick($waiting);
 
         return new Step('confirm an opening bill', "confirm opening bill {$billId}", function () use ($run, $billId): void {
-            $run->signInPrincipal();
-            app(ConfirmOpeningBill::class)->handle(Bill::query()->findOrFail($billId));
+            $bill = Bill::query()->findOrFail($billId);
+            $run->signInDeciderOf($bill);
+            app(ConfirmOpeningBill::class)->handle($bill);
             $run->counts['opening bills confirmed']++;
         }, ['form|payables.opening.not_awaiting_confirmation'], null);
     }
@@ -1680,8 +2014,9 @@ final class Operations
                 $run->expectedJournals[TransferRecorded::SOURCE_TYPE." {$transfer->id} ".TransferRecorded::EVENT] = 1;
                 $run->counts['petty cash top-ups'] += $to === $run->pettyCashAccountId ? 1 : 0;
                 $run->counts['transfers out of petty cash'] += $from === $run->pettyCashAccountId ? 1 : 0;
+                $run->counts['transfers out of cash on hand'] += $from === $run->cashAccountId ? 1 : 0;
             },
-            [self::PERIOD_CLOSED, 'transferred_on|'.RecordTransfer::PERIOD_CLOSED, 'amount|banking.transfer.float_overdrawn'],
+            [self::PERIOD_CLOSED, 'transferred_on|'.RecordTransfer::PERIOD_CLOSED, 'amount|banking.transfer.float_overdrawn', 'amount|banking.transfer.cash_overdrawn'],
             $postToday ? null : $run->monthOf($on));
     }
 
@@ -1707,7 +2042,7 @@ final class Operations
                 throw new LogicException("Transfer {$transferId}'s void was reversed on {$on}, not {$expected}.");
             }
             $run->expectedJournals[TransferRecorded::SOURCE_TYPE." {$transferId} ".VoidTransfer::EVENT] = 1;
-        }, [self::PERIOD_CLOSED, 'transfer|banking.transfer.void.already_voided', 'transfer|banking.transfer.void.float_overdrawn'], null);
+        }, [self::PERIOD_CLOSED, 'transfer|banking.transfer.void.already_voided', 'transfer|banking.transfer.void.float_overdrawn', 'transfer|banking.transfer.void.cash_overdrawn'], null);
     }
 
     /**

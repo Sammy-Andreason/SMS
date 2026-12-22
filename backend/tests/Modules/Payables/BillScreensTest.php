@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\ArchiveAccount;
+use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Payables\Actions\RejectBill;
 use App\Modules\Payables\Actions\SaveBill;
@@ -27,6 +28,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\Bills;
 use Tests\Support\FeeConcessions;
 use Tests\Support\LedgerChart;
+use Tests\Support\Periods as TestPeriods;
 use Tests\Support\ScreenPermissions;
 
 /*
@@ -224,7 +226,9 @@ it('lets the principal approve or reject a bill waiting, with its photo, and nev
     $after->call('runRowAction', 'reject_bill', $other->id, 'Wrong supplier on it')->assertSee(__('ui.table.rejected'))->assertHasNoErrors();
     $after->assertDontSee('INV-1')->assertDontSee('INV-2')
         ->assertSee(__('ui.table.nothing_waiting'))->assertDontSee(__('ui.table.empty_body'));
-    $after->set('search', 'INV-9')->assertSee(__('ui.table.empty_body'))->assertDontSee(__('ui.table.nothing_waiting'));
+    // A search from the address (the list has no search box): the kit's empty title, and no "clear the filters" on a
+    // list that has none (pilot browser test, Minor 11).
+    $after->set('search', 'INV-9')->assertSee(__('ui.table.empty_title'))->assertDontSee(__('ui.table.empty_body'))->assertDontSee(__('ui.table.nothing_waiting'));
     expect([$other->refresh()->status, $other->decision_reason])->toBe([BillStatus::Rejected, 'Wrong supplier on it']);
 
     // A colleague holding both roles never sees a bill they submitted, and may not decide it from here either.
@@ -259,4 +263,64 @@ it('refuses a tampered bill id and another school\'s bill', function (): void {
         ->toThrow(CannotUpdateLockedPropertyException::class);
     http()->actingAs($accountantB)->get("/s/{$b->slug}/payables/bills/{$mine->id}/edit")->assertNotFound();
     http()->actingAs($accountantB)->get("/s/{$b->slug}/payables/bills/{$mine->id}")->assertNotFound();
+});
+
+it('says which day a bill dated in a closed month is posted on, before and after (full test walk 2, Major 5)', function (): void {
+    [$a] = twoSchools();
+    [, $accountant] = Bills::books($a);
+    $druk = Bills::supplier();
+    Carbon::setTestNow('2026-12-15 10:00:00');
+    $notice = __('payables.bill.closed_month_notice', ['month' => 'November 2026', 'date' => '15 Dec 2026']);
+
+    // While the bill's month is open the form says nothing.
+    $typed = fn () => Livewire::test(BillForm::class)->set('supplier', $druk->id)->set('description', 'Phone bill')
+        ->set('lines.0.account', LedgerChart::account('5120')->id)->set('lines.0.description', 'Phone')->set('lines.0.amount', '900')->set('photo', Bills::photo());
+    $typed()->set('billDate', '2026-11-20')->assertDontSee($notice);
+
+    TestPeriods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+
+    // The form says so as soon as the date is typed, and not for a date in an open month or one that is no date.
+    $form = $typed()->set('billDate', '2026-11-20')->assertSee($notice);
+    $form->set('billDate', '2026-12-02')->assertDontSee($notice);
+    $form->set('billDate', 'soon')->assertDontSee($notice);
+    // Today itself, late in the school's day (already the 16th in Thimphu), is in an open month: nothing to say.
+    Carbon::setTestNow('2026-12-15 19:30:00');
+    $typed()->set('billDate', '2026-12-16')->assertDontSee(__('payables.bill.closed_month_notice', ['month' => 'December 2026', 'date' => '16 Dec 2026']));
+    Carbon::setTestNow('2026-12-15 10:00:00');
+
+    // Submitted at or below the limit: approved, and the message names the day it was posted on.
+    $form->set('billDate', '2026-11-20')->call('submit')->assertHasNoErrors();
+    $bill = Bill::query()->sole();
+    $posted = __('payables.bills.approved_on_today', ['month' => 'November 2026', 'date' => '15 Dec 2026']);
+    expect(session('status'))->toBe($posted)
+        ->and([$bill->status, $bill->bill_date->toDateString(), $bill->entry_date?->toDateString()])->toBe([BillStatus::Approved, '2026-11-20', '2026-12-15'])
+        ->and(Journal::query()->where('source_id', $bill->id)->sole()->entry_date->toDateString())->toBe('2026-12-15');
+    // Its page keeps saying so; a bill posted on its own date says nothing of the kind.
+    $moved = __('payables.bill.state.posted_on_today', ['month' => 'November 2026', 'date' => '15 Dec 2026']);
+    Livewire::test(BillShow::class, ['bill' => $bill])->assertSee($moved);
+    $plain = Bills::submitted($druk, 700, 'INV-70', '2026-12-03');
+    Livewire::test(BillShow::class, ['bill' => $plain])->assertDontSee(__('payables.bill.state.posted_on_today', ['month' => 'December 2026', 'date' => '15 Dec 2026']));
+
+    // A draft's page says it before Submit, and Submit there answers with the day too.
+    $draft = Bills::draft($druk, [Bills::line('5120', 800)], '2026-11-21', 'INV-71');
+    $page = Livewire::test(BillShow::class, ['bill' => $draft])->assertSee($notice);
+    $page->call('submit')->assertHasNoErrors();
+    expect(session('status'))->toBe($posted);
+
+    // Waiting for the principal: its page and the approval's confirm step say it.
+    $waiting = Bills::submitted($druk, 40_000, 'INV-72', '2026-11-25');
+    $open = Bills::submitted($druk, 45_000, 'INV-73', '2026-12-04');
+    Livewire::test(BillShow::class, ['bill' => $waiting])->assertSee($notice);
+    Bills::principal($a);
+    $inbox = Livewire::test(BillApprovalsScreen::class);
+    $inbox->call('askRowAction', 'approve_bill', $waiting->id)->assertSee($notice);
+    Livewire::test(BillApprovalsScreen::class)->call('askRowAction', 'approve_bill', $open->id)->assertDontSee($notice);
+
+    // It promises nothing that would be refused (review M3): a date before the books begin is refused at Submit, and
+    // with today's month closed too the approval is refused, so neither is told "posted on today's date".
+    ActsInSchool::signedIn($a, $accountant);
+    $typed()->set('billDate', '2025-12-20')->assertDontSee(__('payables.bill.closed_month_notice', ['month' => 'December 2025', 'date' => '15 Dec 2026']));
+    TestPeriods::close(FiscalPeriod::query()->where('starts_on', '2026-12-01')->sole());
+    $typed()->set('billDate', '2026-11-20')->assertDontSee($notice);
+    Livewire::test(BillShow::class, ['bill' => $waiting])->assertDontSee($notice);
 });

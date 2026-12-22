@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 use App\Modules\Fees\Actions\CancelCharge;
 use App\Modules\Fees\Actions\RequestWriteOff;
+use App\Modules\Fees\Actions\SetBillingPeriod;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\People\FeesEnrolmentChangeGate;
+use App\Modules\Fees\PeriodKind;
+use App\Modules\People\Actions\ChangeJoiningDay;
 use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\Actions\VoidEnrolment;
 use App\Modules\People\Contracts\EnrolmentChangeGate;
@@ -16,6 +19,7 @@ use App\Modules\People\Models\Student;
 use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Models\AcademicYear;
 use App\Platform\Money\Money;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeCancellations;
@@ -173,4 +177,51 @@ it('refuses a leave whose coming-year enrolment would be voided with fees on it,
         ->toBe('enrolment|fees.enrolment.has_money')
         ->and(Enrolment::query()->findOrFail($pema->id)->status)->toBe(EnrolmentStatus::Active)
         ->and(Enrolment::query()->findOrFail($upcoming->id)->status)->toBe(EnrolmentStatus::Active);
+});
+
+it('lets the joining day move earlier, so the billing period can then start earlier (full test walk 2, Major 3)', function (): void {
+    ['section' => $section] = FeeDues::school();
+    // As the import leaves a student: joined on the day they were loaded.
+    $pema = FeeEnrolments::enrol($section, 'Pema', '2026-11-14');
+    $fe = FeeEnrolments::ensure($pema);
+    $fullYear = fn (): ?string => refusedWith(fn () => app(SetBillingPeriod::class)->handle($pema, PeriodKind::FullYear, CarbonImmutable::parse('2026-03-01'), CarbonImmutable::parse('2027-02-01')));
+    expect(FeeEnrolments::period($fe))->toBe(['2026-11-01', '2027-02-28', 'full_year'])
+        ->and($fullYear())->toBe('from|fees.enrolment.before_earliest');
+
+    app(ChangeJoiningDay::class)->handle($pema, CarbonImmutable::parse('2026-03-02'));
+
+    // The billing period stays as it was until the accountant moves it, which is now accepted.
+    expect(FeeEnrolments::period($fe))->toBe(['2026-11-01', '2027-02-28', 'full_year'])
+        ->and($fullYear())->toBeNull()
+        ->and(FeeEnrolments::period($fe))->toBe(['2026-03-01', '2027-02-28', 'full_year']);
+});
+
+it('refuses a joining day moved past the month fees are billed from, or past a month already charged', function (): void {
+    ['pema' => $pema] = FeeCancellations::school();
+    $move = fn (string $to): ?string => refusedWith(fn () => app(ChangeJoiningDay::class)->handle($pema, CarbonImmutable::parse($to)));
+
+    // No fee enrolment yet: nothing of Fees' hangs on the day.
+    expect($move('2026-04-10'))->toBeNull()->and($move('2026-03-01'))->toBeNull();
+
+    // Billed from March: a day in March stays free; April would leave March billed before the student joined.
+    $fe = FeeEnrolments::ensure($pema);
+    expect(FeeEnrolments::period($fe)[0])->toBe('2026-03-01')
+        ->and($move('2026-03-20'))->toBeNull()
+        ->and($move('2026-04-01'))->toBe('joined_on|fees.enrolment.joining_after_billing')
+        ->and(Enrolment::query()->findOrFail($pema->id)->joined_on->toDateString())->toBe('2026-03-20');
+
+    // Charged for every month from March, then the billing period moved to start in May: the charges for March and
+    // April still stand before it.
+    FeeDues::generate($pema, '2026-11-01');
+    app(SetBillingPeriod::class)->handle($pema, PeriodKind::Custom, CarbonImmutable::parse('2026-05-01'), CarbonImmutable::parse('2027-02-01'));
+    expect($move('2026-05-02'))->toBe('joined_on|fees.enrolment.joining_after_charge')
+        ->and($move('2026-04-02'))->toBe('joined_on|fees.enrolment.joining_after_charge');
+
+    // With those two cancelled nothing is billed before May, and the day moves; June is still charged for May.
+    foreach (FeeCharge::query()->where('enrolment_id', $pema->id)->whereDate('covers_from', '<', '2026-05-01')->get() as $charge) {
+        app(CancelCharge::class)->handle($charge, null, null, 'Billed before the student joined');
+    }
+    expect($move('2026-05-02'))->toBeNull()
+        ->and($move('2026-06-01'))->toBe('joined_on|fees.enrolment.joining_after_charge')
+        ->and(Enrolment::query()->findOrFail($pema->id)->joined_on->toDateString())->toBe('2026-05-02');
 });

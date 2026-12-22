@@ -74,7 +74,7 @@ final class StudentStatement
             }
         }
 
-        $lines = FeePaymentLine::query()->where('student_id', $student->id)->with('payment:id,receipt_no,entry_date,voided_at')->get(['id', 'fee_payment_id', 'amount']);
+        $lines = FeePaymentLine::query()->where('student_id', $student->id)->with('payment:id,receipt_no,entry_date,method,voided_at')->get(['id', 'fee_payment_id', 'amount']);
         $voided = [];
         foreach ($lines as $line) {
             if ($line->payment->voided_at !== null) {
@@ -84,7 +84,9 @@ final class StudentStatement
         $voidDays = ReversalDays::of(PaymentRecorded::SOURCE_TYPE, $voided, self::NO_REVERSAL);
         foreach ($lines as $line) {
             $payment = $line->payment;
-            $entries[] = StatementEntry::credit($payment->entry_date, 'payment', (string) __('fees.statement.row.payment', ['receipt' => $payment->receipt_no]), $payment->receipt_no, $line->amount, $line->id);
+            // Money from the security deposit is a payment row like any (pilot plan B2.4a), said as what it is.
+            $text = $payment->isFromDeposit() ? 'fees.statement.row.payment_from_deposit' : 'fees.statement.row.payment';
+            $entries[] = StatementEntry::credit($payment->entry_date, 'payment', (string) __($text, ['receipt' => $payment->receipt_no]), $payment->receipt_no, $line->amount, $line->id);
             if ($payment->voided_at !== null) {
                 $entries[] = StatementEntry::debit($voidDays[$payment->id], 'payment_voided', (string) __('fees.statement.row.payment_voided', ['receipt' => $payment->receipt_no]), $payment->receipt_no, $line->amount, $line->id);
             }

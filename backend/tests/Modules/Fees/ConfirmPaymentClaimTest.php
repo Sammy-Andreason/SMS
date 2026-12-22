@@ -3,11 +3,15 @@
 declare(strict_types=1);
 
 use App\Modules\Fees\Actions\ConfirmPaymentClaim;
+use App\Modules\Fees\Actions\Input\RecordDepositInput;
+use App\Modules\Fees\Actions\RecordDeposit;
 use App\Modules\Fees\Actions\RecordPayment;
 use App\Modules\Fees\Actions\RenderReceipt;
+use App\Modules\Fees\Actions\VoidDeposit;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\ClaimStatus;
 use App\Modules\Fees\Models\FeeAllocation;
+use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\Models\FeePaymentLine;
@@ -36,6 +40,7 @@ use App\Platform\Notifications\Models\InboxNotification;
 use App\Platform\Notifications\Models\NotificationDelivery;
 use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Tenancy\Models\School;
+use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
@@ -565,4 +570,65 @@ it('posts nothing when another clerk rejects the claim at the same moment', func
             ->and(DB::table('journals')->count())->toBe(0)
             ->and(DB::table('document_counters')->where('counter_key', ReceiptNumbers::COUNTER)->count())->toBe(0);
     });
+});
+
+/**
+ * A security deposit of Nu. 12,500 for $student by bank transfer into $account (the bank, 1100, when null) with
+ * journal number 7729 0415, received on 10 November 2026.
+ */
+function cpcDeposit(Student $student, ?string $account = null): FeeDeposit
+{
+    return app(RecordDeposit::class)->handle(new RecordDepositInput((string) Str::uuid7(), $student->id, Money::ngultrum(12_500), CarbonImmutable::parse('2026-11-10'),
+        PaymentMethod::BankTransfer, $account ?? FeePayments::account(), '7729 0415'));
+}
+
+it('refuses a number standing on a security deposit into the same account, naming the deposit, and books nothing (merge review I1)', function (): void {
+    ['pema' => $pema, 'dawa' => $dawa] = cpcSchool();
+    $deposit = cpcDeposit($pema);
+    $claim = cpcClaim($dawa);
+
+    $refusal = null;
+    try {
+        cpcConfirm($claim);
+    } catch (FieldError $e) {
+        $refusal = $e;
+    }
+
+    expect($refusal?->field.'|'.$refusal?->messageKey)->toBe('bank_ref|fees.claim.journal_on_deposit')
+        ->and($refusal?->message())->toContain($deposit->receipt_no)->toContain('10 Nov 2026')
+        ->and($claim->fresh()?->status)->toBe(ClaimStatus::Waiting)
+        ->and(FeePayment::query()->count())->toBe(0);
+});
+
+it('refuses a number standing on a security deposit into another account: one transfer is never booked twice (merge review I1)', function (): void {
+    ['pema' => $pema, 'dawa' => $dawa] = cpcSchool();
+    $other = app(AddBankAccount::class)->handle('Bhutan National Bank');
+    $deposit = cpcDeposit($pema, $other->id);
+    $claim = cpcClaim($dawa);
+
+    $refusal = null;
+    try {
+        cpcConfirm($claim);
+    } catch (FieldError $e) {
+        $refusal = $e;
+    }
+
+    expect($refusal?->field.'|'.$refusal?->messageKey)->toBe('bank_ref|fees.claim.journal_on_deposit')
+        ->and($refusal?->message())->toContain($deposit->receipt_no)
+        ->and($claim->fresh()?->status)->toBe(ClaimStatus::Waiting)
+        ->and(FeePayment::query()->count())->toBe(0)
+        // The parent's side counts it too: the number's first use is the deposit's day.
+        ->and(ClaimJournal::firstUse('77290415')?->toDateString())->toBe('2026-11-10');
+});
+
+it('lets a claim be confirmed over a voided security deposit\'s number', function (): void {
+    ['pema' => $pema, 'dawa' => $dawa] = cpcSchool();
+    $other = app(AddBankAccount::class)->handle('Bhutan National Bank');
+    $deposit = cpcDeposit($pema, $other->id);
+    $claim = cpcClaim($dawa);
+    // The accountant who recorded it voids it the same day.
+    app(VoidDeposit::class)->handle($deposit, 'Typed against the wrong family');
+
+    expect(cpcConfirm($claim)->deposit_account_id)->toBe(FeePayments::account())
+        ->and($claim->fresh()?->status)->toBe(ClaimStatus::Confirmed);
 });

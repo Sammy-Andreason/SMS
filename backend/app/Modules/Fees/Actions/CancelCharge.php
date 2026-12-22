@@ -53,7 +53,8 @@ use LogicException;
  *
  * Cancelling (apply(), for this and for the approval) follows CancellationPlan in one transaction, every step dated
  * today: the allocations to release go back to advance (ReleaseAllocation::release(), P9), the charge's concession
- * adjustments are reversed (ReverseAdjustment), the gross is cancelled (a `cancellation` adjustment, P4), the
+ * adjustments are reversed (ReverseAdjustment), a plan discount in force is taken back (SettlePlanDiscount::takeBack(),
+ * pilot plan F2.3), the gross is cancelled (a `cancellation` adjustment, P4), the
  * concessions are written again for the part kept (P3), and the money released is put back on the charge up to what
  * it still owes (P8: D22, fees paid are not refunded). `fees.charge.cancelled` is written. The charge row and its
  * months stay, so generation never issues those months again.
@@ -81,6 +82,7 @@ final readonly class CancelCharge
         private ReleaseAllocation $release,
         private ReverseAdjustment $reverse,
         private AuditWriter $audit,
+        private SettlePlanDiscount $discounts,
     ) {}
 
     public function handle(FeeCharge $charge, ?Money $amount, ?CarbonImmutable $fromMonth, string $reason, ?string $id = null): FeeAdjustmentRequest|FeeChargeAdjustment
@@ -248,6 +250,12 @@ final readonly class CancelCharge
         }
         $concessions = FeeChargeAdjustment::query()->whereIn('id', $ids(CancellationStepKind::ReverseConcession))->get()->keyBy('id');
         $this->reverse->all(array_map(fn (string $id): FeeChargeAdjustment => $concessions[$id] ?? throw new LogicException("Adjustment {$id} is not the charge's."), $ids(CancellationStepKind::ReverseConcession)), $today, $reason, $userId);
+        // A plan discount in force, taken back after the concessions and before the cancellation that ends its offer
+        // (pilot plan F2.3, R31): a planned step, the only place a cancellation takes it back (never the release above).
+        $discounts = FeeChargeAdjustment::query()->whereIn('id', $ids(CancellationStepKind::ReverseDiscount))->where('fee_charge_id', $charge->id)->get()->keyBy('id');
+        foreach ($ids(CancellationStepKind::ReverseDiscount) as $id) {
+            $this->discounts->takeBack($discounts[$id] ?? throw new LogicException("Adjustment {$id} is not the charge's."), $today, $userId);
+        }
 
         $head = $charge->head;
         $cancellation = null;
@@ -275,6 +283,7 @@ final readonly class CancelCharge
                 'leaving_to' => isset($leaving[1]) ? $leaving[1]->toDateString() : null,
                 'released' => $released->count(),
                 'reversed' => $concessions->count(),
+                'discount_taken_back' => $discounts->count(),
                 'conceded' => $conceded->chhetrum,
                 'put_back' => $putBack->chhetrum,
                 'request_id' => $request?->id,

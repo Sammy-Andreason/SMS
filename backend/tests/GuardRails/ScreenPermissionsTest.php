@@ -137,6 +137,21 @@ function screenUser(School $school, Role $role): User
     return $users[$school->id.$role->value] ??= ActsInSchool::userWithRole($school, $role);
 }
 
+/** A user of $school holding $permission (ScreenPermissions::holderOf), made once per role or permission. */
+function screenHolder(School $school, string $permission): User
+{
+    /** @var array<string, User> $users */
+    static $users = [];
+
+    $role = ScreenPermissions::roleWithOrNull($permission);
+    if ($role !== null) {
+        return screenUser($school, $role);
+    }
+    ActsInSchool::none();
+
+    return $users[$school->id.$permission] ??= ScreenPermissions::holderOf($school, $permission);
+}
+
 /** The number of audit events $school has: every write a screen can make is audited. */
 function auditCount(School $school): int
 {
@@ -205,13 +220,15 @@ it('refuses every row action of every kit table to a role that may only view the
                 }
                 foreach (ScreenPermissions::routesOf($table) as $route) {
                     $path = RouteWalker::pathFor($route, $a);
-                    foreach ($viewers as $role) {
+                    // Each route by its own permission: a screen pinned in MULTI_ROUTE_SCREENS has routes of several.
+                    $routeNeeds = (string) RouteWalker::permissionOf($route);
+                    foreach (ScreenPermissions::rolesWithout($routeNeeds) as $role) {
                         $status = RouteWalker::callAs(screenUser($a, $role), $route, $path)->getStatusCode();
                         if ($status !== 403) {
-                            $problems[] = "{$name}: /{$route->uri()} answered {$status} to a {$role->value}, who lacks [{$needs}]";
+                            $problems[] = "{$name}: /{$route->uri()} answered {$status} to a {$role->value}, who lacks [{$routeNeeds}]";
                         }
                     }
-                    $status = RouteWalker::callAs(screenUser($a, ScreenPermissions::roleWith($needs)), $route, $path)->getStatusCode();
+                    $status = RouteWalker::callAs(screenHolder($a, $routeNeeds), $route, $path)->getStatusCode();
                     if ($status !== 200) {
                         $problems[] = "{$name}: /{$route->uri()} answered {$status} to its holder";
                     }
@@ -241,6 +258,9 @@ it('refuses every row action of every kit table to a role that may only view the
             'Approvals.approve_bill' => 'payables.bill.approve',
             // The budgets waiting for the principal (G3); the route is ledger.budget.approve's too.
             'Approvals.approve_budget' => 'ledger.budget.approve',
+            // The releases of security deposits waiting for the principal (pilot plan B2.4b); the route is
+            // fees.deposit.approve's too.
+            'Approvals.approve_deposit_release' => 'fees.deposit.approve',
             // The manual journals waiting for the principal (L3, D42); the route is ledger.control.override's too.
             'Approvals.approve_journal' => 'ledger.control.override',
             'Approvals.approve_refund' => 'fees.refund.approve',
@@ -250,6 +270,7 @@ it('refuses every row action of every kit table to a role that may only view the
             'Approvals.reject' => 'fees.concession.approve',
             'Approvals.reject_bill' => 'payables.bill.approve',
             'Approvals.reject_budget' => 'ledger.budget.approve',
+            'Approvals.reject_deposit_release' => 'fees.deposit.approve',
             'Approvals.reject_journal' => 'ledger.control.override',
             'Approvals.reject_refund' => 'fees.refund.approve',
             'Approvals.reject_request' => 'fees.cancellation.approve',
@@ -281,7 +302,11 @@ it('refuses every row action of every kit table to a role that may only view the
             'Posts.publish' => 'website.manage',
             'Posts.unpublish' => 'website.manage',
             'Refunds.mark_paid' => 'fees.refund.request',
+            'Refunds.mark_release_paid' => 'fees.deposit.record',
             'Refunds.void' => 'fees.refund.request',
+            'Refunds.void_paid_release' => 'fees.deposit.approve',
+            'Refunds.void_release' => 'fees.deposit.record',
+            'Refunds.withdraw_release' => 'fees.deposit.record',
             'Sections.void' => 'school.class.manage',
             'Staff.archive' => 'people.staff.manage',
             'Staff.restore' => 'people.staff.manage',
@@ -878,7 +903,7 @@ it('refuses every owner screen, its row actions and its save to anyone but the p
  */
 it('grants the Fees approve permissions to exactly the same roles', function (): void {
     $registry = app(PermissionRegistry::class);
-    expect(FeesPermission::APPROVE)->toBe(['fees.concession.approve', 'fees.cancellation.approve', 'fees.writeoff.approve', 'fees.refund.approve']);
+    expect(FeesPermission::APPROVE)->toBe(['fees.concession.approve', 'fees.cancellation.approve', 'fees.writeoff.approve', 'fees.refund.approve', 'fees.deposit.approve']);
 
     $grants = [];
     foreach (FeesPermission::APPROVE as $permission) {

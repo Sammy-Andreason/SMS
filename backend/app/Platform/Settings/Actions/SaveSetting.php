@@ -6,19 +6,25 @@ namespace App\Platform\Settings\Actions;
 
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Http\FieldError;
+use App\Platform\Modules\ModuleList;
+use App\Platform\Settings\Contracts\SettingGuard;
 use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
+use LogicException;
 
 /**
  * Saves registered settings for the current school. A setting that declares a `permission` (or a list: any one) needs it on the
  * request's own access (AccessContext::currentCan, so a job or the console is refused), or AuthorizationException.
  * Each value must be of its setting's type exactly and pass its rules, or it is refused as
  * FieldError($key, 'settings.invalid'), and nothing is saved; an unregistered key throws UnregisteredSetting.
- * Written through the model, so each change is audited (with $reason); a value already stored writes nothing. A
- * write-once setting that holds a value refuses any other (FieldError($key, 'settings.write_once')).
+ * Written through the model, so each change is audited (with $reason); a value already stored writes nothing, nor does
+ * null for a setting with no stored row (a nullable setting not set stays not set, and nobody becomes its last changer).
+ * A write-once setting that holds a value refuses any other (FieldError($key, 'settings.write_once')). Then each module
+ * whose settings the save changes has its guards (manifest `settingGuards`, Contracts\SettingGuard) called with its
+ * changed values, under the lock and before anything is written: a refusal saves nothing.
  * The school's setting writes are serialised (Settings::lockWrites(), a transaction-scoped advisory lock), so two
  * first saves of a key cannot both insert, and an Action holding it reads a limit no save changes under it.
  *
@@ -27,7 +33,7 @@ use Illuminate\Support\Facades\DB;
  */
 final readonly class SaveSetting
 {
-    public function __construct(private CurrentSchool $current, private Settings $settings) {}
+    public function __construct(private CurrentSchool $current, private Settings $settings, private ModuleList $modules) {}
 
     public function handle(string $key, mixed $value, ?string $reason = null): void
     {
@@ -58,7 +64,7 @@ final readonly class SaveSetting
 
             // Read under the lock, so a write-once value another save stored first is seen.
             $stored = SchoolSetting::query()->whereIn('key', array_keys($values))->pluck('value', 'key')->all();
-            $changed = array_filter($values, fn (mixed $value, string $key): bool => ! array_key_exists($key, $stored) || $stored[$key] !== $value, ARRAY_FILTER_USE_BOTH);
+            $changed = array_filter($values, fn (mixed $value, string $key): bool => array_key_exists($key, $stored) ? $stored[$key] !== $value : $value !== null, ARRAY_FILTER_USE_BOTH);
 
             foreach (array_keys($changed) as $key) {
                 if ($this->settings->definition($key)->writeOnce && ($stored[$key] ?? null) !== null) {
@@ -66,12 +72,38 @@ final readonly class SaveSetting
                 }
             }
 
+            $this->guard($changed);
+
             foreach ($changed as $key => $value) {
                 $setting = SchoolSetting::query()->where('key', $key)->first() ?? new SchoolSetting(['key' => $key]);
                 $setting->value = $value;
                 $setting->withAuditReason($reason)->save();
             }
         });
+    }
+
+    /**
+     * Calls the guards of each module that owns a key of $changed with that module's changed values (the guards read
+     * what they were not handed as stored, under the lock the caller holds). A setting of no module (a Platform one)
+     * has no guard.
+     *
+     * @param  array<string, mixed>  $changed
+     */
+    private function guard(array $changed): void
+    {
+        foreach ($this->modules->all as $manifest) {
+            $values = array_intersect_key($changed, $manifest->settings);
+            if ($values === []) {
+                continue;
+            }
+            foreach ($manifest->settingGuards as $class) {
+                $guard = app($class);
+                if (! $guard instanceof SettingGuard) {
+                    throw new LogicException("[{$class}] is no setting guard.");
+                }
+                $guard->check($values, $this->settings);
+            }
+        }
     }
 
     /**

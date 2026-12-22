@@ -34,7 +34,7 @@ final readonly class Navigation
     public function __construct(private ModuleList $modules)
     {
         $items = [
-            new NavItem('school.home', 'ui.nav.home', 'home', 'school.structure.view'),
+            new NavItem('school.home', 'ui.nav.home', 'home', PermissionRegistry::HOME_VIEW),
             // "Approvals (n)" (plan M5): for a holder of approvals.view with a queue to decide; the Shell fills in n.
             new NavItem(Inbox::ROUTE, 'ui.nav.approvals', 'list', PermissionRegistry::APPROVALS_VIEW, shownWhen: InboxShown::class, group: 'home'),
         ];

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Reports;
 
+use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Queries\FeeCollections;
 use App\Modules\Ledger\Contracts\AccountTotals;
@@ -19,7 +20,10 @@ use Carbon\CarbonImmutable;
  * what has been voided of it by the time the sheet is printed beside it (so a sheet printed again after a void shows
  * it). Each deposit account's row ties the day's receipts to the debits the fee payments' journals put on that account
  * that day (AccountTotals, source `fees.payment`, review I2): the difference must be nothing. The account's other
- * debits that day (a paid refund's void, an opening balance, a manual journal) are printed beside it, apart.
+ * debits that day (a paid refund's void, an opening balance, a manual journal) are printed beside it, apart. Last, on
+ * a day that has any, the security deposits received (FeeCollections::depositsOn), each DEP receipt and their own
+ * total, in a block of their own: they are money in the drawer and the bank but not fees, so they are in none of the
+ * collection figures (the pilot accountant's answer 14 of 21 December 2026).
  */
 final class DailyCollection extends FeeReport
 {
@@ -87,6 +91,39 @@ final class DailyCollection extends FeeReport
                 'voided' => $receipt->voided ? $amount : null,
             ];
         }
+
+        // Security deposits received that day, apart: held for the family, not fees, so in no figure above.
+        $deposits = FeeCollections::depositsOn($day);
+        if ($deposits->isEmpty()) {
+            return;
+        }
+        $heldIn = app(ChartAccounts::class)->labels(array_values(array_unique($deposits->map(fn (FeeDeposit $deposit): string => (string) $deposit->deposit_account_id)->all())));
+        yield ['name' => (string) __('fees.reports.daily_collection.deposits')];
+        foreach ($deposits as $deposit) {
+            yield [
+                'name' => $deposit->receipt_no,
+                'student' => $deposit->student->fullName(),
+                'method' => (string) __('fees.payment.method.'.$deposit->method->value),
+                'account' => $heldIn[(string) $deposit->deposit_account_id] ?? '',
+                'amount' => $deposit->amount,
+                'voided' => $deposit->voided_at !== null ? $deposit->amount : null,
+            ];
+        }
+        // Cash and bank apart, as the fee collections above (accountant round 2 review, M6): a line for each way of
+        // paying, in the same order, then the total of them all.
+        $byMethod = $deposits->groupBy(fn (FeeDeposit $deposit): string => $deposit->method->value)->sortKeys();
+        foreach ($byMethod as $method => $paid) {
+            yield [
+                'name' => (string) __('fees.reports.daily_collection.deposits_by_method', ['method' => __('fees.payment.method.'.$method)]),
+                'amount' => Money::sum($paid->map(fn (FeeDeposit $deposit): Money => $deposit->amount)->all()),
+                'voided' => Money::sum($paid->map(fn (FeeDeposit $deposit): Money => $deposit->voided_at !== null ? $deposit->amount : Money::zero())->all()),
+            ];
+        }
+        yield [
+            'name' => (string) __('fees.reports.daily_collection.deposits_total'),
+            'amount' => Money::sum($deposits->map(fn (FeeDeposit $deposit): Money => $deposit->amount)->all()),
+            'voided' => Money::sum($deposits->map(fn (FeeDeposit $deposit): Money => $deposit->voided_at !== null ? $deposit->amount : Money::zero())->all()),
+        ];
     }
 
     /** @param  array<string, mixed>  $params */

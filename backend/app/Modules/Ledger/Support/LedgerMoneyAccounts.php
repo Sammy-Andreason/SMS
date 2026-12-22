@@ -51,11 +51,21 @@ final readonly class LedgerMoneyAccounts implements MoneyAccounts
         BalanceLocks::lock($accountId);
     }
 
-    public function assertHolds(string $accountId, CarbonImmutable $from, Money $amount, FieldError $refused): void
+    public function lockCash(string $accountId): bool
     {
-        if ($this->totals->dailyMovements($accountId, $from)->lowest()->compare($amount) < 0) {
-            throw $refused;
+        if (! $this->isMoneyAccount($accountId, [MoneyKind::PettyCash, MoneyKind::Cash])) {
+            return false;
         }
+        $this->lockBalance($accountId);
+
+        return true;
+    }
+
+    public function canLeave(string $accountId, CarbonImmutable $from): Money
+    {
+        $lowest = $this->totals->dailyMovements($accountId, $from)->lowest();
+
+        return $lowest->isPositive() ? $lowest : Money::zero();
     }
 
     /**

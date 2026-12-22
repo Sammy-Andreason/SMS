@@ -9,7 +9,7 @@ use App\Platform\Tenancy\Models\School;
 final readonly class ShellView
 {
     /**
-     * @param  list<array{label: string, url: string, icon: string, active: bool, group: string}>  $items  in heading order
+     * @param  list<array{label: string, url: string, icon: string, active: bool, group: string, counts: bool}>  $items  in heading order
      */
     public function __construct(
         public School $school,
@@ -25,7 +25,7 @@ final readonly class ShellView
     /**
      * The entries under their headings (live test M14), each heading once, in order: its words and its entries.
      *
-     * @return list<array{label: string, items: list<array{label: string, url: string, icon: string, active: bool, group: string}>}>
+     * @return list<array{label: string, items: list<array{label: string, url: string, icon: string, active: bool, group: string, counts: bool}>}>
      */
     public function groups(): array
     {

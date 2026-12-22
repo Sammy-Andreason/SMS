@@ -47,16 +47,16 @@ return [
             ['head' => 'TUI', 'class' => null, 'amount' => 1_400_000],
         ],
         // D2: no plan discount (rates as numeric(9,6) takes them, by FeePlan value).
-        'plan_terms' => ['monthly' => '0', 'half_yearly' => '0', 'annual' => '0'],
+        'plan_terms' => ['monthly' => '0', 'quarterly' => '0', 'half_yearly' => '0', 'annual' => '0'],
     ],
 
     'calendar' => [
         // D4: each instalment is issued on this day of its first month and due on this day of it (no grace days).
         'issue_day' => 1,
         'due_day' => 10,
-        // D2: each plan's instalments in a year and the months each covers, by FeePlan value: 12 of one month, 2 of
-        // six, 1 of twelve, so Nu. 14,000, Nu. 84,000 and Nu. 168,000 (CreateFeeCalendar in C3; the schedule
-        // screen's totals).
-        'plans' => ['monthly' => [12, 1], 'half_yearly' => [2, 6], 'annual' => [1, 12]],
+        // D2: each plan's instalments in a year and the months each covers, by FeePlan value: 12 of one month, 4 of
+        // three (pilot plan F1.1), 2 of six, 1 of twelve, so Nu. 14,000, Nu. 42,000, Nu. 84,000 and Nu. 168,000
+        // (CreateFeeCalendar in C3; the schedule screen's totals).
+        'plans' => ['monthly' => [12, 1], 'quarterly' => [4, 3], 'half_yearly' => [2, 6], 'annual' => [1, 12]],
     ],
 ];

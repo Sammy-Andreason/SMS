@@ -10,6 +10,7 @@ use App\Modules\Fees\Actions\RejectPaymentClaim;
 use App\Modules\Fees\Actions\RenderReceipt;
 use App\Modules\Fees\Actions\SaveClaimAccounts;
 use App\Modules\Fees\ClaimStatus;
+use App\Modules\Fees\DuplicateWarningKind;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentClaim;
@@ -30,6 +31,7 @@ use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\OffersPostOnToday;
 use App\Platform\Ui\Forms\OpensFiles;
 use App\Platform\Ui\Forms\RequiresPermission;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
@@ -91,6 +93,9 @@ class Index extends Component
     #[Locked]
     public ?string $confirmedPaymentId = null;
 
+    /** @var array{string, array{refusal: string|null, elsewhere: string|null, warnings: list<string>}}|null this request's numberCheck(), with the claim and account it is of (not kept between requests; nothing is written between askConfirm() and the render) */
+    private ?array $numberMemo = null;
+
     public function boot(): void
     {
         $this->requirePermission(FeesPermission::CLAIM_VERIFY);
@@ -151,6 +156,10 @@ class Index extends Component
         $this->requirePermission(FeesPermission::PAYMENT_RECORD);
         $claim = $this->opened();
         if ($claim === null || ! $this->attempt(fn () => $this->chosenAccount(), fields: ['deposit_account_id' => 'account'])) {
+            return;
+        }
+        // A number the confirm would refuse (shown in the panel, which then offers no Confirm): nothing is asked.
+        if (self::refused($this->numberCheck($claim))) {
             return;
         }
         $this->ask('confirm', $claim->id);
@@ -240,7 +249,10 @@ class Index extends Component
         };
         $total = (clone $claims)->reorder()->count();
         $list = $claims->limit(self::SHOWN)->get();
-        $owes = Outstanding::totals(Outstanding::openCharges(array_values(array_unique($list->map(fn (FeePaymentClaim $claim): string => $claim->student_id)->all()))));
+        $open = Outstanding::openCharges(array_values(array_unique($list->map(fn (FeePaymentClaim $claim): string => $claim->student_id)->all())));
+        // What money paid on the claim's day would settle (final review B, M9): the net price on a charge whose offer
+        // that day is in time, so a claim paid in time is not shown beside the full price.
+        $owes = fn (FeePaymentClaim $claim): Money => Outstanding::totals([$claim->student_id => $open[$claim->student_id] ?? []], CarbonImmutable::parse($claim->paid_on->toDateString()))[$claim->student_id];
         $opened = $this->tab === 'waiting' ? $this->opened() : null;
         $confirmed = $this->confirmedPaymentId === null ? null : FeePayment::query()->find($this->confirmedPaymentId);
         $mayRecord = $this->may(FeesPermission::PAYMENT_RECORD);
@@ -253,14 +265,14 @@ class Index extends Component
                 'confirmed' => __('fees.claims.tab.confirmed'),
                 'rejected' => __('fees.claims.tab.rejected'),
             ],
-            'rows' => $list->map(fn (FeePaymentClaim $claim): array => $this->row($claim, $owes[$claim->student_id] ?? Money::zero()))->all(),
+            'rows' => $list->map(fn (FeePaymentClaim $claim): array => $this->row($claim, $owes($claim)))->all(),
             'total' => $total,
             'emptyTitle' => match ($this->tab) {
                 'confirmed' => __('fees.claims.none.confirmed'),
                 'rejected' => __('fees.claims.none.rejected'),
                 default => __('fees.claims.none.waiting'),
             },
-            'opened' => $opened === null ? null : $this->panel($opened, $this->row($opened, $owes[$opened->student_id] ?? Money::zero())),
+            'opened' => $opened === null ? null : $this->panel($opened, $this->row($opened, $owes($opened))),
             'mayConfirm' => $mayRecord,
             'maySetup' => $maySetup,
             'mbobOptions' => $maySetup ? app(DepositAccounts::class)->forMethod(PaymentMethod::Mbob) : [],
@@ -298,6 +310,47 @@ class Index extends Component
     private function chosenAccount(): string
     {
         return Str::isUuid($this->account) ? $this->account : throw new FieldError('deposit_account_id', 'fees.payment.deposit_account_invalid');
+    }
+
+    /**
+     * The claim's number checked into the account chosen, read once a request: the payment form's own refusal
+     * (DuplicateReference), the school-wide one (ClaimJournal::usedElsewhere(): a payment into another account, or a
+     * security deposit), and the payments' warnings. The payments' warnings only: the waiting proof with this number
+     * (the finding's claimWaiting) is this claim. A deposit's is the refusal `elsewhere`, which says what to do; its
+     * warning would offer the payment form's "same transfer" tick, which a claim has not (pilot browser test, Major 2).
+     * With no account chosen, nothing.
+     *
+     * @return array{refusal: string|null, elsewhere: string|null, warnings: list<string>}
+     */
+    private function numberCheck(FeePaymentClaim $claim): array
+    {
+        $key = $claim->id.'|'.$this->account;
+        if ($this->numberMemo === null || $this->numberMemo[0] !== $key) {
+            $check = ['refusal' => null, 'elsewhere' => null, 'warnings' => []];
+            if (Str::isUuid($this->account)) {
+                $finding = DuplicateReference::lookup($this->account, $claim->method, $claim->journal_number);
+                $check = [
+                    'refusal' => $finding->refusal?->message(),
+                    'elsewhere' => ClaimJournal::usedElsewhere($claim->journal_key, $this->account)?->message(),
+                    'warnings' => array_values(array_map(fn (DuplicateWarning $warning): string => $warning->message(),
+                        array_filter($finding->warnings, fn (DuplicateWarning $warning): bool => $warning->kind !== DuplicateWarningKind::Deposit))),
+                ];
+            }
+            $this->numberMemo = [$key, $check];
+        }
+
+        return $this->numberMemo[1];
+    }
+
+    /**
+     * Whether the confirm would refuse the number (numberCheck()): the panel then offers no Confirm, and askConfirm()
+     * asks nothing.
+     *
+     * @param  array{refusal: string|null, elsewhere: string|null}  $check
+     */
+    private static function refused(array $check): bool
+    {
+        return $check['refusal'] !== null || $check['elsewhere'] !== null;
     }
 
     /** The claim open in the panel, while it is still there to check. */
@@ -341,21 +394,11 @@ class Index extends Component
      * dialog asks.
      *
      * @param  array{child: string, amount: string, method: string, journal: string, paidOn: string, sentBy: string, sentAt: string, note: string|null}  $row
-     * @return array{id: string, child: string, amount: string, method: string, journal: string, paidOn: string, sentBy: string, sentAt: string, note: string|null, accountOptions: array<string, string>, refusal: string|null, elsewhere: string|null, warnings: list<string>, question: string|null}
+     * @return array{id: string, child: string, amount: string, method: string, journal: string, paidOn: string, sentBy: string, sentAt: string, note: string|null, accountOptions: array<string, string>, refusal: string|null, elsewhere: string|null, refused: bool, warnings: list<string>, question: string|null}
      */
     private function panel(FeePaymentClaim $claim, array $row): array
     {
-        $refusal = null;
-        $elsewhere = null;
-        $warnings = [];
-        if (Str::isUuid($this->account)) {
-            $finding = DuplicateReference::lookup($this->account, $claim->method, $claim->journal_number);
-            $refusal = $finding->refusal?->message();
-            // The payments' warnings only: the waiting proof with this number ($finding->claimWaiting) is this claim.
-            $warnings = array_map(fn (DuplicateWarning $warning): string => $warning->message(), $finding->warnings);
-            $elsewhere = ClaimJournal::usedElsewhere($claim->journal_key, $this->account)?->message();
-        }
-
+        $check = $this->numberCheck($claim);
         $options = app(DepositAccounts::class)->forMethod($claim->method);
         $question = match ($this->asked('confirm') === $claim->id ? 'confirm' : ($this->asked('reject') === $claim->id ? 'reject' : '')) {
             'confirm' => (string) __('fees.claims.confirm_ask', ['amount' => $row['amount'], 'child' => $row['child'], 'account' => $options[$this->account] ?? '']),
@@ -374,9 +417,10 @@ class Index extends Component
             'sentAt' => $row['sentAt'],
             'note' => $row['note'],
             'accountOptions' => $options,
-            'refusal' => $refusal,
-            'elsewhere' => $elsewhere,
-            'warnings' => $warnings,
+            'refusal' => $check['refusal'],
+            'elsewhere' => $check['elsewhere'],
+            'refused' => self::refused($check),
+            'warnings' => $check['warnings'],
             'question' => $question,
         ];
     }

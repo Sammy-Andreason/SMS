@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Queries;
 
+use App\Modules\Fees\DepositKind;
+use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Posting\PaymentRecorded;
@@ -11,6 +13,7 @@ use App\Platform\Money\Money;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
@@ -49,6 +52,19 @@ final class FeeCollections
             ->selectRaw('fee_payments.id::text as id, fee_payments.receipt_no, fee_payments.method, fee_payments.deposit_account_id::text as deposit_account_id, fee_payments.amount, fee_payments.voided_at is not null as voided, '.self::STUDENTS.' as students')
             ->orderBy('fee_payments.recorded_at')->orderBy('fee_payments.id')
             ->lazy(200);
+    }
+
+    /**
+     * The security deposits received on $day (their journal's day), in the order recorded, voided or not, each with
+     * its student: the day sheet's own block for them (the pilot accountant's answer 14). Never an opening deposit,
+     * which is no money received.
+     *
+     * @return Collection<int, FeeDeposit>
+     */
+    public static function depositsOn(CarbonImmutable $day): Collection
+    {
+        return FeeDeposit::query()->where('kind', DepositKind::Received)->where('entry_date', $day->toDateString())
+            ->with('student')->orderBy('recorded_at')->orderBy('id')->get();
     }
 
     /**
@@ -177,13 +193,14 @@ final class FeeCollections
     }
 
     /**
-     * The payments received from a deposit account: every one but an opening credit.
+     * The payments received into a money account: every one but those that are no money received (an opening credit,
+     * a payment from the security deposit: PaymentMethod::notReceived()).
      *
      * @return Builder<FeePayment>
      */
     public static function received(): Builder
     {
-        return FeePayment::query()->where('fee_payments.method', '!=', PaymentMethod::Opening->value);
+        return FeePayment::query()->whereNotIn('fee_payments.method', array_map(fn (PaymentMethod $method): string => $method->value, PaymentMethod::notReceived()));
     }
 
     /**

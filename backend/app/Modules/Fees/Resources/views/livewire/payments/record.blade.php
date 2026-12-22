@@ -72,7 +72,7 @@
                     <div class="flex flex-wrap items-center gap-2">
                         <h2 class="m-0 text-[18px]">{{ $row['name'] }}</h2>
                         <span class="ui-pill ui-pill-mute">{{ $row['admissionNo'] }}</span>
-                        <span class="text-muted">{{ __('fees.payments.record.owed_total', ['total' => $row['owed']]) }}</span>
+                        <span class="text-muted">{{ __('fees.payments.record.owed_total', ['total' => $row['owed']]) }}@if ($row['owedHint'] !== null) · {{ $row['owedHint'] }}@endif</span>
                         @if ($row['held'] !== null)
                             <span class="text-muted">{{ __('fees.payments.record.held', ['amount' => $row['held']]) }}</span>
                         @endif
@@ -82,7 +82,7 @@
                     @else
                         <ul class="m-0 list-none p-0 text-[13px]">
                             @foreach ($row['charges'] as $charge)
-                                <li>{{ $charge['description'] }} · {{ __('fees.payments.record.due_on', ['date' => $charge['due']]) }} · {{ $charge['owed'] }}</li>
+                                <li>{{ $charge['description'] }} · {{ __('fees.payments.record.due_on', ['date' => $charge['due']]) }} · {{ $charge['owed'] }}@if ($charge['writeOff'] !== null) · <span class="text-warn">{{ $charge['writeOff'] }}</span>@endif</li>
                             @endforeach
                         </ul>
                     @endif
@@ -119,6 +119,10 @@
                         @foreach ($warnings as $warning)
                             <p class="ui-note ui-note-warn m-0" role="status">{{ $warning }}</p>
                         @endforeach
+                        {{-- The number is on a security deposit: the fees and the deposit may be one transfer (R22). --}}
+                        @if ($offerSameTransfer)
+                            <x-ui::field.toggle name="sameTransfer" :label="__('fees.payments.record.same_transfer')" :hint="__('fees.payments.record.same_transfer_hint')" />
+                        @endif
                     </div>
                 @endif
                 <x-ui::field.date name="receivedOn" :label="__('fees.payments.record.received_on')" required />

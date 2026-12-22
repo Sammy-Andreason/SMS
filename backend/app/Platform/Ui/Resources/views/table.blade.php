@@ -35,7 +35,8 @@
         @if ($table->emptyTitle !== null)
             <x-ui::empty-state :title="$table->emptyTitle" />
         @else
-            <x-ui::empty-state :title="__('ui.table.empty_title')" :body="__('ui.table.empty_body')" />
+            {{-- "Try another search or clear the filters" only where there is a search or a filter (pilot browser test, Minor 11). --}}
+            <x-ui::empty-state :title="__('ui.table.empty_title')" :body="$table->searchable || $table->filters !== [] ? __('ui.table.empty_body') : null" />
         @endif
     @else
         <div class="ui-table-wrap">

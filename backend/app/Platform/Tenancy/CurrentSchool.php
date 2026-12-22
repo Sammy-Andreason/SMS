@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Platform\Tenancy;
 
 use App\Platform\Database\Transactions;
+use App\Platform\Tenancy\Events\SchoolEntered;
 use App\Platform\Tenancy\Models\School;
 use Closure;
 use Illuminate\Database\Connection;
@@ -55,6 +56,8 @@ final class CurrentSchool
         if (self::$observer !== null) {
             (self::$observer)($school);
         }
+        // Last: the school is current, so a listener may read and write for it (SchoolEntered).
+        event(new SchoolEntered($school));
     }
 
     public function clear(): void

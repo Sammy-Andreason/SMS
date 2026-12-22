@@ -6,7 +6,11 @@ namespace App\Modules\Fees\Calculation;
 
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\Calculation\Input\ChargeFacts;
+use App\Modules\Fees\Calculation\Input\InForceAdjustment;
+use App\Modules\Fees\Calculation\Input\InstalmentFacts;
 use App\Modules\Fees\CancellationStepKind;
+use App\Modules\Fees\FeePlan;
+use App\Modules\Fees\LeaverChargedThrough;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
 
@@ -22,7 +26,8 @@ use Carbon\CarbonImmutable;
  * unpaid share of the month's net is, with the concessions written again by share. Otherwise by month while the
  * charge counts its months and nothing of it is cancelled or written off, and by amount (the gross less the share of
  * the months kept, capped at what is open) when it cannot be: a corrected leaving month, a second run, an ad hoc cover.
- * A charge whose later months are all paid, or already cancelled, gives nothing. Each answer carries the settlement's
+ * A charge whose later months are all paid, or already cancelled, gives nothing; so does one whose plan discount in
+ * force settles what the months kept leave (F2.3 review I2: paid in time less its discount, nothing is owed). Each answer carries the settlement's
  * mark: the first month it takes (review I3).
  *
  * reissue(): a charge charged again for a re-admitted student (O14) once the settlement's cancellations are reversed:
@@ -50,6 +55,48 @@ use Carbon\CarbonImmutable;
  */
 final class LeaverSettlement
 {
+    /**
+     * The day a leaver is charged through (pilot plan F3.1, R35): under the month rule the leaving day itself (D22:
+     * the month it falls in is charged); under the half-year rule the last day of the half-year that holds it (its
+     * first and last day included), or the leaving day itself when none holds it. What bounds money for a leaver is
+     * this day's month; the day the student left stays on record (the settlement's mark).
+     *
+     * @param  list<array{from: CarbonImmutable, to: CarbonImmutable}>  $halfYears
+     */
+    public static function chargedThrough(CarbonImmutable $leftOn, LeaverChargedThrough $rule, array $halfYears): CarbonImmutable
+    {
+        $leftOn = CalendarDay::of($leftOn);
+        if ($rule === LeaverChargedThrough::HalfYear) {
+            foreach ($halfYears as $period) {
+                $to = CalendarDay::of($period['to']);
+                if (! $leftOn->lessThan(CalendarDay::of($period['from'])) && ! $leftOn->greaterThan($to)) {
+                    return $to;
+                }
+            }
+        }
+
+        return $leftOn;
+    }
+
+    /**
+     * The half-years of a year (R35): its half-yearly calendar rows, each from the first day of its first month to
+     * the last day of its last (chargedThrough() reads them as calendar days), in the calendar's order.
+     *
+     * @param  list<InstalmentFacts>  $calendar
+     * @return list<array{from: CarbonImmutable, to: CarbonImmutable}>
+     */
+    public static function halfYears(array $calendar): array
+    {
+        $periods = [];
+        foreach ($calendar as $row) {
+            if ($row->plan === FeePlan::HalfYearly) {
+                $periods[] = ['from' => $row->coversFrom->startOfMonth(), 'to' => $row->coversTo->endOfMonth()];
+            }
+        }
+
+        return $periods;
+    }
+
     /**
      * @param  array<array-key, ChargeFacts>  $charges  by charge id (a numeric id is an integer key)
      * @return list<LeaverCancellation>
@@ -85,6 +132,11 @@ final class LeaverSettlement
         $owed = self::roomFrom($charge, $months, $byMonth, $k)->minus($paid);
         if ($k === $kept || $owed->isZero()) {
             return self::at($id, $charge, $months, $byMonth, $k);
+        }
+        // The later months cannot all go and still cover what is paid. A plan discount in force settles the rest
+        // (F2.3 review I2): nothing is owed, so nothing is cancelled and the discount stays.
+        if (self::discounted($charge)->isPositive() && ! self::owedCountingDiscount($charge, $paid)->isPositive()) {
+            return null;
         }
 
         // Month $k - 1 is paid in part: its unpaid share goes too, by amount.
@@ -224,7 +276,10 @@ final class LeaverSettlement
         if (self::leftAfter($charge, $cancel)->compare($paid) >= 0) {
             return $cancel;
         }
-        $owed = self::left($charge)->minusAllowingNegative($paid);
+        // Owed with a plan discount in force counted (F2.3 review I2): it settles the charge as money does, so a charge
+        // paid less its discount owes nothing, and nothing is cancelled, asked or listed for it. Only when the months
+        // can be cancelled whole (above) is the discount taken back with them (R31).
+        $owed = self::owedCountingDiscount($charge, $paid);
         if (! $owed->isPositive()) {
             return null;
         }
@@ -281,7 +336,8 @@ final class LeaverSettlement
             return [];
         }
 
-        $steps = $reverse;
+        // A plan discount in force is taken back and never written again (pilot plan F2.3, R31).
+        $steps = [...$reverse, ...CancellationPlan::discounts($charge)];
         if ($cancel->isPositive()) {
             $steps[] = new CancellationStep(CancellationStepKind::Cancel, null, $cancel);
             $room = $room->minus($cancel);
@@ -303,15 +359,37 @@ final class LeaverSettlement
         return $charge->paid();
     }
 
-    /** What is left on the charge as it is: its amount less its adjustments in force (what is owed plus what is paid). */
+    /**
+     * What is left on the charge as it is: its amount less its adjustments in force (what is owed plus what is paid),
+     * a plan discount in force left out (pilot plan F2.3, R182): any cancellation takes it back (CancellationPlan), so
+     * a settlement sizes its cancellation without it, as open() and leftAfter() do. Whether anything is owed at all
+     * counts the discount (fitting(), F2.3 review I2).
+     */
     private static function left(ChargeFacts $charge): Money
     {
         $left = $charge->amount;
         foreach ($charge->adjustments as $adjustment) {
-            $left = $left->minus($adjustment->amount);
+            if ($adjustment->kind !== AdjustmentKind::PlanDiscount) {
+                $left = $left->minus($adjustment->amount);
+            }
         }
 
         return $left;
+    }
+
+    /**
+     * What is owed on the charge with a plan discount in force counted (F2.3 review I2): what is left less the discount
+     * less $paid. The one statement of "owes nothing once the discount is counted" for forCharge() and fitting().
+     */
+    private static function owedCountingDiscount(ChargeFacts $charge, Money $paid): Money
+    {
+        return self::left($charge)->minusAllowingNegative(self::discounted($charge))->minusAllowingNegative($paid);
+    }
+
+    /** A plan discount in force on the charge (pilot plan F2.2), or nothing. */
+    private static function discounted(ChargeFacts $charge): Money
+    {
+        return Money::sum(array_map(fn (InForceAdjustment $adjustment): Money => $adjustment->kind === AdjustmentKind::PlanDiscount ? $adjustment->amount : Money::zero(), $charge->adjustments));
     }
 
     /** @param  list<CancellationStep>  $steps */

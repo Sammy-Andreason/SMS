@@ -7,26 +7,41 @@ namespace App\Modules\Fees\Livewire;
 use App\Modules\Fees\Actions\AddAdHocCharge;
 use App\Modules\Fees\Actions\ApplyAdvance;
 use App\Modules\Fees\Actions\CancelCharge;
+use App\Modules\Fees\Actions\Input\RecordDepositInput;
 use App\Modules\Fees\Actions\PrintStatement;
+use App\Modules\Fees\Actions\RecordDeposit;
+use App\Modules\Fees\Actions\RequestDepositRelease;
 use App\Modules\Fees\Actions\RequestRefund;
 use App\Modules\Fees\Actions\RequestWriteOff;
+use App\Modules\Fees\Actions\VoidDeposit;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\Calculation\ChargeStatus;
 use App\Modules\Fees\Calculation\HeldAdvance;
 use App\Modules\Fees\Calculation\MonthRange;
 use App\Modules\Fees\ChargeState;
+use App\Modules\Fees\DepositKind;
+use App\Modules\Fees\DepositReleaseStatus;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
+use App\Modules\Fees\Models\FeeDeposit;
+use App\Modules\Fees\Models\FeeDepositRelease;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\Models\FeeRefund;
+use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\ChargeFactsReader;
+use App\Modules\Fees\Queries\DepositsHeld;
+use App\Modules\Fees\Queries\DuplicateReference;
+use App\Modules\Fees\Queries\LeaverCharges;
 use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Fees\Queries\PlanDiscountOffers;
 use App\Modules\Fees\Queries\StudentFeeSummary;
 use App\Modules\Fees\RefundStatus;
+use App\Modules\Fees\Support\DepositAccounts;
+use App\Modules\Fees\Support\DepositNumbers;
 use App\Modules\Fees\Support\FeeEnrolmentView;
 use App\Modules\Fees\Support\MonthLabels;
 use App\Modules\People\Models\Student;
@@ -38,10 +53,12 @@ use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
+use App\Platform\Ui\Forms\OffersPostOnToday;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
@@ -67,11 +84,20 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * when the student holds advance free to use and owes a charge issued by today (freed by a refund rejected or voided,
  * or an allocation released: carry 3, no auto-apply), "advance could be applied" with Apply (ApplyAdvance,
  * fees.charge.adjust, as Needs attention offers it). fees.status.view.
+ *
+ * The security deposit (pilot plan B2.6), while the school has a `fees.deposit` account or the student a deposit: what
+ * the books hold of it beside the balance; with fees.deposit.record, Record deposit (RecordDeposit; the amount
+ * pre-filled with `fees.deposit.amount`; "the same transfer" offered once the Action refused the number for being on a
+ * fee receipt or another student's deposit, and dropped when the number changes, R101; "post on today's date" once it
+ * refused a closed month) and Release deposit (RequestDepositRelease: three parts and a reason, beside what is held and
+ * what is owed now); and the history of the student's deposits (each with its number, status, the receipt to print,
+ * and Void, VoidDeposit, where VoidDeposit::allows() says so: the principal voids an opening one after its day) and
+ * releases (each with its status and RF- number).
  */
 #[Layout('ui::layouts.school')]
 class StudentFees extends Component
 {
-    use AsksToConfirm, HandlesFieldErrors, RequiresPermission;
+    use AsksToConfirm, HandlesFieldErrors, OffersPostOnToday, RequiresPermission;
 
     #[Locked]
     public string $recordId = '';
@@ -121,6 +147,51 @@ class StudentFees extends Component
     /** The refund dialog's amount, as typed (what the payment holds in advance, to start with; C10b). */
     public string $refundAmount = '';
 
+    /** The Record deposit form is open (pilot plan B2.6). */
+    public bool $depositing = false;
+
+    /** The deposit's id, made as the form opens (design 5.3): a save sent again is the same deposit (RecordDeposit, FormId). */
+    #[Locked]
+    public string $depositFormId = '';
+
+    /** The Record deposit form, as typed: the amount, the bank's date, the method (a PaymentMethod value), the account, the number, who paid, a note. */
+    public string $depositAmount = '';
+
+    public string $depositOn = '';
+
+    public string $depositMethod = '';
+
+    public string $depositAccount = '';
+
+    public string $depositRef = '';
+
+    public string $depositPayer = '';
+
+    public string $depositNote = '';
+
+    /** "The same transfer" (R22), ticked. */
+    public bool $depositSameTransfer = false;
+
+    /** Set once the Action refused the number for being on a fee receipt or another student's deposit: the tick is offered. */
+    #[Locked]
+    public bool $offerSameTransfer = false;
+
+    /** The Release deposit form is open (pilot plan B2.6). */
+    public bool $releasing = false;
+
+    /** The release's id, made as the form opens: a save sent again is the same release (RequestDepositRelease, FormId). */
+    #[Locked]
+    public string $releaseFormId = '';
+
+    /** The Release deposit form, as typed: the three parts (blank is nothing) and the reason. */
+    public string $releaseRefund = '';
+
+    public string $releaseDamages = '';
+
+    public string $releaseFees = '';
+
+    public string $releaseReason = '';
+
     public function mount(Student $student): void
     {
         $this->requirePermission(FeesPermission::STATUS_VIEW);
@@ -168,7 +239,12 @@ class StudentFees extends Component
 
         if ($charge !== null) {
             $this->adding = false;
-            session()->flash('status', __('fees.adhoc.added', ['description' => $charge->description, 'amount' => $charge->amount->format()]));
+            // What the student's concessions took off it, said with the charge (full test walk 2, Major 2).
+            $conceded = Money::sum(FeeChargeAdjustment::query()->where('fee_charge_id', $charge->id)->where('kind', AdjustmentKind::Concession)->get()
+                ->map(fn (FeeChargeAdjustment $row): Money => $row->amount));
+            session()->flash('status', $conceded->isPositive()
+                ? __('fees.adhoc.added_conceded', ['description' => $charge->description, 'amount' => $charge->amount->format(), 'concession' => $conceded->format()])
+                : __('fees.adhoc.added', ['description' => $charge->description, 'amount' => $charge->amount->format()]));
         }
     }
 
@@ -283,6 +359,144 @@ class StudentFees extends Component
         return FeeCharge::query()->where('student_id', $this->recordId)->whereKey(Str::isUuid($chargeId) ? $chargeId : [])->firstOrFail();
     }
 
+    /**
+     * Opens the Record deposit form (fees.deposit.record): a new form id, the school's standard amount when it has one,
+     * today, by mBoB.
+     */
+    public function openDeposit(): void
+    {
+        $this->requirePermission(FeesPermission::DEPOSIT_RECORD);
+        $this->closeDepositForms();
+        $this->depositing = true;
+        $this->depositFormId = (string) Str::uuid7();
+        $this->depositAmount = app(Settings::class)->moneyOrNull(DepositNumbers::AMOUNT_SETTING)?->formatPlain() ?? '';
+        $this->depositOn = app(SchoolClock::class)->today()->toDateString();
+        $this->depositMethod = PaymentMethod::Mbob->value;
+        // The method's first account, once render() has the options.
+        $this->depositAccount = '';
+        $this->depositRef = '';
+        $this->depositPayer = '';
+        $this->depositNote = '';
+        $this->depositSameTransfer = false;
+        $this->offerSameTransfer = false;
+        $this->clearPostOnToday();
+    }
+
+    /** Closes the deposit and release forms. */
+    public function closeDepositForms(): void
+    {
+        $this->depositing = false;
+        $this->releasing = false;
+        $this->resetErrorBag();
+    }
+
+    /** A number changed is unchecked again: neither the tick nor its offer carries to it (R101). */
+    public function updatedDepositRef(): void
+    {
+        $this->offerSameTransfer = false;
+        $this->depositSameTransfer = false;
+    }
+
+    /** Another date is another month: "post on today's date" is no longer asked or offered. */
+    public function updatedDepositOn(): void
+    {
+        $this->clearPostOnToday();
+    }
+
+    /** Records the deposit the form holds (RecordDeposit, which checks everything again). */
+    public function saveDeposit(): void
+    {
+        $this->requirePermission(FeesPermission::DEPOSIT_RECORD);
+
+        $deposit = $this->handleFieldErrors(function (): FeeDeposit {
+            $amount = $this->money('depositAmount');
+            if (! FieldInput::isDate($this->depositOn)) {
+                throw new FieldError('received_on', 'fees.student.deposit_form.date_invalid');
+            }
+            $method = PaymentMethod::tryFrom($this->depositMethod) ?? throw new FieldError('method', 'fees.deposit.method_invalid');
+
+            return app(RecordDeposit::class)->handle(new RecordDepositInput($this->depositFormId, $this->recordId, $amount, CarbonImmutable::parse($this->depositOn), $method,
+                $this->depositAccount, $this->depositRef, $this->depositSameTransfer, $this->postOnToday, $this->depositPayer, $this->depositNote));
+        }, fields: [
+            'amount' => 'depositAmount', 'received_on' => 'depositOn', 'method' => 'depositMethod', 'deposit_account_id' => 'depositAccount', 'bank_ref' => 'depositRef',
+            'payer_name' => 'depositPayer', 'note' => 'depositNote', 'student_id' => 'formError', 'form' => 'formError',
+        ]);
+
+        if ($deposit === null) {
+            $this->offerPostOnTodayAfter(RecordDeposit::PERIOD_CLOSED);
+            $this->offerSameTransfer = $this->offerSameTransfer || in_array($this->refusedKey, ['fees.deposit.reference_on_receipt', 'fees.deposit.reference_on_deposit'], true);
+
+            return;
+        }
+        $this->depositing = false;
+        session()->flash('status', __('fees.student.deposit_form.recorded', ['receipt' => $deposit->receipt_no, 'amount' => $deposit->amount->format()]));
+    }
+
+    /** Opens the Release deposit form (fees.deposit.record): a new form id, every part blank. */
+    public function openRelease(): void
+    {
+        $this->requirePermission(FeesPermission::DEPOSIT_RECORD);
+        $this->closeDepositForms();
+        $this->releasing = true;
+        $this->releaseFormId = (string) Str::uuid7();
+        $this->releaseRefund = '';
+        $this->releaseDamages = '';
+        $this->releaseFees = '';
+        $this->releaseReason = '';
+    }
+
+    /** Asks the principal to release the parts typed (RequestDepositRelease; blank is nothing). */
+    public function saveRelease(): void
+    {
+        $this->requirePermission(FeesPermission::DEPOSIT_RECORD);
+
+        $release = $this->handleFieldErrors(fn (): FeeDepositRelease => app(RequestDepositRelease::class)->handle($this->recordId,
+            $this->moneyOrNull('releaseRefund') ?? Money::zero(), $this->moneyOrNull('releaseDamages') ?? Money::zero(), $this->moneyOrNull('releaseFees') ?? Money::zero(),
+            $this->releaseReason, $this->releaseFormId),
+            fields: ['refund_amount' => 'releaseRefund', 'damages_amount' => 'releaseDamages', 'fees_amount' => 'releaseFees', 'reason' => 'releaseReason', 'form' => 'formError', 'student_id' => 'formError']);
+
+        if ($release !== null) {
+            $this->releasing = false;
+            session()->flash('status', __('fees.student.release.requested'));
+        }
+    }
+
+    /** Opens the void dialog for one of the student's deposits, for whoever VoidDeposit lets void it now. */
+    public function askVoidDeposit(string $depositId): void
+    {
+        $this->ask('void_deposit', $this->voidableDeposit($depositId)->id);
+    }
+
+    /** Voids the deposit the dialog is open for, with the reason typed (VoidDeposit, which checks who again). */
+    public function confirmVoidDeposit(): void
+    {
+        $depositId = $this->asked('void_deposit');
+        if ($depositId === null) {
+            return;
+        }
+        $deposit = $this->voidableDeposit($depositId);
+
+        if ($this->attempt(fn () => app(VoidDeposit::class)->handle($deposit, $this->reason), fields: ['reason' => 'reason', 'deposit' => 'formError'])) {
+            $this->stopAsking();
+            session()->flash('status', __('fees.student.deposits.voided_now', ['receipt' => $deposit->receipt_no]));
+        }
+    }
+
+    /** One of this page's student's deposits that VoidDeposit lets the signed-in user void now; 403 otherwise. */
+    private function voidableDeposit(string $depositId): FeeDeposit
+    {
+        $deposit = $this->ownDeposit($depositId);
+        abort_unless(app(VoidDeposit::class)->allows($deposit), 403);
+
+        return $deposit;
+    }
+
+    /** One of this page's student's deposits (an id from the browser, so checked). */
+    private function ownDeposit(string $depositId): FeeDeposit
+    {
+        return FeeDeposit::query()->where('student_id', $this->recordId)->whereKey(Str::isUuid($depositId) ? $depositId : [])->firstOrFail();
+    }
+
     /** The statement's period, `Y-m-d` each, as typed: blank from the first row, blank to today (review M9). */
     public string $statementFrom = '';
 
@@ -350,7 +564,7 @@ class StudentFees extends Component
         $overdue = Money::sum(array_map(fn (array $row): Money => $row['overdue'], $charges));
         // Only for whoever may apply it (simplify #14): the advance free to use today, and whether a charge is owed.
         $held = $this->may(FeesPermission::CHARGE_ADJUST) ? Money::sum(array_map(fn (HeldAdvance $line): Money => $line->held, Outstanding::heldAdvance($student->id, $today))) : Money::zero();
-        $canApplyAdvance = $held->isPositive() && (Outstanding::openCharges([$student->id], $today)[$student->id] ?? []) !== [];
+        $canApplyAdvance = $held->isPositive() && (Outstanding::openCharges([$student->id], $today, withOffers: false)[$student->id] ?? []) !== [];
         // The books' figure is the headline (review I3, carry 1): what the student may use plus what refunds asked for
         // or approved still hold; what is free to use beside it when they differ.
         $books = $payments['advance']->plus($payments['asked']);
@@ -362,6 +576,7 @@ class StudentFees extends Component
         if ($this->adding && ! isset($enrolmentOptions[$this->chargeEnrolment])) {
             $this->chargeEnrolment = (string) array_key_first($enrolmentOptions);
         }
+        $deposit = $this->deposit($student->id, $today);
         $heads = $this->adding ? FeeHead::query()->chargeable()->orderBy('position')->get(['id', 'name', 'basis'])->keyBy('id') : null;
 
         return view('fees::livewire.student-fees', [
@@ -373,7 +588,7 @@ class StudentFees extends Component
             'balance' => ['owed' => $owed->format(), 'overdue' => $overdue->format(), 'advance' => $books->format(), 'free' => $payments['asked']->isPositive() ? $payments['advance']->format() : null],
             'canApplyAdvance' => $canApplyAdvance,
             'freeAdvance' => $held->format(),
-            'recordUrl' => $this->addUrlFor(FeesPermission::PAYMENT_RECORD, 'fees.payments.record'),
+            'recordUrl' => $this->addUrlFor(FeesPermission::PAYMENT_RECORD, 'fees.payments.record', ['student' => $student->id]),
             'proposeUrl' => $enrolments === [] ? null : $this->addUrlFor(FeesPermission::CONCESSION_MANAGE, 'fees.concessions.create', ['enrolment' => $enrolments[0]['id']]),
             'canAdjust' => $canAdjust,
             'canWriteOff' => $canWriteOff,
@@ -383,8 +598,141 @@ class StudentFees extends Component
             'enrolmentOptions' => $enrolmentOptions,
             'headOptions' => $heads?->map(fn (FeeHead $head): string => $head->name)->all() ?? [],
             'onceHead' => $heads?->get($this->chargeHead)?->basis->isOnce() ?? false,
+            'deposit' => $deposit,
+            'hints' => array_map(PlanDiscountOffers::hint(...), PlanDiscountOffers::forStudent($student->id, $today)),
             'studentUrl' => $this->may('people.student.view') ? route('people.students.show', ['school' => $school, 'student' => $student]) : null,
         ])->title($student->fullName());
+    }
+
+    /**
+     * The security deposit's part of the page (pilot plan B2.6): whether it is shown at all (the school has a
+     * `fees.deposit` account, or the student a deposit), what the books hold, the buttons by permission, the open
+     * form's options, and the history: each deposit (its number, kind, day, method and number, amount, status, the
+     * receipt to print for one received, and Void where VoidDeposit allows it now) and each release.
+     *
+     * @return array{shown: bool, held: string, canRecord: bool, canRelease: bool, available: string, owedNow: string, owedNowHint: string|null, stillToBill: string|null, methodOptions: array<string, string>, accountOptions: array<string, string>, isCheque: bool, needsReference: bool, claimWaiting: bool, deposits: list<array<string, mixed>>, releases: list<array<string, mixed>>, asked: array{receipt: string, amount: string}|null}
+     */
+    private function deposit(string $studentId, CarbonImmutable $today): array
+    {
+        $setUp = app(DepositAccounts::class)->isSetUp();
+        $deposits = FeeDeposit::query()->where('student_id', $studentId)->orderByDesc('received_on')->orderByDesc('id')->get();
+        $releases = FeeDepositRelease::query()->where('student_id', $studentId)->orderByDesc('requested_on')->orderByDesc('id')->get();
+        $available = DepositsHeld::available($studentId);
+        $canRecord = $setUp && $this->may(FeesPermission::DEPOSIT_RECORD);
+        $school = app(CurrentSchool::class)->require();
+        $void = app(VoidDeposit::class);
+
+        $method = PaymentMethod::tryFrom($this->depositMethod);
+        $accounts = $this->depositing ? app(DepositAccounts::class)->forMethod($method) : [];
+        if ($this->depositing && ! isset($accounts[$this->depositAccount])) {
+            $this->depositAccount = (string) array_key_first($accounts);
+        }
+        $asked = $this->asking === 'void_deposit' ? $deposits->firstWhere('id', $this->askingAbout) : null;
+        $statuses = self::depositStatuses($deposits, $releases);
+
+        return [
+            'shown' => $setUp || $deposits->isNotEmpty(),
+            'held' => (DepositsHeld::perStudent([$studentId])[$studentId] ?? Money::zero())->format(),
+            'canRecord' => $canRecord,
+            'canRelease' => $canRecord && $available->isPositive(),
+            'available' => $available->format(),
+            'owedNow' => $this->releasing ? (Outstanding::owedNow([$studentId], $today)[$studentId] ?? Money::zero())->format() : '',
+            'owedNowHint' => $this->releasing ? PlanDiscountOffers::owedNowHint(PlanDiscountOffers::byStudent([$studentId], $today), $studentId) : null,
+            'stillToBill' => $this->releasing ? LeaverCharges::stillToBillText(LeaverCharges::stillToBill([$studentId], $today), $studentId) : null,
+            'methodOptions' => PaymentMethod::options(receivedOnly: true),
+            'accountOptions' => $accounts,
+            'isCheque' => $method === PaymentMethod::Cheque,
+            'needsReference' => $method?->needsReference() ?? false,
+            // Payment proof from a parent waiting with the number typed (pilot browser test, Minor 17; the payment form's R174).
+            'claimWaiting' => $this->depositing && $method !== null && DuplicateReference::claimWaiting($method, $this->depositRef),
+            'deposits' => array_values($deposits->map(fn (FeeDeposit $row): array => [
+                'status' => $statuses[$row->id]['status'] ?? (string) __('fees.student.deposits.status.voided'),
+                'id' => $row->id,
+                'number' => $row->receipt_no,
+                'kind' => (string) __('fees.student.deposits.kind.'.$row->kind->value),
+                'date' => $row->received_on->translatedFormat(Column::DATE_FORMAT),
+                'method' => (string) __('fees.payment.method.'.$row->method->value).($row->bank_ref === null ? '' : ' · '.$row->bank_ref),
+                'amount' => $row->amount->format(),
+                'voided' => $row->voided_at !== null,
+                'printUrl' => $row->kind === DepositKind::Received ? route('fees.deposits.print', ['school' => $school, 'deposit' => $row]) : null,
+                // Only while none of this deposit is asked back or released, as its status says (browser fix review m2);
+                // VoidDeposit refuses on the pool (available below its amount), which a held deposit always passes: the
+                // releases holding were all laid on older deposits.
+                'canVoid' => $row->voided_at === null && ($statuses[$row->id]['held'] ?? false) && $void->allows($row),
+            ])->all()),
+            'releases' => array_values($releases->map(fn (FeeDepositRelease $row): array => [
+                'asked' => $row->requested_on->translatedFormat(Column::DATE_FORMAT),
+                'refund' => $row->refund_amount->format(),
+                'damages' => $row->damages_amount->format(),
+                'fees' => $row->fees_amount->format(),
+                'status' => (string) __('fees.student.deposits.release_status.'.$row->status->value),
+                // The principal's reason beside a rejected one (browser test, Minor 12): the reject dialog says the accountant sees it.
+                'rejectedBecause' => $row->status === DepositReleaseStatus::Rejected ? $row->decision_reason : null,
+                'number' => $row->refund_no ?? '',
+                'reason' => $row->reason,
+            ])->all()),
+            'asked' => $asked instanceof FeeDeposit ? ['receipt' => $asked->receipt_no, 'amount' => $asked->amount->format()] : null,
+        ];
+    }
+
+    /**
+     * Each standing deposit's status in words, and whether none of it is taken (pilot browser test, Major 3; browser fix
+     * review I1, m2). The releases that hold part of the deposits (requested, approved or paid: what
+     * DepositsHeld::available() takes off) are laid against the deposits oldest first, each taking from the oldest
+     * deposit not yet used up. A deposit none of which is taken is held; one partly taken is part released; one taken
+     * whole is worded by the release that took its last part: asked back while it waits, approved with a refund still
+     * to pay, released on the day it was approved when it has no refund (it posts then and is never marked paid), or
+     * released with the voucher and day once paid. A rejected or voided release takes nothing.
+     *
+     * @param  Collection<int, FeeDeposit>  $deposits
+     * @param  Collection<int, FeeDepositRelease>  $releases
+     * @return array<string, array{status: string, held: bool}> by deposit id; voided ones left out
+     */
+    private static function depositStatuses(Collection $deposits, Collection $releases): array
+    {
+        $standing = $deposits->filter(fn (FeeDeposit $row): bool => $row->voided_at === null)->sortBy([['received_on', 'asc'], ['id', 'asc']])->values();
+        $holding = $releases->filter(fn (FeeDepositRelease $row): bool => in_array($row->status, DepositReleaseStatus::holding(), true))
+            ->sortBy([['requested_on', 'asc'], ['id', 'asc']])->values();
+        $parts = array_map(fn (FeeDepositRelease $row): array => [$row, $row->total()], $holding->all());
+
+        $statuses = [];
+        foreach ($standing as $deposit) {
+            $left = $deposit->amount;
+            $last = null;
+            while ($left->isPositive() && $parts !== []) {
+                [$release, $part] = $parts[0];
+                $taken = $part->min($left);
+                $left = $left->minus($taken);
+                $last = $release;
+                $part = $part->minus($taken);
+                if ($part->isPositive()) {
+                    $parts[0] = [$release, $part];
+                } else {
+                    array_shift($parts);
+                }
+            }
+            $statuses[$deposit->id] = match (true) {
+                $last === null => ['status' => (string) __('fees.student.deposits.status.standing'), 'held' => true],
+                $left->isPositive() => ['status' => (string) __('fees.student.deposits.status.part_released'), 'held' => false],
+                default => ['status' => self::releasedBy($last), 'held' => false],
+            };
+        }
+
+        return $statuses;
+    }
+
+    /** A deposit taken whole, in words, by the release that took its last part (depositStatuses()). */
+    private static function releasedBy(FeeDepositRelease $release): string
+    {
+        $day = fn (?CarbonImmutable $on): string => $on?->translatedFormat(Column::DATE_FORMAT) ?? '';
+
+        return match (true) {
+            $release->status === DepositReleaseStatus::Requested => (string) __('fees.student.deposits.status.asked_back'),
+            $release->status === DepositReleaseStatus::Approved && $release->refund_amount->isPositive() => (string) __('fees.student.deposits.status.approved_to_pay'),
+            $release->status === DepositReleaseStatus::Approved => (string) __('fees.student.deposits.status.released_on', ['date' => $day($release->entry_date)]),
+            $release->refund_no === null => (string) __('fees.student.deposits.status.released_on', ['date' => $day($release->paid_on ?? $release->entry_date)]),
+            default => (string) __('fees.student.deposits.status.released', ['voucher' => $release->refund_no, 'date' => $day($release->paid_on)]),
+        };
     }
 
     /**
@@ -396,10 +744,12 @@ class StudentFees extends Component
      * (not cancelled or written off already), and the months it may be cancelled from (`Y-m-d` => "July 2026": a plan
      * charge of several months not part cancelled already, review C1; its first month is the whole, so left out).
      *
+     * Each row also has its live plan discount offer worded (PlanDiscountOffers::text(), ruling C-10), or null.
+     *
      * Each row also has its status word (Calculation\ChargeStatus, with the school's grace days, D4), and each enrolment
      * what of its total is overdue.
      *
-     * @return array<string, array{rows: list<array{id: string, description: string, issued: string, due: string, amount: string, owed: string, status: string, tone: string, owing: bool, cancellable: bool, months: array<string, string>, waiting: string|null}>, owed: Money, overdue: Money}>
+     * @return array<string, array{rows: list<array{id: string, description: string, issued: string, due: string, amount: string, takenOff: string|null, owed: string, offer: string|null, status: string, tone: string, owing: bool, cancellable: bool, months: array<string, string>, waiting: string|null}>, owed: Money, overdue: Money}>
      */
     private static function charges(Student $student, bool $actions): array
     {
@@ -409,6 +759,8 @@ class StudentFees extends Component
         $today = app(SchoolClock::class)->today();
         $grace = app(Settings::class)->int('fees.grace_days');
         $taken = $actions ? Outstanding::takenOff($charges) : [];
+        $offers = PlanDiscountOffers::live([$student->id], $today);
+        $takenOff = self::takenOffWords($charges->modelKeys());
         $waiting = $actions ? FeeAdjustmentRequest::query()->whereIn('fee_charge_id', $charges->modelKeys())->where('status', AdjustmentRequestStatus::Submitted)->pluck('kind', 'fee_charge_id') : collect();
         $byEnrolment = [];
         foreach ($charges as $charge) {
@@ -428,13 +780,49 @@ class StudentFees extends Component
                 'issued' => $charge->issued_on->translatedFormat(Column::DATE_FORMAT),
                 'due' => $charge->due_on->translatedFormat(Column::DATE_FORMAT),
                 'amount' => $charge->amount->format(),
+                'takenOff' => $takenOff[$charge->id] ?? null,
                 'owed' => $outstanding->format(),
+                'offer' => PlanDiscountOffers::textFor($offers, $charge->id),
             ];
             $byEnrolment[$charge->enrolment_id]['owed'] = ($byEnrolment[$charge->enrolment_id]['owed'] ?? Money::zero())->plus($outstanding);
             $byEnrolment[$charge->enrolment_id]['overdue'] = ($byEnrolment[$charge->enrolment_id]['overdue'] ?? Money::zero())->plus($status === ChargeState::Overdue ? $outstanding : Money::zero());
         }
 
         return $byEnrolment;
+    }
+
+    /**
+     * What is taken off each charge by the adjustments in force, by kind in AdjustmentKind's order, worded
+     * ("Concession: Nu. 7,500.00 · Discount for paying in time: Nu. 7,500.00"; pilot browser test, minor 13), so the
+     * tab says why a charge owes less than its amount. Charges with none are left out.
+     *
+     * @param  array<int, mixed>  $chargeIds
+     * @return array<string, string>
+     */
+    private static function takenOffWords(array $chargeIds): array
+    {
+        if ($chargeIds === []) {
+            return [];
+        }
+        $sums = [];
+        foreach (Outstanding::inForce()->whereIn('fee_charge_adjustments.fee_charge_id', $chargeIds)
+            ->selectRaw('fee_charge_adjustments.fee_charge_id, fee_charge_adjustments.kind, sum(fee_charge_adjustments.amount)::bigint as total')
+            ->groupBy('fee_charge_adjustments.fee_charge_id', 'fee_charge_adjustments.kind')->toBase()->get() as $row) {
+            /** @var object{fee_charge_id: string, kind: string, total: int|string} $row */
+            $sums[$row->fee_charge_id][$row->kind] = Money::chhetrum((int) $row->total);
+        }
+        $words = [];
+        foreach ($sums as $chargeId => $kinds) {
+            $parts = [];
+            foreach (AdjustmentKind::cases() as $kind) {
+                if (isset($kinds[$kind->value])) {
+                    $parts[] = (string) __('fees.student.taken_off', ['kind' => __('fees.statement.kind.'.$kind->value), 'amount' => $kinds[$kind->value]->format()]);
+                }
+            }
+            $words[$chargeId] = implode(' · ', $parts);
+        }
+
+        return $words;
     }
 
     /**

@@ -41,6 +41,9 @@ Route::prefix('payables')->name('payables.')->middleware(['can:payables.bill.man
 Route::livewire('/payables/bills/{bill}', Bills\Show::class)->middleware(['can:payables.report.view', 'module:payables'])->name('payables.bills.show');
 
 Route::livewire('/payables/approvals', Approvals\Bills::class)->middleware(['can:payables.bill.approve', 'module:payables'])->name('payables.approvals');
+// The bills above the principal's limit (pilot plan B1.3): the same page, told its tier by the route, a director's
+// (payables.bill.approve_high).
+Route::livewire('/payables/approvals/high', Approvals\Bills::class)->defaults('tier', 'high')->middleware(['can:payables.bill.approve_high', 'module:payables'])->name('payables.approvals.high');
 
 // Paying bills and the payments list (plan E3): the accountant's (payables.bill.pay).
 Route::prefix('payables')->name('payables.')->middleware(['can:payables.bill.pay', 'module:payables'])->group(function (): void {

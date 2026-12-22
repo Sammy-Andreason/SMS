@@ -55,6 +55,9 @@ class FeeChargeFactory extends Factory
             'description' => 'A charge',
             'origin_type' => null,
             'origin_id' => null,
+            'plan_discount_amount' => null,
+            'plan_discount_rate' => null,
+            'plan_discount_by' => null,
         ];
     }
 }

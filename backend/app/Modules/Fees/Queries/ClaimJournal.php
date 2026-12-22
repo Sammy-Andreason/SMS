@@ -5,20 +5,25 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Queries;
 
 use App\Modules\Fees\ClaimStatus;
+use App\Modules\Fees\Models\FeeDeposit;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentClaim;
 use App\Modules\Fees\PaymentMethod;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\SchoolClock;
+use App\Platform\Ui\Table\Column;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
 
 /**
  * The parent side's journal number rule (F4; P13, P14): a number is taken school-wide, in any account, by a standing
- * mBoB, MPay or bank-transfer payment (a confirmed claim through its payment) or by a waiting claim. A cheque, cash, a
- * voided payment and a rejected claim hold nothing. The clerk's own rule (per receiving account, DuplicateReference)
- * is unchanged: this one is stricter, since a parent cannot say which account the money went into.
+ * mBoB, MPay or bank-transfer payment (a confirmed claim through its payment), by a standing security deposit of those
+ * methods (merge review I1, ruling R178: one transfer is never booked as a deposit held and a fee receipt from a
+ * claim; the clerk records it on the payment form with "The same transfer" if it truly paid both) or by a waiting
+ * claim. A cheque, cash, a voided payment or deposit and a rejected claim hold nothing. The clerk's own rule (per
+ * receiving account, DuplicateReference) is unchanged: this one is stricter, since a parent cannot say which account
+ * the money went into.
  */
 final class ClaimJournal
 {
@@ -40,10 +45,13 @@ final class ClaimJournal
             ->min('sent_at');
 
         $paid = self::standing($key)->min('received_on');
+        $held = self::deposits($key)->min('received_on');
 
         $days = [];
-        if (is_string($paid)) {
-            $days[] = CarbonImmutable::parse($paid)->startOfDay();
+        foreach ([$paid, $held] as $day) {
+            if (is_string($day)) {
+                $days[] = CarbonImmutable::parse($day)->startOfDay();
+            }
         }
         if (is_string($sent)) {
             $local = app(SchoolClock::class)->local(CarbonImmutable::parse($sent));
@@ -96,15 +104,25 @@ final class ClaimJournal
     /**
      * standingElsewhere() as the refusal the clerk is shown (`bank_ref|fees.claim.journal_used_elsewhere`), naming
      * that payment's receipt and bank date (N5: the clerk's side may), or null. An account that is no id finds
-     * nothing: RecordPayment refuses it on its own field.
+     * nothing: RecordPayment refuses it on its own field. Then the earliest standing security deposit with $key, in
+     * any account, the same one included (`bank_ref|fees.claim.journal_on_deposit`, naming its receipt and bank date;
+     * merge review I1, R178): a claim is never confirmed over a deposit's number, since the queue has no "same
+     * transfer" choice; the clerk rejects it, or records the payment on the form with that tick.
      */
     public static function usedElsewhere(string $key, string $accountId): ?FieldError
     {
         $first = Str::isUuid($accountId) ? self::standingElsewhere($key, $accountId) : null;
+        if ($first !== null) {
+            return new FieldError('bank_ref', 'fees.claim.journal_used_elsewhere', [
+                'receipt' => $first->receipt_no,
+                'date' => $first->received_on->format('j M Y'),
+            ]);
+        }
+        $deposit = self::deposits($key)->orderBy('received_on')->orderBy('id')->first();
 
-        return $first === null ? null : new FieldError('bank_ref', 'fees.claim.journal_used_elsewhere', [
-            'receipt' => $first->receipt_no,
-            'date' => $first->received_on->format('j M Y'),
+        return $deposit === null ? null : new FieldError('bank_ref', 'fees.claim.journal_on_deposit', [
+            'receipt' => $deposit->receipt_no,
+            'date' => $deposit->received_on->translatedFormat(Column::DATE_FORMAT),
         ]);
     }
 
@@ -116,6 +134,20 @@ final class ClaimJournal
     private static function standing(string $key): Builder
     {
         return FeePayment::query()
+            ->whereNull('voided_at')
+            ->where('bank_ref_key', $key)
+            ->whereIn('method', self::METHODS);
+    }
+
+    /**
+     * The standing (not voided) mBoB, MPay and bank-transfer security deposits that hold $key, in any account (merge
+     * review I1).
+     *
+     * @return Builder<FeeDeposit>
+     */
+    private static function deposits(string $key): Builder
+    {
+        return FeeDeposit::query()
             ->whereNull('voided_at')
             ->where('bank_ref_key', $key)
             ->whereIn('method', self::METHODS);

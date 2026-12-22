@@ -16,7 +16,8 @@ use Illuminate\Support\Facades\DB;
  * (students(): a charge or payment writer, ruling I7), the People enrolment FOR SHARE (the caller's), the two locks a
  * new fee enrolment is made under (feesStart(), creation(): transaction-scoped advisory locks, raw SQL), then every
  * fee enrolment of the students FOR UPDATE in id order (feeEnrolmentsOf(), step 4). An Action that adds allocations
- * to payments that already exist locks those fee_payments rows next (step 6), before the period and any number.
+ * to payments that already exist locks those fee_payments rows next (step 6); a payment or deposit with a bank journal
+ * number takes that number's lock (bankReference(), step 6a); then the period and any number.
  */
 final class FeeEnrolmentLocks
 {
@@ -29,6 +30,27 @@ final class FeeEnrolmentLocks
     public static function feesStart(string $schoolId): void
     {
         DB::select('select pg_advisory_xact_lock(hashtext(?))', ['fees_start:'.$schoolId]);
+    }
+
+    /**
+     * The lock's text key for a bank journal number ($referenceKey, as compared: Calculation\BankRefKey) into
+     * $accountId (hashed by the database), as a second connection takes it too.
+     */
+    public static function bankReferenceKey(string $schoolId, string $accountId, string $referenceKey): string
+    {
+        return "fees_bank_ref:{$schoolId}:{$accountId}:{$referenceKey}";
+    }
+
+    /**
+     * A bank journal number's lock (B2.2a review F1): RecordPayment and RecordDeposit take it for a number that is not a
+     * cheque's, after the fee enrolments (and a payment's statement line) and before the month (design 5.5 step 6a),
+     * and only then read whether the number stands on another document. Two writers for different students hold
+     * different fee enrolments, so without it both could read nothing and record one transfer twice; with it the second
+     * waits, then sees what the first committed. Held until the transaction ends.
+     */
+    public static function bankReference(string $schoolId, string $accountId, string $referenceKey): void
+    {
+        DB::select('select pg_advisory_xact_lock(hashtext(?))', [self::bankReferenceKey($schoolId, $accountId, $referenceKey)]);
     }
 
     /** One enrolment's creation lock: two first fee enrolments of one enrolment at once make one. */
