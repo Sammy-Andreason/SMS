@@ -79,7 +79,7 @@ Rules:
 - One shared system, one database, every record belongs to a school. Strict isolation between schools.
 - Each school has its own name, logo, academic year(s), classes, sections, subjects, staff, students and settings.
 - **Identity across schools [Call]:** a *login* (the person, keyed by email or phone) is global. Everything else — student records, parent-child links, staff records — belongs to one school. School A can never query or learn anything about School B, including whether a CID or phone exists there. A parent with children at two schools has one login because each school independently linked that same email/phone to their child; neither school sees the other. Cross-school transfer detection is not offered.
-- **Platform owner access [Call]:** the owner sees each school's status and usage counts (students, staff, active users, SMS sent), not student, fee or result records. For support, a school admin can grant the owner temporary access to their school; every such access is logged.
+- **Platform owner access [Call]:** the owner sees each school's status and usage counts (students, staff, active users), not student, fee or result records. For support, a school admin can grant the owner temporary access to their school; every such access is logged.
 
 ### 6.1a Academic years and enrolment [Call]
 - A student's class and section are stored per academic year (an enrolment record), not on the student directly. Attendance, fees and results all point to the enrolment.
@@ -108,17 +108,16 @@ Rules:
   - Each school choosing its own fields comes with Admissions (Stage 5).
 
 ### 6.2 Login
-- Sign-in with email + one-time code (OTP) by default.
-- SMS OTP to a phone number as the fallback for anyone without email.
+- Sign-in is by email and a one-time code, and nothing else (owner, 2026-12-24). The system sends no SMS.
+- Whoever signs in needs an email address: every parent, every staff member with a role, and a student with their own login. Phone numbers are contact details only.
 - No passwords.
-- **Who can sign in [Call]:** a parent can sign in only if the school has their email or phone on a child's record (from import, admission, or entered by staff). Signing in with a known email/phone shows that person's linked children. If a parent's contact is missing or wrong, the school office corrects it; there is no self-claim flow at launch.
+- **Who can sign in [Call]:** a parent can sign in only if the school has their email on a child's record (from import, admission, or entered by staff). Signing in with a known email shows that person's linked children. If a parent's email is missing or wrong, the school office corrects it; there is no self-claim flow at launch.
 - A child can have several guardians, each with their own login. Two guardians may not share one login, but one phone number may be listed as a contact on several children.
-- **Student logins [Call]:** the school decides per student whether they get their own login. The student signs in with their own email or phone. Students without either have no login and are reached through their parents.
-- SMS goes through a provider that delivers reliably to Bhutan Telecom and TashiCell numbers. The same provider sends fee reminders.
+- **Student logins [Call]:** the school decides per student whether they get their own login. The student signs in with their own email. Students without one have no login and are reached through their parents.
 
 ### 6.3 Notifications
 - Push notifications through the mobile app for routine events (assignments, marks, attendance, library due dates, admission status).
-- SMS for things that matter more and must reach parents without the app: fee reminders and OTP **[Call]**. SMS costs money per message, so it is used sparingly.
+- Fee reminders and sign-in codes go by email. No SMS (owner, 2026-12-24).
 - Email where the user has one.
 - **Announcements** (owner, 2026-12-22): the office or principal sends an announcement to the whole school, and a facilitator to their own class. It reaches parents and students in the app, and by push. Separate from the public website's news.
 - **Calling a facilitator** (owner, 2026-12-22): a parent can phone their child's facilitator from the app within hours the school sets (for example before 8:00 and in the evening). Outside those hours the call button is off and says when calls are open. The school switches this on or off **[Call]**.
@@ -158,7 +157,7 @@ Rules:
 - **Payment proof:** the parent, in the app, picks the child, enters the amount and attaches the screenshot. The journal number is optional (owner, 2026-12-22). The app does not ask which bank app was used (owner, 2026-12-22). This creates a "claimed payment". Payment proof comes with the app in Stage 2; until then accounts records each payment on the web with its journal number (O26).
 - **Verification queue:** accounts sees all claimed payments, checks each against the bank statement, and confirms or rejects it in one step. Confirmed payments update the student's balance and issue a receipt. If the parent left the journal number out, accounts types it in from the screenshot before confirming. Duplicate journal numbers are flagged, when the parent sends one or when accounts types it in.
 - Accounts can also record a payment directly (cash or a transfer reported another way).
-- **Reminders** go out automatically to parents with overdue fees on a schedule each school sets, by SMS and push (push from Stage 2, with the app).
+- **Reminders** go out automatically to parents with overdue fees on a schedule each school sets, in the app (inbox and push) and by email.
 - **What a parent sees** (owner, 2026-12-22): one amount to pay now and what it is for, what is coming next, and past payments on a separate screen, in plain words.
 - Reports: collections by period, outstanding by class, individual student statements.
 - **Posts to the books (§7.10):** generated dues, concessions, confirmed payments, refunds and write-offs each post a ledger entry automatically. Accounts never re-types a fee into the books.
@@ -349,7 +348,7 @@ To be answered by the owner before the fees and accounting design (Stage 1's sec
 - **Edge cases:** partial payments, mid-year joiners and leavers (prorated or not), arrears carried into the next year, refunds.
 - **Receipts:** sequential numbering per school, or any required format.
 - **Enrichment fees:** charged monthly (decided). Open: is a student who joins or leaves mid-month charged the full month, part of it, or nothing?
-- **SMS cost:** not a question for the pilot any more. On 2026-12-07 the owner decided the pilot uses no SMS, only email: sign-in codes and fee reminders go by email (reminders also in the app). This replaces the 2026-12-06 answer that YDF would hold and pay the SMS provider account. Two things follow and are not yet built or decided: fee reminders need an email channel (today they are built for SMS), and someone without an email address needs a way to sign in. The product-wide SMS text in §4 and §5 is unchanged; for other schools the cost question stays open.
+- **SMS:** the system sends none, for the pilot or by default for any school (owner, 2026-12-07 and 2026-12-24). The SMS code built earlier is kept, switched off (`SMS_ENABLED`), for a school that one day pays for a gateway.
 
 ## 8b. Questions for the school's accountant
 
@@ -428,12 +427,10 @@ Not in the signed feature list (`docs/Features.pdf`). The owner decided they are
 - Weak or intermittent internet in some schools and homes; mobile data costs matter.
 - Many parents in rural areas may not use email.
 - Most pilot students are young (ELC–Grade 7), so the parent experience is the critical path.
-- SMS has a per-message cost.
 
 ## 12. Left to the builder
 
 - Database and multi-tenancy implementation approach.
-- SMS provider selection, subject to reliable delivery to Bhutan Telecom and TashiCell.
 - Push notification service.
 - Timetable generation algorithm.
 - Barcode format.

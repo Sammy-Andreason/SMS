@@ -12,7 +12,7 @@ use Closure;
 
 /**
  * Saves the school's overdue reminder settings together (D30; the Reminders screen): on or off, how they go (the
- * channel: `app` or `sms`, ReminderSettings::CHANNELS; Stage 2 part 3, P24), the days of the
+ * channel: `app` or `sms`, ReminderSettings::channels(); Stage 2 part 3, P24), the days of the
  * steps (as typed, `3, 10, 20`: one to ReminderSettings::MAX_DAYS whole days above nothing, ascending, each once;
  * stored as the list setting's strings), the repeat after the last (1 to MAX_REPEAT days), the hour it is sent from
  * (a whole hour, `10:00`: the run is queued hourly, review I1), and the text (up to MAX_TEMPLATE characters). The
@@ -60,7 +60,7 @@ final readonly class SaveReminderSettings
         return [
             fn () => $this->save->authorize(self::KEYS),
             function () use ($channel): void {
-                if (! in_array($channel, ReminderSettings::CHANNELS, true)) {
+                if (! in_array($channel, ReminderSettings::channels(), true)) {
                     throw new FieldError('channel', 'fees.reminders.channel_invalid');
                 }
             },

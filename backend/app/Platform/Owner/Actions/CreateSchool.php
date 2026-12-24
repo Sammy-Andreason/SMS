@@ -8,6 +8,7 @@ use App\Platform\Audit\AuditWriter;
 use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
+use App\Platform\Identity\SmsSwitch;
 use App\Platform\Owner\Contracts\FirstAdminCreator;
 use App\Platform\Owner\FirstAdminFieldError;
 use App\Platform\Owner\Http\EnsurePlatformOwner;
@@ -23,7 +24,7 @@ use Illuminate\Support\Str;
  * then made current (CurrentSchool::run, outside any transaction) so the admin's staff record is written in it
  * under row-level security; the school row, the admin (FirstAdminCreator, bound by People) and the
  * `owner.school.created` platform audit event commit together or not at all. It never creates a user: the admin
- * signs in by proving the email or phone given here.
+ * signs in by proving the email given here (or the phone, where SMS is on).
  *
  * Refusals are FieldErrors on name, slug, timezone, admin_name, admin_email or admin_phone, before anything stays
  * written. Only a signed-in platform owner may call it.
@@ -50,7 +51,7 @@ final readonly class CreateSchool
         $timezone = self::timezone($timezone);
         $adminName = FieldInput::text($adminName, new FieldError('admin_name', 'people.staff.name_invalid')) ?? throw new FieldError('admin_name', 'owner.school.admin_name_required');
 
-        if (trim($adminEmail ?? '') === '' && trim($adminPhone ?? '') === '') {
+        if (trim($adminEmail ?? '') === '' && (trim($adminPhone ?? '') === '' || ! SmsSwitch::on())) {
             throw new FieldError('admin_email', 'owner.school.admin_contact_required');
         }
 

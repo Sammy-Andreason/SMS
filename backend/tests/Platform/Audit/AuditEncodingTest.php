@@ -67,8 +67,8 @@ it('redacts the attributes a model names in auditRedact(), in every event', func
 it('writes exactly one archived event, and no updated event, when ArchiveStaff archives', function (): void {
     [$a] = twoSchools();
     app(CurrentSchool::class)->set($a);
-    app(SaveStaff::class)->handle(['name' => 'Admin', 'roles' => [Role::SchoolAdmin]]);
-    $staff = app(SaveStaff::class)->handle(['name' => 'Pema', 'roles' => [Role::Facilitator]]);
+    app(SaveStaff::class)->handle(['name' => 'Admin', 'email' => Str::lower((string) Str::ulid()).'@example.com', 'roles' => [Role::SchoolAdmin]]);
+    $staff = app(SaveStaff::class)->handle(['name' => 'Pema', 'email' => Str::lower((string) Str::ulid()).'@example.com', 'roles' => [Role::Facilitator]]);
 
     app(ArchiveStaff::class)->handle($staff);
     // Archiving again keeps the first date and writes nothing.

@@ -27,6 +27,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Pdf;
@@ -44,7 +45,7 @@ afterEach(function (): void {
 
 function docStaff(School $school, string $name = 'Karma Wangchuk'): Staff
 {
-    return inSchool($school, fn (): Staff => app(SaveStaff::class)->handle(['name' => $name, 'roles' => ['facilitator']]));
+    return inSchool($school, fn (): Staff => app(SaveStaff::class)->handle(['name' => $name, 'email' => Str::lower((string) Str::ulid()).'@example.com', 'roles' => ['facilitator']]));
 }
 
 /** A real JPEG made by GD, with a comment segment carrying $marker spliced in after its start marker. */

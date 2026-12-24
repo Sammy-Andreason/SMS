@@ -241,21 +241,21 @@ it('stops at the cap and says so', function (): void {
     // Needs attention says so: one row, and the accountant's home counts it.
     $listed = NeedsAttention::capStopped()->get();
     expect($listed->pluck('id')->all())->toBe([$stopped->id])
-        ->and(NeedsAttention::counts()['cap'])->toBe(1)
+        ->and(NeedsAttention::counts()['cap'] ?? null)->toBe(1)
         ->and(collect(app(AttentionHomeCard::class)->items(AccessContext::current() ?? throw new LogicException('no access')))->firstWhere('label', __('fees.attention.home.cap'))['count'] ?? null)->toBe(1);
 
     // The next day, still at the cap: stopped again at the first owed (its step was not taken). The tab lists the
     // students of the latest stopped run only, not one row a day (review M5).
     rmRun('2026-03-14');
     expect(FeeReminder::query()->where('outcome', ReminderOutcome::SkippedCap)->count())->toBe(2)
-        ->and(NeedsAttention::counts()['cap'])->toBe(1)
+        ->and(NeedsAttention::counts()['cap'] ?? null)->toBe(1)
         ->and(NeedsAttention::capStopped()->sole()->reminder_date->toDateString())->toBe('2026-03-14');
 
     // The owner raises the cap: the steps owed are sent, and nothing is listed any more.
     $school->forceFill(['sms_monthly_cap' => 10])->save();
     rmRun('2026-03-15');
     expect(fakeSms()->sent)->toHaveCount(3)
-        ->and(NeedsAttention::counts()['cap'])->toBe(0);
+        ->and(NeedsAttention::counts()['cap'] ?? null)->toBe(0);
 });
 
 it('a student who paid this morning gets none', function (): void {

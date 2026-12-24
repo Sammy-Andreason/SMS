@@ -39,7 +39,7 @@ function mutantStaff(): Staff
 {
     $school = app(CurrentSchool::class)->require();
 
-    return inSchool($school, fn (): Staff => app(SaveStaff::class)->handle(['name' => 'Karma Wangchuk', 'roles' => ['facilitator']]));
+    return inSchool($school, fn (): Staff => app(SaveStaff::class)->handle(['name' => 'Karma Wangchuk', 'email' => Str::lower((string) Str::ulid()).'@example.com', 'roles' => ['facilitator']]));
 }
 
 it('needs a school for every staff Action, before it reads a field', function (): void {

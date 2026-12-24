@@ -16,7 +16,7 @@
             <p class="m-0 text-muted">{{ __('identity.web.sign_in_intro') }}</p>
             <div class="flex flex-col gap-1">
                 <label class="ui-label" for="identifier">{{ __('identity.web.identifier_label') }}</label>
-                <input id="identifier" type="text" class="ui-input" wire:model="identifier" autocomplete="username" autofocus
+                <input id="identifier" type="email" class="ui-input" wire:model="identifier" autocomplete="username" autofocus
                     @error('identifier') aria-invalid="true" aria-describedby="identifier-error" @enderror>
                 @error('identifier')
                     <span id="identifier-error" class="ui-error" role="alert">{{ $message }}</span>

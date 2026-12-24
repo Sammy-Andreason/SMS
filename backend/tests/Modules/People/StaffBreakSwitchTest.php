@@ -17,6 +17,7 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 
@@ -32,6 +33,11 @@ afterEach(function (): void {
 /** @param  array<string, mixed>  $data */
 function saveBreakStaff(School $school, array $data, ?Staff $staff = null): Staff
 {
+    // Whoever holds a role needs an email (SmsSwitch): a new record with a role and none given gets one of its own.
+    if ($staff === null && ($data['roles'] ?? []) !== [] && ! array_key_exists('email', $data)) {
+        $data['email'] = Str::lower((string) Str::ulid()).'@example.com';
+    }
+
     return inSchool($school, fn (): Staff => app(SaveStaff::class)->handle($data, $staff));
 }
 
@@ -129,10 +135,10 @@ it('offers the switch on the add form with "by their roles" first, and yes or no
         ->assertSee(__('people.staff.works_during_breaks_hint'))
         ->assertSee(__('people.staff.works_during_breaks_by_roles'));
     expect($add->viewData('breakOptions'))->toBe(['1' => 'Yes', '0' => 'No']);
-    $add->set('name', 'Karma')->set('roles', [breakRoleId($a, Role::Facilitator)])->call('save')->assertHasNoErrors();
-    Livewire::test(StaffForm::class)->set('name', 'Deki')->set('roles', [breakRoleId($a, Role::Accountant)])->call('save')->assertHasNoErrors();
+    $add->set('name', 'Karma')->set('email', 'karma@example.com')->set('roles', [breakRoleId($a, Role::Facilitator)])->call('save')->assertHasNoErrors();
+    Livewire::test(StaffForm::class)->set('name', 'Deki')->set('email', 'deki@example.com')->set('roles', [breakRoleId($a, Role::Accountant)])->call('save')->assertHasNoErrors();
     // Adding with the choice made: it wins over the roles.
-    Livewire::test(StaffForm::class)->set('name', 'Sonam')->set('roles', [breakRoleId($a, Role::Facilitator)])->set('worksDuringBreaks', '1')->call('save')->assertHasNoErrors();
+    Livewire::test(StaffForm::class)->set('name', 'Sonam')->set('email', 'sonam@example.com')->set('roles', [breakRoleId($a, Role::Facilitator)])->set('worksDuringBreaks', '1')->call('save')->assertHasNoErrors();
 
     $stored = fn (string $name): Staff => Staff::query()->where('name', $name)->firstOrFail();
     expect($stored('Karma')->works_during_breaks)->toBeFalse()
@@ -258,7 +264,7 @@ it('writes each setting of the switch to its history: a new person\'s from today
     // The value already stored, a save that does not say, and a change of roles write nothing.
     Carbon::setTestNow('2027-03-16 04:00:00');
     saveBreakStaff($a, ['works_during_breaks' => '0'], $joined);
-    saveBreakStaff($a, ['name' => 'Deki Wangmo', 'roles' => ['facilitator'], 'joined_on' => '2027-01-11'], $joined);
+    saveBreakStaff($a, ['name' => 'Deki Wangmo', 'email' => 'deki@example.com', 'roles' => ['facilitator'], 'joined_on' => '2027-01-11'], $joined);
     saveBreakStaff($a, ['works_during_breaks' => ''], $joined);
     expect(breakHistory($a, $joined))->toBe(['2027-03-11 yes', '2027-03-15 no']);
 

@@ -77,14 +77,14 @@ trait WorklistTab
         $counts = Worklist::counts($this->leavers(), $this->awayMonths(), $this->readmitted(), $this->toApply());
         $labels = [];
         $urls = [];
-        foreach (Worklist::KINDS as $kind => $about) {
+        foreach (Worklist::kinds() as $kind => $about) {
             $labels[$kind] = (string) __($about['tab'], ['count' => $counts[$kind]]);
             $urls[$kind] = route($about['route'], ['school' => $school]);
         }
 
         return view('fees::livewire.needs-attention', [
             'tab' => $tab,
-            'kinds' => array_keys(Worklist::KINDS),
+            'kinds' => array_keys(Worklist::kinds()),
             'labels' => $labels,
             'urls' => $urls,
             'about' => (string) __(Worklist::KINDS[$tab]['about']),

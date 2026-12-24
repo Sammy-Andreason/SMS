@@ -23,7 +23,9 @@ use App\Platform\Identity\Console\MakePlatformOwner;
 use App\Platform\Identity\LoginCodeService;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\Sms\LogSmsSender;
+use App\Platform\Identity\Sms\NoSmsSender;
 use App\Platform\Identity\Sms\SmsSender;
+use App\Platform\Identity\SmsSwitch;
 use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleRegistry;
 use App\Platform\Notifications\Console\RebuildSmsUsageCommand;
@@ -88,7 +90,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->scoped(SmsUsage::class);
         // The approvals inbox's queues and counts, read once per request for a school and user (the shell asks on every page).
         $this->app->scoped(ApprovalQueues::class);
-        $this->app->bind(SmsSender::class, fn (): SmsSender => match (config('sms.driver')) {
+        $this->app->bind(SmsSender::class, fn (): SmsSender => ! SmsSwitch::on() ? new NoSmsSender : match (config('sms.driver')) {
             // Log texts would put live login codes in storage/logs/sms.log.
             'log' => $this->app->isProduction()
                 ? throw new \RuntimeException('The log SMS driver cannot be used in production; configure a real gateway.')

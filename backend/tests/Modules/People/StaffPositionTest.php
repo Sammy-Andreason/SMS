@@ -13,6 +13,7 @@ use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 
@@ -27,7 +28,7 @@ afterEach(function (): void {
 
 function positionStaff(School $school, string $name = 'Karma Wangchuk'): Staff
 {
-    return inSchool($school, fn (): Staff => app(SaveStaff::class)->handle(['name' => $name, 'roles' => ['facilitator']]));
+    return inSchool($school, fn (): Staff => app(SaveStaff::class)->handle(['name' => $name, 'email' => Str::lower((string) Str::ulid()).'@example.com', 'roles' => ['facilitator']]));
 }
 
 /**

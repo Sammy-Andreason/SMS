@@ -48,7 +48,7 @@ Order (O26, then the owner's 2026-11-15 goal): finish the foundation plan's Task
 
 **Delivers — Foundation**
 - Multi-school platform with strict isolation between schools.
-- Passwordless login: email code, SMS code fallback. One login across schools.
+- Passwordless login by a code sent by email. One login across schools.
 - Fixed roles: school admin, principal, accountant, facilitator, librarian; parent and student derived from records.
 - Platform owner panel: create schools, switch on/off, usage counts. Time-limited, logged support access.
 - School setup: academic years, classes, sections, class facilitators, subjects, staff.
@@ -60,7 +60,7 @@ Order (O26, then the owner's 2026-11-15 goal): finish the foundation plan's Task
 - Configurable fee heads per school, including heads that apply to selected students only; fee plans per student (annual, half-yearly, monthly); generated dues.
 - Paid / due / overdue at a glance by student, class and school.
 - Accounts staff record payments: cash, and mBoB/MPay transfers with the journal number. Duplicate journal number check; receipts.
-- Automatic overdue reminders by SMS on a schedule per school.
+- Automatic overdue reminders, in the app and by email, on a schedule per school.
 - Reports: collections, outstanding by class, student statements.
 - Every due, concession, payment, refund and write-off posts to the ledger automatically.
 - Parent payment proof in the app (journal number and screenshot) comes with the app in Stage 2.
@@ -90,7 +90,7 @@ Order (O26, then the owner's 2026-11-15 goal): finish the foundation plan's Task
 - Partial payments, mid-year joiners and leavers, arrears into next year, refunds.
 - Receipt numbering rules.
 - Enrichment fees are monthly (decided). Open: whether joining or leaving mid-month is charged in full, in part, or not at all.
-- Who pays for SMS, and whether there's a per-school cap. Not a question for the pilot: on 2026-12-07 the owner decided the pilot uses email only, no SMS (PRD §8a). Still open for other schools.
+- SMS: none (owner, 2026-12-24; PRD §8a). Sign-in and reminders go by email.
 - Chart of accounts and financial year, from the school's accountant.
 - Banks and sample statements; what the auditor and board expect; approval rules and limits.
 
@@ -113,7 +113,7 @@ Short stage. It can follow the foundation plan, so the pilot uses setup, staff a
 **Delivers**
 - Production hosting on a single cloud server (Docker Compose), HTTPS, continuous database backup with point-in-time recovery, versioned file storage, and a scheduled automated restore drill (ARCHITECTURE §11).
 - Real email delivery for login codes.
-- No SMS for the pilot (owner, 2026-12-07): the SMS provider is not needed for this go-live. Instead, fee reminders must go out by email (they are built for SMS today), and a way to sign in is needed for anyone without an email address. For other schools: SMS provider chosen and integrated behind the existing `SmsSender` interface, verified on Bhutan Telecom and TashiCell numbers.
+- No SMS (owner, 2026-12-07; built 2026-12-24): sign-in codes go by email alone, everyone who signs in needs an email, and fee reminders go by the app and by email. A real mail service must be set up for go-live: with none, nobody can sign in.
 - Error monitoring and basic uptime alerts.
 - Onboarding pack for the pilot: the Excel template and a short guide for staff to sign in.
 - The app's distribution and the parents' sign-in guide move to Stage 2 (O26).
@@ -121,7 +121,7 @@ Short stage. It can follow the foundation plan, so the pilot uses setup, staff a
 
 **Decisions needed from the owner**
 - Hosting provider, and whether data must be hosted in Bhutan. The pilot's yearly running cost (from the second year, PRD §8c) was estimated on a DigitalOcean 4 GB server with backups and file storage; the provider is not formally chosen.
-- SMS provider. Not needed for the pilot, which uses email only (owner, 2026-12-07; this replaces the 2026-12-06 plan for YDF to hold the provider account). Open instead: how a parent or staff member without an email address signs in.
+- SMS provider: not needed. Staff with a role and students with a login need an email on their record, as every parent already does.
 - The web address. YDF buys and renews it in its own name (2026-12-06); go-live needs it bought and pointed at the server.
 
 **Exit criteria**
@@ -298,7 +298,7 @@ Moves payroll in. Last of the pilot's stages from v4 (owner decision, 2026-12-06
 
 **Not in this stage any more — Dzongkha interface (PRD §6.4).** The owner took it out of the proposal on 2026-12-07, so it is not promised to the pilot and goes back to Wider rollout (Stage 7). What it would take, kept for later:
 - A language choice per person on the website and in the app; every interface string translated (all text is already in translation files).
-- Check that Dzongkha script displays correctly on the website, in the app, on printed receipts, payslips and report cards, and in SMS.
+- Check that Dzongkha script displays correctly on the website, in the app, on printed receipts, payslips and report cards.
 - Still to be agreed: who supplies and checks the Dzongkha wording. Machine translation alone is not good enough to ship.
 
 **Must be answered before the Stage 6 design** (PRD §8b)
@@ -326,7 +326,7 @@ Moves payroll in. Last of the pilot's stages from v4 (owner decision, 2026-12-06
 These run through every stage rather than living in one.
 
 - **Isolation between schools:** every new table uses the school scope, and every stage adds isolation tests for its models.
-- **Notifications:** SMS from Stage 1, only where the PRD calls for it (codes, fee reminders); push set up with the app in Stage 2 and reused after.
+- **Notifications:** email from Stage 1 (codes, fee reminders); push set up with the app in Stage 2 and reused after.
 - **Money integrity:** from Stage 1 on (the fees and accounting plan), anything that moves money posts a balanced ledger entry, and tests check that the trial balance always balances. Posted entries are never edited.
 - **Facilitator, not teacher:** all interface text and documents say "facilitator".
 - **Translation:** every new string goes into translation files.

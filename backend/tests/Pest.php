@@ -221,9 +221,10 @@ function runDeferredChecks(): void
     ConstraintMode::checkAll();
 }
 
-/** Swaps the SMS gateway for a recorder. */
+/** Switches SMS on (`sms.enabled`, off by default) with a recorder for its gateway. */
 function fakeSmsInstall(): FakeSmsSender
 {
+    config(['sms.enabled' => true]);
     $fake = new FakeSmsSender;
     app()->instance(FakeSmsSender::class, $fake);
     app()->instance(SmsSender::class, $fake);

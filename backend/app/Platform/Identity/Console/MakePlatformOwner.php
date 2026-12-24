@@ -8,6 +8,7 @@ use App\Platform\Identity\Identifier;
 use App\Platform\Identity\IdentifierType;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\Models\UserIdentifier;
+use App\Platform\Identity\SmsSwitch;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Console\Input\InputArgument;
@@ -54,7 +55,8 @@ final class MakePlatformOwner extends Command
             $identifiers[] = $identifier;
         }
 
-        if ($identifiers === []) {
+        // Signing in needs an email, unless the platform sends SMS.
+        if ($identifiers === [] || ($identifiers[0]->type !== IdentifierType::Email && ! SmsSwitch::on())) {
             $this->components->error(__('identity.owner.contact_required'));
 
             return self::INVALID;

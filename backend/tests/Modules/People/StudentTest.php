@@ -203,11 +203,11 @@ it('refuses login_enabled without a student contact', function (): void {
     expect($error?->field)->toBe('login_enabled')
         ->and(__($error->messageKey ?? ''))->not->toBe($error?->messageKey);
 
-    // With a phone it is allowed; taking the phone away again is not.
-    $student = saveStudent($a, pema(['login_enabled' => true, 'phone' => '17 00 00 11']));
+    // With an email it is allowed (a phone is not enough: EmailOnlyTest); taking the email away again is not.
+    $student = saveStudent($a, pema(['login_enabled' => true, 'email' => 'pema@example.com']));
     expect($student->login_enabled)->toBeTrue()
-        ->and(studentFieldError($a, ['phone' => ''], $student)?->field)->toBe('login_enabled')
-        ->and(inSchool($a, fn (): ?string => Student::query()->find($student->id)?->phone))->toBe('+97517000011');
+        ->and(studentFieldError($a, ['email' => ''], $student)?->field)->toBe('login_enabled')
+        ->and(inSchool($a, fn (): ?string => Student::query()->find($student->id)?->email))->toBe('pema@example.com');
 });
 
 it('binds a student login only when login_enabled', function (): void {

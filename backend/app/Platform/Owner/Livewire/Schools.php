@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Platform\Owner\Livewire;
 
 use App\Platform\Http\FieldError;
+use App\Platform\Identity\SmsSwitch;
 use App\Platform\Notifications\SmsUsage;
 use App\Platform\Owner\Actions\SetSchoolActive;
 use App\Platform\Owner\Actions\SetSmsCap;
@@ -30,7 +31,7 @@ use Livewire\Component;
  * only, never a record), Deactivate / Activate behind a confirm, and "Open school" while the school has granted
  * support access (SupportGrantsActive). No school is current here; the owner reaches a school's data only through
  * that link, under a grant, as support. The SMS columns show this month's SMS and the cap in force; "SMS cap" opens
- * an editor for the school's cap above the table (SetSmsCap). "Website domain" opens the same kind of editor for the
+ * an editor for the school's cap above the table (SetSmsCap); all three only while SMS is on (SmsSwitch). "Website domain" opens the same kind of editor for the
  * school's own domain, which serves its public website (SetWebsiteDomain).
  */
 #[Layout('owner::layouts.owner')]
@@ -76,8 +77,10 @@ class Schools extends Component
             Column::make('students', 'owner.schools.students')->format(fn (School $row): string => (string) $this->usageOf($row)['students']),
             Column::make('staff', 'owner.schools.staff')->format(fn (School $row): string => (string) $this->usageOf($row)['staff']),
             Column::make('active_users', 'owner.schools.active_users')->format(fn (School $row): string => (string) $this->usageOf($row)['active_users']),
-            Column::make('sms_sent', 'owner.schools.sms_sent')->format(fn (School $row): string => (string) $this->usageOf($row)['sms_sent']),
-            Column::make('sms_monthly_cap', 'owner.schools.sms_cap')->format(fn (School $row): string => $this->capOf($row)),
+            ...(SmsSwitch::on() ? [
+                Column::make('sms_sent', 'owner.schools.sms_sent')->format(fn (School $row): string => (string) $this->usageOf($row)['sms_sent']),
+                Column::make('sms_monthly_cap', 'owner.schools.sms_cap')->format(fn (School $row): string => $this->capOf($row)),
+            ] : []),
             Column::make('website_domain', 'owner.schools.website_domain')->format(fn (School $row): string => $row->website_domain ?? ''),
             Column::make('support', 'owner.schools.support')
                 ->format(fn (School $row): string => isset($this->grants()[$row->id]) ? (string) __('owner.schools.open') : '')
@@ -115,6 +118,7 @@ class Schools extends Component
                 ->handle(fn (School $row) => app(SetSchoolActive::class)->handle($row, true)),
             RowAction::make('sms_cap', 'owner.schools.set_sms_cap')
                 ->permission(EnsurePlatformOwner::ABILITY)
+                ->visible(fn (School $row): bool => SmsSwitch::on())
                 ->handle(fn (School $row) => $this->editSmsCap($row)),
             RowAction::make('website_domain', 'owner.schools.set_website_domain')
                 ->permission(EnsurePlatformOwner::ABILITY)

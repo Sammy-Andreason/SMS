@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Platform\Notifications\Channels;
 
 use App\Platform\Identity\Sms\SmsSender;
+use App\Platform\Identity\SmsSwitch;
 use App\Platform\Money\Money;
 use App\Platform\Notifications\DeliveryStatus;
 use App\Platform\Notifications\Models\NotificationDelivery;
@@ -37,9 +38,13 @@ final readonly class SmsChannel
 
     public function __construct(private Container $container, private SchoolClock $clock) {}
 
-    /** Whether an SMS gateway is set up: the SmsSender binding gives a sender (production refuses the log driver). */
+    /** Whether an SMS gateway is set up: SMS is on (SmsSwitch) and the SmsSender binding gives a sender (production refuses the log driver). */
     public function gatewayReady(): bool
     {
+        if (! SmsSwitch::on()) {
+            return false;
+        }
+
         try {
             $this->container->make(SmsSender::class);
         } catch (Throwable) {

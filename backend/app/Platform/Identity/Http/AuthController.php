@@ -18,7 +18,7 @@ use Illuminate\Http\Response;
 use Illuminate\Validation\ValidationException;
 use Laravel\Sanctum\PersonalAccessToken;
 
-/** /api/v1/auth: passwordless sign-in by a code sent to an email or phone, one Sanctum token per device. */
+/** /api/v1/auth: passwordless sign-in by a code sent by email (SignIn::identifier()), one Sanctum token per device. */
 #[Group('Auth')]
 final class AuthController
 {
@@ -96,7 +96,7 @@ final class AuthController
     private function identifierRules(): array
     {
         return ['required', 'string', 'max:'.Identifier::MAX_RAW_LENGTH, function (string $attribute, mixed $value, Closure $fail): void {
-            if (! is_string($value) || Identifier::parse($value) === null) {
+            if (! is_string($value) || SignIn::identifier($value) === null) {
                 $fail(__('auth.identifier_invalid'));
             }
         }];
@@ -104,7 +104,7 @@ final class AuthController
 
     private function identifier(string $raw): Identifier
     {
-        return Identifier::parse($raw)
+        return SignIn::identifier($raw)
             ?? throw ValidationException::withMessages(['identifier' => [__('auth.identifier_invalid')]]);
     }
 }

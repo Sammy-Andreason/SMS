@@ -15,6 +15,7 @@ use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Fixtures\Models\FixtureAudited;
 use Tests\Support\ActsInSchool;
 
@@ -158,7 +159,7 @@ it('rolls the model change back when its audit row cannot be written, even outsi
 });
 
 it('audits staff and role changes, including a role removed by SaveStaff', function (): void {
-    $staff = app(SaveStaff::class)->handle(['name' => 'Pema', 'roles' => [Role::Facilitator, Role::Librarian]]);
+    $staff = app(SaveStaff::class)->handle(['name' => 'Pema', 'email' => Str::lower((string) Str::ulid()).'@example.com', 'roles' => [Role::Facilitator, Role::Librarian]]);
     app(SaveStaff::class)->handle(['roles' => [Role::Facilitator]], $staff);
 
     $removed = AuditEvent::query()->where('action', 'people.staff_role.deleted')->get();

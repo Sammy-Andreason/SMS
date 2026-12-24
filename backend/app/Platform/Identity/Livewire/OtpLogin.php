@@ -100,7 +100,7 @@ final class OtpLogin extends Component
         $this->redirect(app(StaffSchools::class)->landingFor($user, $this->schoolSlug));
     }
 
-    /** Back to step one, to use another email or number. */
+    /** Back to step one, to use another email. */
     public function startAgain(): void
     {
         $this->codeSent = false;
@@ -123,7 +123,7 @@ final class OtpLogin extends Component
 
     private function parsedIdentifier(): ?Identifier
     {
-        $id = mb_strlen($this->identifier) > Identifier::MAX_RAW_LENGTH ? null : Identifier::parse($this->identifier);
+        $id = SignIn::identifier($this->identifier);
 
         if ($id === null) {
             $this->addError('identifier', __('auth.identifier_invalid'));

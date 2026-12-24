@@ -1018,7 +1018,7 @@
                                 "schema": {
                                     "properties": {
                                         "message": {
-                                            "const": "If that email or phone number is registered with a school, a login code is on its way.",
+                                            "const": "If that email is registered with a school, a login code is on its way.",
                                             "type": "string"
                                         }
                                     },

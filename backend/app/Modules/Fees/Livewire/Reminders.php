@@ -36,7 +36,8 @@ use Livewire\Component;
  * and a warning while no SMS gateway is set up (phase C review I5). The SMS parts (the cap, the gateway warning, the
  * text and its segments) show only while the form's choice is SMS; by the app the preview names every guardian the
  * app tells (no phone needed, P25; owner decision D3) with the notice's fixed text (P26). The screen follows the choice on the form, not
- * the saved one (P93), so each choice shows what it means before it is saved. The log is its own page
+ * the saved one (P93), so each choice shows what it means before it is saved. While SMS is off (SmsSwitch) there is no
+ * choice to make, and none is shown. The log is its own page
  * (RemindersLog). Never a guardian's phone.
  * fees.reminder.schedule (the accountant's, the principal's and the school admin's: the holders of either setting
  * permission, E1 review I2), checked on mount and on save; the Action checks the settings' own permissions. The log is
@@ -59,7 +60,7 @@ class Reminders extends Component
 
     public bool $enabled = true;
 
-    /** How reminders go: `app` or `sms` (ReminderSettings::CHANNELS). */
+    /** How reminders go: `app` or `sms` (ReminderSettings::channels()). */
     public string $channel = ReminderSettings::CHANNEL_APP;
 
     /** The days of the steps as typed: `3, 10, 20`. */
@@ -139,7 +140,7 @@ class Reminders extends Component
         return view('fees::livewire.reminders', [
             'on' => $on,
             'bySms' => $bySms,
-            'channels' => array_combine(ReminderSettings::CHANNELS, array_map(fn (string $channel): string => (string) __('fees.reminders.channel_'.$channel), ReminderSettings::CHANNELS)),
+            'channels' => array_combine(ReminderSettings::channels(), array_map(fn (string $channel): string => (string) __('fees.reminders.channel_'.$channel), ReminderSettings::channels())),
             // By SMS with no SMS gateway set up (phase C review I5): the run reminds nobody, and the screen says why.
             'noGateway' => $bySms && ! app(Notifier::class)->smsReady(),
             'rows' => $rows,

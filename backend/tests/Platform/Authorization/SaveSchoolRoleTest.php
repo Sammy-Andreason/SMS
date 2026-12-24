@@ -433,7 +433,7 @@ it('answers a staff save that loses the race to a role delete as role_invalid, w
             PHP, ['school' => $school->id, 'role' => $custom->id]));
 
         $started = microtime(true);
-        $refusal = refusedWith(fn () => app(SaveStaff::class)->handle(['name' => 'Pema Lhamo', 'roles' => [$custom->id]]));
+        $refusal = refusedWith(fn () => app(SaveStaff::class)->handle(['name' => 'Pema Lhamo', 'email' => Str::lower((string) Str::ulid()).'@example.com', 'roles' => [$custom->id]]));
         $waited = microtime(true) - $started;
 
         expect($holder->output())->toBe('deleting')

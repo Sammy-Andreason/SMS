@@ -29,6 +29,23 @@ final class SignIn
     ) {}
 
     /**
+     * What was typed at sign-in as an identifier a code can be sent to, or null: an email, or a phone number too
+     * while the platform sends SMS (SmsSwitch).
+     */
+    public static function identifier(string $raw): ?Identifier
+    {
+        $id = mb_strlen($raw) > Identifier::MAX_RAW_LENGTH ? null : Identifier::parse($raw);
+
+        return $id !== null && self::reachable($id) ? $id : null;
+    }
+
+    /** Whether a code can be sent to this kind of identifier at all. */
+    private static function reachable(Identifier $id): bool
+    {
+        return $id->type === IdentifierType::Email || SmsSwitch::on();
+    }
+
+    /**
      * Counts the request now (a cap throws for known and unknown alike) and defers the rest until the
      * response has gone: whether the identifier is known, and issuing the code.
      *
@@ -147,6 +164,10 @@ final class SignIn
     /** Whether request-code would issue a code to this identifier: who may sign in at all (also LocalSignIn's test). */
     public function wouldSendCode(Identifier $id): bool
     {
+        if (! self::reachable($id)) {
+            return false;
+        }
+
         if ($this->directory->isKnown($id)) {
             return true;
         }

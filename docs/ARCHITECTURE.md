@@ -879,6 +879,8 @@ Check: a table-driven test of the conflict rule (clock skew, ties, replays, late
 
 One entry point per channel, in Platform's `Notifier`. Modules never call a channel directly.
 
+**SMS is off by default** (owner, 2026-12-24): `sms.enabled`, read through `SmsSwitch`. While off, everything below about SMS is dormant: `Notifier::smsReady()` is false, sign-in is by email alone, and fee reminders go by the app and by email.
+
 - `Notifier::send(type, recipient, text)` sends one SMS: the delivery is written and the school metered inside the caller's transaction, and the text is queued only once that commits. The monthly cap is checked first (below).
 - `Notifier::email(type, recipient, subject, text)` sends one email (school website plan W5): the type must name the `email` channel and the recipient must have an email address. The delivery is written inside the caller's transaction (cost 0, never metered or capped), and `SendEmailDelivery` is queued once it commits, on the `notifications` queue, encrypted. The subject is a fixed line the caller writes, one line only; the mail has no Reply-To and no From of its own (`mail.from`). A mailer's error marks the delivery failed with the error's class; the report names only the delivery and that class, never the address or the text.
 

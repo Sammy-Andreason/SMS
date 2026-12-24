@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 return [
+    // Off: the platform sends no SMS (SmsSwitch). Sign-in is by email alone and no screen speaks of SMS.
+    'enabled' => (bool) env('SMS_ENABLED', false),
+
     // `log` writes texts to the `sms` log channel. A real gateway driver is added later.
     'driver' => env('SMS_DRIVER', 'log'),
 

@@ -67,18 +67,18 @@ it('shows the profile with the CID masked to the principal and in full to the sc
         ->assertSee("/s/{$a->slug}/staff/{$staff->id}/edit");
 
     // No CID, no CID row.
-    $none = profiledStaff($a, ['name' => 'Pema', 'staff_no' => 'T-015', 'email' => null, 'cid' => '']);
+    $none = profiledStaff($a, ['name' => 'Pema', 'staff_no' => 'T-015', 'email' => 'pema@example.com', 'cid' => '']);
     http()->actingAs($principal, 'web')->get(staffPage($a, $none))->assertOk()->assertDontSee('•••••••');
 
     // A CID of four characters or fewer shows the mask alone (ruling T63).
-    $short = profiledStaff($a, ['name' => 'Dorji', 'staff_no' => 'T-016', 'email' => null, 'cid' => 'A12']);
+    $short = profiledStaff($a, ['name' => 'Dorji', 'staff_no' => 'T-016', 'email' => 'dorji@example.com', 'cid' => 'A12']);
     http()->actingAs($principal, 'web')->get(staffPage($a, $short))->assertOk()
         ->assertSee('•••••••')
         ->assertDontSee('•••••••A12');
 
     // Another school's staff member is not found.
     $b = School::factory()->create();
-    $elsewhere = profiledStaff($b, ['email' => null]);
+    $elsewhere = profiledStaff($b, ['email' => 'elsewhere@example.com']);
     http()->actingAs($admin, 'web')->get(staffPage($a, $elsewhere))->assertNotFound();
 });
 

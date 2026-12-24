@@ -266,7 +266,7 @@ it('gives a student their own login only with a contact', function (): void {
     $form->assertHasErrors(['details.loginEnabled']);
     expect(livewireErrors($form)->first('details.loginEnabled'))->toBe(__('people.student.login_needs_contact'));
 
-    $form->set('details.phone', '17998877')->call('next')->assertSet('step', 1)->call('next')->call('next');
+    $form->set('details.email', 'pema@example.com')->call('next')->assertSet('step', 1)->call('next')->call('next');
     studentScreenFinish($form, $s['va'])->call('save')->assertHasNoErrors();
 
     expect(Student::query()->where('admission_no', 'A-101')->value('login_enabled'))->toBeTrue();

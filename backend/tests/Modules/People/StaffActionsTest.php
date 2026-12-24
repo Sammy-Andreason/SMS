@@ -41,6 +41,11 @@ use Tests\Support\Fixtures;
  */
 function saveStaff(School $school, array $data, ?Staff $staff = null): Staff
 {
+    // Whoever holds a role needs an email (SmsSwitch): a new record with a role and none given gets one of its own.
+    if ($staff === null && ($data['roles'] ?? []) !== [] && ! array_key_exists('email', $data)) {
+        $data['email'] = Str::lower((string) Str::ulid()).'@example.com';
+    }
+
     return inSchool($school, fn (): Staff => app(SaveStaff::class)->handle($data, $staff));
 }
 
@@ -215,8 +220,8 @@ it('lets only one of two concurrent admin removals succeed', function (string $f
         Transactions::useTestBaseline(0);
         $school = School::factory()->create();
         $current->set($school);
-        $first = app(SaveStaff::class)->handle(['name' => 'Admin One', 'roles' => ['school_admin']]);
-        $second = app(SaveStaff::class)->handle(['name' => 'Admin Two', 'roles' => ['school_admin']]);
+        $first = app(SaveStaff::class)->handle(['name' => 'Admin One', 'email' => Str::lower((string) Str::ulid()).'@example.com', 'roles' => ['school_admin']]);
+        $second = app(SaveStaff::class)->handle(['name' => 'Admin Two', 'email' => Str::lower((string) Str::ulid()).'@example.com', 'roles' => ['school_admin']]);
 
         // Connection A removes the first admin (demotes or archives) and keeps its transaction open. Archiving
         // leaves the admin's staff_roles row as it is, so only a fresh count after the lock sees it.
@@ -284,8 +289,8 @@ it('counts an admin archived by the transaction it waited for', function (): voi
         Transactions::useTestBaseline(0);
         $school = School::factory()->create();
         $current->set($school);
-        $first = app(SaveStaff::class)->handle(['name' => 'Admin One', 'roles' => ['school_admin']]);
-        $second = app(SaveStaff::class)->handle(['name' => 'Admin Two', 'roles' => ['school_admin']]);
+        $first = app(SaveStaff::class)->handle(['name' => 'Admin One', 'email' => Str::lower((string) Str::ulid()).'@example.com', 'roles' => ['school_admin']]);
+        $second = app(SaveStaff::class)->handle(['name' => 'Admin Two', 'email' => Str::lower((string) Str::ulid()).'@example.com', 'roles' => ['school_admin']]);
 
         // The other process: lock the admin rows as LastSchoolAdmin does, archive admin one, hold for a second, commit.
         $script = <<<'PHP'

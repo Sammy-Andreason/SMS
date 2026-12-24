@@ -7,6 +7,7 @@ namespace App\Modules\Fees\Livewire;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeReminder;
 use App\Modules\Fees\ReminderOutcome;
+use App\Platform\Identity\SmsSwitch;
 use App\Platform\Notifications\DeliveryStatus;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -68,6 +69,10 @@ class RemindersLog extends Component
     {
         $outcomes = [];
         foreach (ReminderOutcome::cases() as $outcome) {
+            // The outcomes only an SMS run writes, left out while SMS is off.
+            if (! SmsSwitch::on() && in_array($outcome, [ReminderOutcome::SkippedCap, ReminderOutcome::SkippedNoPhone], true)) {
+                continue;
+            }
             $outcomes[$outcome->value] = 'fees.reminders.outcome.'.$outcome->value;
         }
 

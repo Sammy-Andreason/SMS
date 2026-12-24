@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Support;
 
+use App\Platform\Identity\SmsSwitch;
 use App\Platform\Settings\Settings;
 use LogicException;
 
@@ -33,9 +34,6 @@ final readonly class ReminderSettings
 
     public const string CHANNEL_SMS = 'sms';
 
-    /** @var list<string> the channels a school may choose, in the screen's order */
-    public const array CHANNELS = [self::CHANNEL_APP, self::CHANNEL_SMS];
-
     /** The most reminder days a school may list (the setting's rule, and SaveReminderSettings'). */
     public const int MAX_DAYS = 10;
 
@@ -55,6 +53,12 @@ final readonly class ReminderSettings
     public const string SEND_AT_PATTERN = '/^([01]\d|2[0-3]):00$/';
 
     public function __construct(private Settings $settings) {}
+
+    /** @return list<string> the channels a school may choose, in the screen's order: SMS only while it is on (SmsSwitch) */
+    public static function channels(): array
+    {
+        return SmsSwitch::on() ? [self::CHANNEL_APP, self::CHANNEL_SMS] : [self::CHANNEL_APP];
+    }
 
     public function enabled(): bool
     {
@@ -91,10 +95,10 @@ final readonly class ReminderSettings
         return $this->settings->string(self::TEMPLATE);
     }
 
-    /** `app` or `sms` (CHANNELS). */
+    /** One of channels(): a stored `sms` reads as `app` while SMS is off. */
     public function channel(): string
     {
-        return $this->settings->string(self::CHANNEL);
+        return SmsSwitch::on() ? $this->settings->string(self::CHANNEL) : self::CHANNEL_APP;
     }
 
     /** Whether reminders go by the app (inbox, push and email) rather than by SMS. */

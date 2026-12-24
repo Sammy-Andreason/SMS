@@ -19,6 +19,7 @@ use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\School\AcademicYearStatus;
 use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Identity\SmsSwitch;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
@@ -71,6 +72,16 @@ final class NeedsAttention
         'advance' => ['route' => 'fees.attention.advance', 'tab' => 'fees.attention.tabs.advance', 'about' => 'fees.attention.about.advance', 'home' => 'fees.attention.home.advance'],
         'cap' => ['route' => 'fees.attention.cap', 'tab' => 'fees.attention.tabs.cap', 'about' => 'fees.attention.about.cap', 'home' => 'fees.attention.home.cap'],
     ];
+
+    /**
+     * The kinds listed: all of KINDS, without the SMS cap's while SMS is off (SmsSwitch).
+     *
+     * @return array<string, array{route: string, tab: string, about: string, home: string}>
+     */
+    public static function kinds(): array
+    {
+        return SmsSwitch::on() ? self::KINDS : array_diff_key(self::KINDS, ['cap' => true]);
+    }
 
     /**
      * The fee enrolments of leavers with something to settle, from the moment a leaving day is recorded, one in advance
@@ -344,7 +355,7 @@ final class NeedsAttention
      * @param  array<string, mixed>|null  $away
      * @param  array<string, mixed>|null  $readmitted
      * @param  array<string, Money>|null  $advance
-     * @return array{leavers: int, away: int, readmitted: int, class: int, plan: int, advance: int, cap: int}
+     * @return array{leavers: int, away: int, readmitted: int, class: int, plan: int, advance: int, cap?: int} the kinds() listed
      */
     public static function counts(?array $leavers = null, ?array $away = null, ?array $readmitted = null, ?array $advance = null): array
     {
@@ -355,7 +366,7 @@ final class NeedsAttention
             'class' => self::classCorrections()->count(),
             'plan' => self::defaultPlans()->count(),
             'advance' => count($advance ?? self::advance()),
-            'cap' => self::capStopped()->count(),
+            ...(SmsSwitch::on() ? ['cap' => self::capStopped()->count()] : []),
         ];
     }
 }

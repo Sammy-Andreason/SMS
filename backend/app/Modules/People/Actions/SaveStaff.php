@@ -17,6 +17,7 @@ use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Identity\IdentityBinder;
+use App\Platform\Identity\SmsSwitch;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
@@ -32,6 +33,8 @@ use Illuminate\Support\Str;
  * Keys of $data, each optional on update (an absent key leaves the value as it is):
  *  - name: required on create, never blank;
  *  - email: stored lowercase and trimmed; blank means none;
+ *    A staff member who holds a role needs one, since sign-in codes go by email alone (SmsSwitch): refused when the
+ *    email or the roles are given and the record would hold a role with no email;
  *  - phone: stored as +975XXXXXXXX (Phone::normalize); blank means none; anything unparseable is refused;
  *  - staff_no: unique within the school; blank means none;
  *  - joined_on, contract_ends_on, probation_ends_on: Y-m-d or blank;
@@ -123,6 +126,7 @@ final readonly class SaveStaff
                 $this->lastAdmin->assertNotLast($staff);
             }
 
+            self::checkEmail($staff, $attributes, $roles);
             $attributes = self::checkCid($staff, $attributes);
 
             $staffNo = $attributes['staff_no'] ?? null;
@@ -222,6 +226,27 @@ final readonly class SaveStaff
         // same refusal.
         if ($contactChanges) {
             $this->withinOwnRoles->assertMayChangeContact($staff, []);
+        }
+    }
+
+    /**
+     * Whoever holds a role signs in, by a code sent to their email. A record stored without one is left alone by a
+     * save that gives neither its email nor its roles.
+     *
+     * @param  array<string, mixed>  $attributes
+     * @param  list<SchoolRole>|null  $roles
+     */
+    private static function checkEmail(Staff $staff, array $attributes, ?array $roles): void
+    {
+        if (SmsSwitch::on() || (! array_key_exists('email', $attributes) && $roles === null)) {
+            return;
+        }
+
+        $email = array_key_exists('email', $attributes) ? $attributes['email'] : $staff->email;
+        $holdsRole = $roles === null ? $staff->exists && $staff->roles()->exists() : $roles !== [];
+
+        if ($email === null && $holdsRole) {
+            throw new FieldError('email', 'people.staff.email_required');
         }
     }
 

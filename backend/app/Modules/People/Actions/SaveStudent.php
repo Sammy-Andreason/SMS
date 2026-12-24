@@ -20,6 +20,7 @@ use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Identity\IdentityBinder;
+use App\Platform\Identity\SmsSwitch;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
@@ -38,7 +39,7 @@ use LogicException;
  * it is, blank means none) plus left_on, upcoming_enrolment and allergies. first_name, last_name and admission_no
  * are required on create; admission_no, emis_code, application_no and the CID are unique within the school. The
  * CID is free text (owner decision O10, CidHasher::parse); it and the passport number are stored encrypted and
- * never logged. login_enabled needs an email or a phone (PRD 6.2). left_on is the leaving date (blank or absent:
+ * never logged. login_enabled needs an email, or a phone where SMS is on (PRD 6.2). left_on is the leaving date (blank or absent:
  * the school's today), upcoming_enrolment is close|void (owner decision O13, below). allergies is the admission
  * form's allergy note: not a column, it is saved as the current questionnaire's allergy answer
  * (SaveQuestionnaire, same transaction), which keeps has_allergy_note in line.
@@ -202,7 +203,7 @@ final readonly class SaveStudent
         $phone = array_key_exists('phone', $attributes) ? $attributes['phone'] : $student->phone;
         $loginEnabled = array_key_exists('login_enabled', $attributes) ? $attributes['login_enabled'] : $student->login_enabled;
 
-        if ($loginEnabled === true && $email === null && $phone === null) {
+        if ($loginEnabled === true && $email === null && ($phone === null || ! SmsSwitch::on())) {
             throw new FieldError('login_enabled', 'people.student.login_needs_contact');
         }
 

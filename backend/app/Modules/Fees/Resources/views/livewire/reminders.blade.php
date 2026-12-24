@@ -33,7 +33,9 @@
         <p class="mt-0 mb-4 text-muted">{{ __('fees.reminders.form_intro') }}</p>
         <x-ui::form submit="save" :submit-label="__('ui.form.save')">
             <x-ui::field.toggle name="enabled" :label="__('fees.reminders.enabled')" :hint="__('fees.reminders.enabled_hint')" />
-            <x-ui::field.select name="channel" :label="__('fees.reminders.channel')" :hint="__('fees.reminders.channel_hint')" :options="$channels" :placeholder="false" live required />
+            @if (count($channels) > 1)
+                <x-ui::field.select name="channel" :label="__('fees.reminders.channel')" :hint="__('fees.reminders.channel_hint')" :options="$channels" :placeholder="false" live required />
+            @endif
             <x-ui::field.text name="days" :label="__('fees.reminders.days')" :hint="__('fees.reminders.days_hint')" required />
             <x-ui::field.text name="repeatDays" :label="__('fees.reminders.repeat_days')" :hint="__('fees.reminders.repeat_days_hint')" inputmode="numeric" required />
             <x-ui::field.text name="sendAt" :label="__('fees.reminders.send_at')" :hint="__('fees.reminders.send_at_hint')" required />

@@ -11,13 +11,13 @@ use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Support\Facades\Mail;
 
 it('binds the log driver outside production', function () {
-    config(['sms.driver' => 'log']);
+    config(['sms.enabled' => true, 'sms.driver' => 'log']);
 
     expect(app(SmsSender::class))->toBeInstanceOf(LogSmsSender::class);
 });
 
 it('refuses the log driver in production', function () {
-    config(['sms.driver' => 'log']);
+    config(['sms.enabled' => true, 'sms.driver' => 'log']);
     app()->detectEnvironment(fn (): string => 'production');
 
     expect(fn () => app(SmsSender::class))->toThrow(RuntimeException::class);

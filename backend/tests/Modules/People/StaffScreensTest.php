@@ -73,7 +73,7 @@ it('sets the joining date on add and corrects it on edit, and shows a bad one un
 
     Livewire::test(StaffForm::class)
         ->assertSee(__('people.staff.joined_on'))
-        ->set('name', 'Pema Joiner')->set('joinedOn', '2026-03-01')->set('roles', [$facilitator])
+        ->set('name', 'Pema Joiner')->set('email', 'joiner@example.com')->set('joinedOn', '2026-03-01')->set('roles', [$facilitator])
         ->call('save')
         ->assertRedirect(route('people.staff', ['school' => $a]));
     $staff = Staff::query()->where('name', 'Pema Joiner')->firstOrFail();
@@ -119,7 +119,7 @@ it('asks before saving a staff member with no role, and saves once confirmed (br
     expect(staffScreenRoles($staff))->toBe([]);
 
     // With a role: no question.
-    Livewire::test(StaffForm::class, ['staff' => $staff])->set('roles', [staffScreenRoleId($a, Role::Librarian)])->call('save')
+    Livewire::test(StaffForm::class, ['staff' => $staff])->set('email', 'dawa@example.com')->set('roles', [staffScreenRoleId($a, Role::Librarian)])->call('save')
         ->assertSet('confirmingNoRole', false)->assertRedirect(route('people.staff', ['school' => $a]));
     expect(staffScreenRoles($staff))->toBe(['librarian']);
 
