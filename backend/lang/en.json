@@ -2546,7 +2546,7 @@
     "fees.class_price.plan_changed": "This charge's plan has changed since it was charged, so its price cannot be worked out again for the class now. Accept it as charged, or put it right on the student's page.",
     "fees.reminders.eyebrow": "Fees",
     "fees.reminders.title": "Reminders",
-    "fees.reminders.settings_link": "Overdue fee reminders: the days, the time and the text",
+    "fees.reminders.settings_link": "Overdue fee reminders: the days and the time",
     "fees.reminders.intro": "Overdue fee reminders to each student's guardians, in the app and by email: when they go, and who gets one today.",
     "fees.reminders.no_gateway": "No SMS gateway is set up, so no reminder is sent. Reminders owed wait until one is.",
     "fees.reminders.usage_title": "SMS this month",
